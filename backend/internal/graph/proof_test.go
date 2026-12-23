@@ -1469,7 +1469,7 @@ func titleWrites(d *proofData) (steps [][]proofWrite) {
 		list = slices.Clone(list)
 		for i := range list {
 			if former("service", list[i].ProviderID, &list[i].ProviderName, &list[i].LogoPath) {
-				list[i].DisplayPriority += 50
+				list[i].DisplayPriority = 100 - list[i].DisplayPriority // in the opposite order
 			}
 		}
 		return list

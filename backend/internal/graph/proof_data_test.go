@@ -1063,6 +1063,10 @@ func readingMethods(d *proofData, n int) []proofMethod {
 	seeds := mapped(sampled(a.Rand, a.films[:len(a.films)-5], n), func(t proofTitle) similar {
 		return similar{t.id, []string{"", one(a, d.users)}[a.Intn(2)], a.country(), 20}
 	})
+	for _, x := range seeds[:len(seeds)/10] { // long lists, so that undated films are among the others
+		x.Limit = 500
+		seeds = append(seeds, x)
+	}
 	type topNames struct {
 		Dimension, User, Country string
 		Limit                    int
@@ -1080,6 +1084,7 @@ func readingMethods(d *proofData, n int) []proofMethod {
 	}
 	searches := repeated(n, func(int) search { country := a.country(); return search{a.search(one(a, all), country), country} })
 	others := mapped(searchTestCases, func(f SearchFilter) search { return search{f, "US"} })
+	others = append(others, search{SearchFilter{MaxYear: 1950}, "US"}, search{SearchFilter{MaxYear: 1950, MediaType: "movie"}, "TR"}) // few titles, so an undated one would be there
 	for _, s := range hostile {
 		for _, f := range []SearchFilter{{Title: s}, {Topics: []string{s}}, {People: []string{s}}, {Providers: []string{s}}, {Genres: [][]string{{s}}}} {
 			others = append(others, search{f, "US"})
