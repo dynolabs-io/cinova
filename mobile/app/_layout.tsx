@@ -103,6 +103,10 @@ export default function RootLayout() {
               options={{ headerShown: false, animation: 'slide_from_bottom' }}
             />
             <Stack.Screen
+              name="tv/[id]"
+              options={{ headerShown: false, animation: 'slide_from_bottom' }}
+            />
+            <Stack.Screen
               name="person/[id]"
               options={{ headerShown: false, animation: 'slide_from_right' }}
             />

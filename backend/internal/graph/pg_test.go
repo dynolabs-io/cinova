@@ -159,7 +159,7 @@ func TestEveryFieldOfATitleInNeo4j(t *testing.T) {
 	wantShow.Providers = nil
 	wantShow.Creators, wantShow.Keywords = []models.Person{}, []models.Keyword{} // Neo4j does not return them
 	want(t, "show", *s, wantShow)
-	providers, err := r.GetStreamingProviders(ctx, 949, "US")
+	providers, err := r.GetStreamingProviders(ctx, 949, "movie", "US")
 	must(t, err)
 	want(t, "providers", len(providers), 2)
 }
@@ -204,6 +204,7 @@ func TestListQuery(t *testing.T) {
 	r := postgresWith(t, testData{movies: []models.Movie{
 		film(1, "Old", "1980-01-01", 90, inUS), film(2, "Undated counts as 2000", "", 80, rentUS, inUS), film(3, "New", "2026-01-01", 60, inUS, inTR),
 		film(4, "Nowhere", "2026-01-01", 100, inTR), film(5, "Fourth", "1950-01-01", 90, inUS),
+		film(6, "Wrong date", "9999-12-31", 0, inUS), film(7, "Oldest", "0000-00-00", 90, inUS),
 	}})
 	list := func(country string) []models.Movie {
 		movies, err := r.queryMovies(context.Background(), `

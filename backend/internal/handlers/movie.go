@@ -58,7 +58,7 @@ func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 	if country == "" {
 		country = "US"
 	}
-	movie.Providers, err = h.repo.GetStreamingProviders(r.Context(), id, country)
+	movie.Providers, err = h.repo.GetStreamingProviders(r.Context(), id, "movie", country)
 	if err != nil {
 		log.Error().Err(err).Int("id", id).Str("country", country).Msg("GetMovie providers")
 		writeError(w, "internal_error", "failed to fetch providers", http.StatusInternalServerError)
@@ -68,7 +68,7 @@ func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, movie)
 }
 
-// GetTV handles GET /api/v1/tv/{id}
+// GetTV handles GET /api/v1/tv/{id}?country=US
 func (h *MovieHandler) GetTV(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.Atoi(idStr)
@@ -85,6 +85,17 @@ func (h *MovieHandler) GetTV(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, "internal_error", "failed to fetch tv show", http.StatusInternalServerError)
+		return
+	}
+
+	country := r.URL.Query().Get("country")
+	if country == "" {
+		country = "US"
+	}
+	show.Providers, err = h.repo.GetStreamingProviders(r.Context(), id, "tv", country)
+	if err != nil {
+		log.Error().Err(err).Int("id", id).Str("country", country).Msg("GetTV providers")
+		writeError(w, "internal_error", "failed to fetch providers", http.StatusInternalServerError)
 		return
 	}
 
@@ -213,7 +224,7 @@ func (h *MovieHandler) GetMovieProviders(w http.ResponseWriter, r *http.Request)
 		country = "US"
 	}
 
-	providers, err := h.repo.GetStreamingProviders(r.Context(), id, country)
+	providers, err := h.repo.GetStreamingProviders(r.Context(), id, "movie", country)
 	if err != nil {
 		log.Error().Err(err).Int("id", id).Str("country", country).Msg("GetMovieProviders")
 		writeError(w, "internal_error", "failed to fetch providers", http.StatusInternalServerError)

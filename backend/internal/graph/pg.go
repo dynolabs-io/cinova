@@ -70,9 +70,10 @@ const (
 		WHERE a.media_type = t.media_type AND a.tmdb_id = t.tmdb_id AND a.country = $1)`
 
 	// agedScore ranks by quality with the age bias used across Discover and Home (lambda = 0.15
-	// per year). Titles without a usable date count as 2000.
+	// per year). Titles without a usable date count as 2000. A year far in the future is a mistake
+	// in the data, and exp would fail on it, and with it the whole list.
 	agedScore = `(t.cinova_score * exp(-0.15 * (extract(year FROM now() AT TIME ZONE 'UTC')::float8
-		- CASE WHEN t.released ~ '^[0-9]{4}' THEN left(t.released, 4)::int ELSE 2000 END)))`
+		- CASE WHEN t.released ~ '^[0-9]{4}' THEN least(left(t.released, 4)::int, 2100) ELSE 2000 END)))`
 )
 
 // movieFields are the places for movieColumns. A column that a query adds is one more place.
