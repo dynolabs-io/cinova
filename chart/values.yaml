@@ -6,7 +6,7 @@
 
 global:
   # The registry of the Sovereign. It takes the place of ghcr.io in the images of Cinova, and the public
-  # images are pulled through its proxy; without it those have no address.
+  # images are pulled through its proxy; unset, through that of the platform.
   imageRegistry: ""
 
 # The registry of the two images of Cinova when it is not that of the Sovereign: ghcr.io for an install by
@@ -164,4 +164,4 @@ networkPolicy:
 functionTest:
   resources:
     requests: {cpu: 20m, memory: 32Mi}
-    limits: {memory: 64Mi}
+    limits: {cpu: 200m, memory: 64Mi}

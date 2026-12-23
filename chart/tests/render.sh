@@ -61,8 +61,8 @@ same "every Service is a ClusterIP" "$(q on 'select(.kind == "Service") | .spec.
 same "no node port" "$(grep -c -i nodeport "$TMP/on.yaml" || true)" 0
 same "no entry of env has the name of a secret" "$(n on "$ALL | select(has(\"env\")) | .env[] | select(.name | test(\"PASSWORD|TOKEN|KEY|SECRET\"))")" 0
 same "eleven containers and one init container" "$(n on "$ALL")" 12
-same "each requests cpu and memory and has a memory limit" \
-  "$(n on "$ALL | select(.resources.requests.cpu != null and .resources.requests.memory != null and .resources.limits.memory != null)")" 12
+same "each requests cpu and memory and has a limit of both" \
+  "$(n on "$ALL | select(.resources.requests.cpu != null and .resources.requests.memory != null and .resources.limits.memory != null and .resources.limits.cpu != null)")" 12
 same "each has a read-only root and no privilege" \
   "$(n on "$ALL | select(.securityContext.readOnlyRootFilesystem == true and .securityContext.allowPrivilegeEscalation == false and .securityContext.capabilities.drop[0] == \"ALL\")")" 12
 same "each pod has the pull login" "$(n on "$PODS | select(.imagePullSecrets[0].name == \"ghcr-pull\")")" 11
@@ -167,6 +167,10 @@ render own --set imagesFrom=ghcr.io,api.image.repository=ghcr.io/example/api,ing
 same "imagesFrom: the two images of Cinova from there, the others through the proxy" \
   "$(q own "$ALL | .image | sub(\"[:@].*\", \"\")" | tr ' ' '\n' | sort -u | tr '\n' ' ')" \
   "ghcr.io/example/api ghcr.io/example/ingestion registry.example.org/proxy-dockerhub/library/neo4j registry.example.org/proxy-dockerhub/valkey/valkey "
+render noregistry --set global.imageRegistry=
+same "without a registry: the images of others through the proxy of the platform" \
+  "$(q noregistry "$ALL | .image | select(test(\"proxy-dockerhub\")) | sub(\"/.*\", \"\")" | tr ' ' '\n' | sort -u) $(q noregistry 'select(.kind == "Job") | .spec.template.spec.containers[0].image')" \
+  "harbor.openova.io harbor.openova.io/proxy-dockerhub/curlimages/curl:8.10.1"
 
 echo "S  switches"
 for off in secrets.generate cache.install graph.install; do
@@ -225,11 +229,12 @@ render nohost --set-json 'openova.endpoints=[]'
 same "no host, no route" "$(n nohost 'select(.kind == "HTTPRoute")')" 0
 
 echo "R  refusals"
-refused 'global.imageRegistry is empty; set the registry of the Sovereign' --set global.imageRegistry=
-refused 'graph.install is on and global.imageRegistry is empty' --set global.imageRegistry=,secrets.generate=false,cache.install=false
 refused 'api.image.tag is empty' --set api.image.tag=
 refused 'ingestion.image.tag is empty' --set ingestion.image.tag=
+render alias --set bindings.db.path=mounted/data/default/shared/binding-cinova-db/e1
+same "takes the binding under the name of the product" "$(n alias "$WORKLOADS")" 11
 refused 'is not mounted/data/other/shared/binding-db/e<N>' --namespace other
+refused 'is not mounted/data/default/shared/binding-db/e<N> or binding-cinova-db/e<N>' --set bindings.db.path=mounted/data/default/shared/binding-other-db/e1
 refused 'want postgres/v1' --set bindings.db.contract=v2
 refused 'mountPath /data, want /bindings/db' --set bindings.db.mountPath=/data
 refused 'want db alone' --set bindings.other.path=x

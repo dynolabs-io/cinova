@@ -9,22 +9,20 @@ platform/_capabilities/postgres.yaml; chart/tests/render.sh compares the two.
 {{- /*
 cinova.ready: "true" once everything is there that both programs refuse to start without: the bound
 database, the generated secrets, the graph and a cache. Until then the chart renders its ServiceAccount
-and its network policies alone. The render fails on a switch without the registry its image comes from,
-and on another alias, contract, path or mount path of the binding.
+and its network policies alone. The render fails on another alias, contract, path or mount path of the
+binding. In the store the binding is named db, or <release>-db where one namespace holds the databases of
+several products.
 */ -}}
 {{- define "cinova.ready" -}}
 {{- $v := .Values }}
-{{- range $switch, $on := dict "secrets.generate" $v.secrets.generate "cache.install" $v.cache.install "graph.install" $v.graph.install }}
-{{- if and $on (not $v.global.imageRegistry) }}{{ fail (printf "bp-cinova: %s is on and global.imageRegistry is empty; set the registry of the Sovereign" $switch) }}{{ end }}
-{{- end }}
 {{- with $v.bindings }}
 {{- if ne (keys . | sortAlpha | join ",") "db" }}{{ fail (printf "bp-cinova: bindings names %s, want db alone" (keys . | sortAlpha | join ",")) }}{{ end }}
 {{- $b := .db }}
 {{- if not (kindIs "map" $b) }}{{ fail "bp-cinova: bindings.db is not a map" }}{{ end }}
 {{- $id := printf "%v/%v" $b.capability $b.contract }}
 {{- if ne $id "postgres/v1" }}{{ fail (printf "bp-cinova: bindings.db is %s, want postgres/v1" $id) }}{{ end }}
-{{- if not (regexMatch (printf "^mounted/data/%s/shared/binding-db/e[1-9][0-9]*$" $.Release.Namespace) (toString $b.path)) }}
-{{- fail (printf "bp-cinova: bindings.db.path %v is not mounted/data/%s/shared/binding-db/e<N>" $b.path $.Release.Namespace) }}
+{{- if not (regexMatch (printf "^mounted/data/%s/shared/binding-(%s-)?db/e[1-9][0-9]*$" $.Release.Namespace $.Release.Name) (toString $b.path)) }}
+{{- fail (printf "bp-cinova: bindings.db.path %v is not mounted/data/%s/shared/binding-db/e<N> or binding-%s-db/e<N>" $b.path $.Release.Namespace $.Release.Name) }}
 {{- end }}
 {{- if ne (toString $b.mountPath) "/bindings/db" }}{{ fail (printf "bp-cinova: bindings.db.mountPath %v, want /bindings/db" $b.mountPath) }}{{ end }}
 {{- if and $v.secrets.generate $v.graph.install (or $v.cache.install $v.cache.host) }}true{{ end }}
@@ -52,7 +50,8 @@ of the registry host of repo when set, as chargeback.pivotImage does in products
 
 {{- /*
 cinova.image: argument root and program (api or ingestion): its image, built and signed by the platform.
-cinova.proxyImage: argument root and image: a public image, through the proxy of the Sovereign's registry.
+cinova.proxyImage: argument root and image: a public image, through the proxy of the Sovereign's registry,
+or of the platform's when none is set, as secrets-lib does.
 */ -}}
 {{- define "cinova.image" -}}
 {{- $image := (index .root.Values .program).image -}}
@@ -63,7 +62,7 @@ cinova.proxyImage: argument root and image: a public image, through the proxy of
 {{- end }}
 
 {{- define "cinova.proxyImage" -}}
-{{- printf "%s/%s" (trimSuffix "/" .root.Values.global.imageRegistry) .image -}}
+{{- printf "%s/%s" (trimSuffix "/" (.root.Values.global.imageRegistry | default "harbor.openova.io")) .image -}}
 {{- end }}
 
 {{- /* cinova.publicHost: route.host, else the first hostname of openova.endpoints, else empty (no route). */ -}}
