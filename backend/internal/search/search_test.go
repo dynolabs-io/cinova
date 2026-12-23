@@ -117,7 +117,7 @@ func TestSearchUsesTheFilterOfTheModel(t *testing.T) {
 	if status != 200 || !reflect.DeepEqual(filters, []graph.SearchFilter{{Topics: []string{"heist"}}}) || !strings.Contains(body, `"match_reason":"Films about a heist."`) {
 		t.Fatalf("%d %+v %s", status, filters, body)
 	}
-	if len(requests) != 1 || requests[0].ResponseFormat.Type != "json_object" || kept != 1 {
+	if len(requests) != 1 || requests[0].ResponseFormat.Type != "json_schema" || kept != 1 {
 		t.Fatalf("kept %d, requests: %+v", kept, requests)
 	}
 }

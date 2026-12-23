@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
@@ -41,6 +42,23 @@ For each item produce ALL of the following:
 Return ONLY a valid JSON object — no markdown, no code blocks, no explanation:
 {"results": [{"tmdb_id": <number>, "themes": [{"name": <string>, "score": <0.0-1.0>}], "moods": [{"name": <string>, "score": <0.0-1.0>}], "cinova_synopsis": <string>, "cinova_editorial": <string>}]}`
 )
+
+const enrichSchema = `{"type": "object", "additionalProperties": false, "required": ["results"], "properties": {
+	"results": {"type": "array", "items": {
+		"type": "object", "additionalProperties": false,
+		"required": ["tmdb_id", "themes", "moods", "cinova_synopsis", "cinova_editorial"],
+		"properties": {
+			"tmdb_id": {"type": "integer"},
+			"themes": {"type": "array", "items": ` + labelSchema + `},
+			"moods": {"type": "array", "items": ` + labelSchema + `},
+			"cinova_synopsis": {"type": "string"},
+			"cinova_editorial": {"type": "string"}
+		}
+	}}
+}}`
+
+const labelSchema = `{"type": "object", "additionalProperties": false, "required": ["name", "score"],
+	"properties": {"name": {"type": "string"}, "score": {"type": "number"}}}`
 
 // Client calls the Axon AI service (OpenAI-compatible) to extract themes and moods.
 type Client struct {
@@ -71,11 +89,7 @@ type chatRequest struct {
 	Model          string        `json:"model"`
 	Messages       []chatMessage `json:"messages"`
 	MaxTokens      int           `json:"max_tokens"`
-	ResponseFormat *respFormat   `json:"response_format,omitempty"`
-}
-
-type respFormat struct {
-	Type string `json:"type"`
+	ResponseFormat *axon.Format  `json:"response_format"`
 }
 
 type chatResponse struct {
@@ -288,7 +302,7 @@ func (c *Client) callChatCompletions(ctx context.Context, systemPrompt, userCont
 			{Role: "user", Content: userContent},
 		},
 		MaxTokens:      maxTokens,
-		ResponseFormat: &respFormat{Type: "json_object"},
+		ResponseFormat: axon.JSON("enrichment", enrichSchema),
 	}
 
 	body, err := json.Marshal(reqBody)
