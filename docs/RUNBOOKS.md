@@ -179,6 +179,8 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Enrichment | `--mode=enrich` | Nightly CronJob — themes/moods via Axon |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
+| Copy of the user data | `--mode=copy-users` | Daily 01:00 UTC. Copies ratings, watchlists, dismissals and scoring profiles from Neo4j to Postgres (`user_copies`, `user_copy_records`). A copy is kept for 14 days, also after somebody's data was deleted. The job fails when the graph has less than half of the records of an earlier copy |
+| Restore of the user data | `--mode=restore-users [--copy=<time>]` | By hand, after Neo4j was lost. Works on an empty graph: titles that are missing are loaded from TMDB, four per second. Can run again, and keeps whatever is newer than the copy. Things removed after the copy was taken come back |
 
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
 

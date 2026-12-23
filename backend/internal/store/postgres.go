@@ -118,7 +118,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_user    ON chat_messages (user_id, 
 ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conv_id TEXT;
 UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '') WHERE conv_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conv_id, created_at);
-` + pushSchema
+` + pushSchema + userCopySchema
 	_, err := s.pool.Exec(ctx, ddl)
 	return err
 }

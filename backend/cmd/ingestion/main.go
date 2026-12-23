@@ -37,7 +37,8 @@ const (
 )
 
 func main() {
-	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, score-recompute, vertical-trailers, notify, or worker")
+	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, score-recompute, vertical-trailers, notify, copy-users, restore-users, or worker")
+	copyTime       := flag.String("copy", "", "time of the copy to use in restore-users mode, for example 2026-12-23T01:00:00Z (default: the newest)")
 	mediaType      := flag.String("media-type", "all", "media type: movie, tvshow, or all")
 	country        := flag.String("country", "US", "ISO 3166-1 alpha-2 country code for streaming providers")
 	minVotes       := flag.Int("min-votes", 100, "minimum vote_count to include (quality filter)")
@@ -131,24 +132,36 @@ func main() {
 	case "vertical-trailers":
 		runVerticalTrailerIngestion(ctx, movieRepo, cfg.YouTubeAPIKey, *batchSize)
 	case "notify":
-		if err := runNotify(ctx, cfg, tmdbClient, movieRepo, limiter); err != nil {
+		if err := runNotify(ctx, openPostgres(ctx, cfg), cfg, tmdbClient, movieRepo, limiter); err != nil {
 			log.Fatal().Err(err).Msg("notification run finished with errors")
 		}
+	case "copy-users":
+		if err := runCopyUsers(ctx, openPostgres(ctx, cfg), movieRepo); err != nil {
+			log.Fatal().Err(err).Msg("copy of the user data finished with errors")
+		}
+	case "restore-users":
+		if err := runRestoreUsers(ctx, openPostgres(ctx, cfg), movieRepo, tmdbClient, wikiClient, *country, *copyTime, limiter); err != nil {
+			log.Fatal().Err(err).Msg("restore of the user data finished with errors")
+		}
 	default:
-		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, score-recompute, vertical-trailers, notify, or worker")
+		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, score-recompute, vertical-trailers, notify, copy-users, restore-users, or worker")
 	}
 
 	log.Info().Msg("ingestion complete")
 }
 
-// runNotify sends push notifications. It is the only mode that uses Postgres.
-func runNotify(ctx context.Context, cfg *config.Config, tmdbClient *tmdb.Client, repo *graph.MovieRepository, limiter *rate.Limiter) error {
+// openPostgres is for the modes that need Postgres. The process ends with the mode, which
+// closes the connections.
+func openPostgres(ctx context.Context, cfg *config.Config) *store.PostgresStore {
 	pg, err := store.NewPostgresStore(ctx, cfg.DatabaseURL)
 	if err != nil {
-		return err
+		log.Fatal().Err(err).Msg("failed to connect to postgres")
 	}
-	defer pg.Close()
+	return pg
+}
 
+// runNotify sends push notifications.
+func runNotify(ctx context.Context, pg *store.PostgresStore, cfg *config.Config, tmdbClient *tmdb.Client, repo *graph.MovieRepository, limiter *rate.Limiter) error {
 	runner := notify.Runner{
 		Store:     pg,
 		Graph:     repo,
