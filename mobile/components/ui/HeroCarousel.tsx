@@ -170,7 +170,7 @@ function HeroItem({ movie }: HeroItemProps) {
   return (
     <View style={styles.item}>
       <Image
-        source={{ uri: backdropUri(movie.backdropPath) }}
+        source={{ uri: backdropUri(movie.backdropPath || movie.posterPath) }}
         style={styles.backdrop}
         contentFit="cover"
         transition={{ duration: 400, effect: 'cross-dissolve' }}
