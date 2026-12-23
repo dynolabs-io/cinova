@@ -260,7 +260,7 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
             {movie.numberOfSeasons != null && (
               <MetaPill label={`${movie.numberOfSeasons} season${movie.numberOfSeasons === 1 ? '' : 's'}`} />
             )}
-            <MetaPill label={movie.language.toUpperCase()} />
+            {!!movie.language && <MetaPill label={movie.language.toUpperCase()} />}
             {movie.voteAverage > 0 && (
               <MetaPill
                 label={`★ ${movie.voteAverage.toFixed(1)}`}

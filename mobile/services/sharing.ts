@@ -18,7 +18,9 @@ export async function shareMovie(movie: Movie): Promise<void> {
     ? ` — CinovaScore: ${movie.cinovaScore}/100`
     : '';
 
-  const message = `${movie.title} (${movie.year})${score}\n\n${movie.overview?.slice(0, 120)}...`;
+  const year = movie.year ? ` (${movie.year})` : '';
+  const overview = movie.overview ? `\n\n${movie.overview.slice(0, 120)}...` : '';
+  const message = `${movie.title}${year}${score}${overview}`;
   const url = `${APP_LINK_BASE}${titlePath(movie.id, movie.mediaType)}`;
 
   try {
