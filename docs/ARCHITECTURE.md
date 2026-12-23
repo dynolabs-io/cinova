@@ -19,10 +19,10 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The product surf
 | Layer | Technology |
 |---|---|
 | Backend API | Go 1.23, modular monolith |
-| Graph database | Neo4j Community Edition |
+| Graph database | Neo4j Community Edition 5.17 or newer, until it moves to PostgreSQL ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)) |
 | Relational DB | PostgreSQL 16 |
 | Cache | Valkey (Redis-compatible) |
-| AI gateway | Axon — internal Claude API gateway (`claude-opus-4-6`) |
+| AI gateway | Axon, behind the model gateway of the platform. The models are settings (`AXON_*_MODEL`) |
 | Data sources | TMDB API v3 + Wikidata SPARQL + YouTube (vertical trailers) |
 | Mobile | React Native 0.81 + Expo SDK 54 (expo-router) |
 | Infrastructure | K3s + Flux GitOps |
@@ -103,9 +103,10 @@ cinova/
 │          ┌──────────┼──────────┐                         │
 │          ▼          ▼          ▼                         │
 │    PostgreSQL     Neo4j      Valkey                      │
-│    (users,       (graph,     (search 1h,                 │
-│     content,     scores,     trending 15m)               │
-│     watchlist)   themes)                                 │
+│    (accounts,    (films,     (search 1h,                 │
+│     sessions,    scores,     trending 15m)               │
+│     chats,       ratings,                                │
+│     push)        watchlist)                              │
 └──────────────────────────────────────────────────────────┘
            ▲
            │  Axon (Claude)
@@ -115,12 +116,12 @@ cinova/
 ┌──────────────────────────────────────────────────────────┐
 │              Go Ingestion (background)                   │
 │                                                          │
-│  TMDB Bulk Load ──► PostgreSQL (movies, providers)       │
-│  TMDB Delta Sync ─► PostgreSQL + Neo4j                   │
-│  Wikidata SPARQL ─► Neo4j (influence graph)              │
-│  Provider Sync ───► PostgreSQL (every 6h CronJob)        │
-│  Theme Extraction ► Neo4j (nightly, via Axon)            │
-│  Vertical Trailers ► PostgreSQL (YouTube portrait keys)  │
+│  TMDB bulk + delta ► Neo4j (titles, people, providers)   │
+│  Wikidata SPARQL ──► Neo4j (awards, influence graph)     │
+│  Theme extraction ─► Neo4j (nightly, via Axon)           │
+│  Vertical trailers ► Neo4j (YouTube portrait keys)       │
+│  User data copy ───► Neo4j to PostgreSQL (nightly)       │
+│  Notifications ────► Expo push service (daily)           │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -143,6 +144,17 @@ GitOps:
 ```
 
 Manual fallback workflow: `asc-assign-build.yml` re-assigns a specific CFBundleVersion to the "Founders" beta group (used when the post-upload assignment in `ios.yml` was skipped because the build hadn't finished ASC processing).
+
+## Where Cinova departs from the platform
+
+The platform's list of supported technologies decides. These are not on it:
+
+| What | Why | Until |
+|---|---|---|
+| Neo4j | The queries were written for it | The move to PostgreSQL ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)) |
+| Temporal | Existing installation only | That installation ends ([ADR 0003](adr/0003-schedules-without-temporal.md)) |
+| Own passwords and tokens | Built before the platform's sign-in | Before the first real users: Keycloak |
+| React Native with Expo | One code base for iOS and Android. The platform's list covers web consoles, not phone apps | Stays |
 
 ## CinovaScore — computation
 
@@ -201,6 +213,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 |---|---|---|
 | `GET` | `/api/v1/me/watchlist?type=all&status=saved` | User watchlist |
 | `POST` | `/api/v1/me/rate` | Rate content (1–10) |
+| `DELETE` | `/api/v1/me` | Delete the account and all its data, also in the nightly copies |
 | `POST` | `/api/v1/me/save` | Save to watchlist |
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
 | `PATCH` | `/api/v1/me/country` | Update country preference |
@@ -218,7 +231,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 
 ## Push notifications
 
-`ingestion --mode=notify` runs once a day (Temporal schedule `cinova-notify-daily`, 17:00 UTC, task queue `cinova-notify`). It has its own queue because a full ingestion occupies the other one for up to two days.
+`ingestion --mode=notify` runs once a day at 17:00 UTC. In the existing installation Temporal starts it (`cinova-notify-daily`, with its own task queue, because a full ingestion occupies the other one for up to two days).
 
 1. For every movie on the watchlist of someone with alerts on, it asks TMDB which services offer it and compares that with the last check (`streaming_checks`). The first check of a movie only records what is there.
 2. A new subscription service becomes one alert per device in `push_alerts`. The graph is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.
@@ -236,4 +249,4 @@ The app asks for permission after the first saved movie, never at launch.
 | Search results | 1h | Valkey |
 | Trending feed | 15m | Valkey |
 | Movie/TV detail | request-scope | none (Neo4j/PG queries) |
-| Provider data | 6h refresh (CronJob) | PostgreSQL |
+| Provider data | Refreshed when a title is loaded (changed ones daily), and daily for films on a watchlist | Neo4j |

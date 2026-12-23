@@ -7,9 +7,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// GraphMerger moves ratings, watchlist and dismissals from anonymous sessions to a user.
-type GraphMerger interface {
+// UserGraph is the part of the graph that belongs to people: ratings, watchlist and dismissals.
+type UserGraph interface {
 	MergeSessionsToUser(ctx context.Context, sessionUUIDs []string, userID string) error
+	DeleteOwners(ctx context.Context, ids []string) error
 }
 
 // sessionStore is the part of the Postgres store that anonymous sessions need.
@@ -40,7 +41,7 @@ func anonymousSessionFor(ctx context.Context, pg sessionStore, deviceID string) 
 //
 // The sessions are claimed for the account first. The app forgets its device ID when
 // the user signs out, so after a failed merge nothing else would lead back to them.
-func mergeAnonymousSessions(ctx context.Context, pg sessionStore, graph GraphMerger, clientID, userID string) error {
+func mergeAnonymousSessions(ctx context.Context, pg sessionStore, graph UserGraph, clientID, userID string) error {
 	if _, err := uuid.Parse(clientID); err != nil {
 		return fmt.Errorf("client session id is not a UUID: %w", err)
 	}
@@ -56,7 +57,7 @@ func mergeAnonymousSessions(ctx context.Context, pg sessionStore, graph GraphMer
 //
 // The graph is merged first. That step is idempotent, and Postgres marks the
 // sessions as merged, so after a failure this can simply run again.
-func mergeClaimedSessions(ctx context.Context, pg sessionStore, graph GraphMerger, userID string) error {
+func mergeClaimedSessions(ctx context.Context, pg sessionStore, graph UserGraph, userID string) error {
 	sessions, err := pg.ClaimedSessions(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("find claimed sessions: %w", err)

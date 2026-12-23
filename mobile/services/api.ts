@@ -188,6 +188,11 @@ export async function endSignIn(refreshToken: string): Promise<void> {
   }
 }
 
+/** Deletes the account of the signed-in user and all its data on the server. */
+export async function deleteAccount(): Promise<void> {
+  await api.delete('/api/v1/me');
+}
+
 // ── Discovery ─────────────────────────────────────────────────────────────────
 
 export async function getTrending(country = 'US', limit = 20): Promise<Movie[]> {

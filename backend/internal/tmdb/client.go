@@ -507,53 +507,55 @@ func (c *Client) GetTrendingMovies(ctx context.Context, page int) ([]int, error)
 	return ids, nil
 }
 
-// GetBulkMovieIDs downloads the TMDB daily export file and returns movie IDs
-// with popularity >= minPopularity. Use minPopularity=0 for all IDs.
-// The export file is a gzipped JSONL file at http://files.tmdb.org/p/exports/movie_ids_MM_DD_YYYY.json.gz
-func (c *Client) GetBulkMovieIDs(ctx context.Context, minPopularity float64) ([]int, error) {
-	// Build URL for yesterday's export (today's may not be ready yet)
-	yesterday := time.Now().UTC().AddDate(0, 0, -1)
-	exportURL := fmt.Sprintf("%s/movie_ids_%02d_%02d_%04d.json.gz",
-		exportsURL, yesterday.Month(), yesterday.Day(), yesterday.Year())
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, exportURL, nil)
+// bulkIDs downloads yesterday's export (today's may not be ready yet) and returns the IDs to keep.
+func (c *Client) bulkIDs(ctx context.Context, name string, keep func(tmdbBulkEntry) bool) ([]int, error) {
+	url := fmt.Sprintf("%s/%s_%s.json.gz", exportsURL, name, time.Now().UTC().AddDate(0, 0, -1).Format("01_02_2006"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("build bulk request: %w", err)
+		return nil, fmt.Errorf("TMDB export %s: %w", name, err)
 	}
-
-	resp, err := c.httpClient.Do(req)
+	client := *c.httpClient
+	client.Timeout = 10 * time.Minute // the file has more than a million lines
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("bulk export download: %w", err)
+		return nil, fmt.Errorf("TMDB export %s: %w", name, err)
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("bulk export returned status %d", resp.StatusCode)
+		return nil, fmt.Errorf("TMDB export %s returned status %d", name, resp.StatusCode)
 	}
-
 	gzr, err := gzip.NewReader(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("gzip reader: %w", err)
+		return nil, fmt.Errorf("TMDB export %s: %w", name, err)
 	}
 	defer gzr.Close()
 
 	var ids []int
-	decoder := json.NewDecoder(gzr)
-	for {
+	for decoder := json.NewDecoder(gzr); ; {
 		var entry tmdbBulkEntry
-		if err := decoder.Decode(&entry); err != nil {
-			if err == io.EOF {
-				break
-			}
-			// Skip malformed lines
-			continue
+		err := decoder.Decode(&entry)
+		if err == io.EOF {
+			return ids, nil
 		}
-		if entry.ID > 0 && !entry.Adult && (minPopularity <= 0 || entry.Popularity >= minPopularity) {
+		if typeErr := (*json.UnmarshalTypeError)(nil); errors.As(err, &typeErr) {
+			continue // only this line is unusual
+		}
+		if err != nil { // the decoder cannot go on after any other error
+			return nil, fmt.Errorf("TMDB export %s after %d titles: %w", name, len(ids), err)
+		}
+		if keep(entry) {
 			ids = append(ids, entry.ID)
 		}
 	}
+}
 
-	return ids, nil
+// GetBulkMovieIDs downloads the TMDB daily export file and returns movie IDs
+// with popularity >= minPopularity. Use minPopularity=0 for all IDs.
+// The export file is a gzipped JSONL file at http://files.tmdb.org/p/exports/movie_ids_MM_DD_YYYY.json.gz
+func (c *Client) GetBulkMovieIDs(ctx context.Context, minPopularity float64) ([]int, error) {
+	return c.bulkIDs(ctx, "movie_ids", func(e tmdbBulkEntry) bool {
+		return e.ID > 0 && !e.Adult && (minPopularity <= 0 || e.Popularity >= minPopularity)
+	})
 }
 
 // GetWatchProviders returns streaming providers for a title by media type ("movie" or "tv").
@@ -603,6 +605,9 @@ func (c *Client) GetWatchProviders(ctx context.Context, id int, mediaType string
 
 // ---- Internal helpers ----
 
+// ErrNotFound means that TMDB has no such title, for example because it was deleted.
+var ErrNotFound = errors.New("not found (404)")
+
 // withoutURL drops the request URL from an error of net/http. The URL contains
 // the API key, and these errors are logged.
 func withoutURL(err error) error {
@@ -627,7 +632,7 @@ func (c *Client) get(ctx context.Context, requestURL string, dst interface{}) er
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("not found (404)")
+		return ErrNotFound
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return fmt.Errorf("rate limited (429)")
@@ -665,45 +670,7 @@ func (c *Client) GetTrendingTVShows(ctx context.Context, page int) ([]int, error
 // GetBulkTVShowIDs downloads the TMDB daily TV show export and returns show IDs
 // with popularity >= minPopularity. Use minPopularity=0 for all IDs.
 func (c *Client) GetBulkTVShowIDs(ctx context.Context, minPopularity float64) ([]int, error) {
-	yesterday := time.Now().UTC().AddDate(0, 0, -1)
-	exportURL := fmt.Sprintf("%s/tv_series_ids_%02d_%02d_%04d.json.gz",
-		exportsURL, yesterday.Month(), yesterday.Day(), yesterday.Year())
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, exportURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build TV bulk request: %w", err)
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("TV bulk export download: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("TV bulk export returned status %d", resp.StatusCode)
-	}
-
-	gzr, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("gzip reader: %w", err)
-	}
-	defer gzr.Close()
-
-	var ids []int
-	decoder := json.NewDecoder(gzr)
-	for {
-		var entry tmdbBulkEntry
-		if err := decoder.Decode(&entry); err != nil {
-			if err == io.EOF {
-				break
-			}
-			continue
-		}
-		if entry.ID > 0 && (minPopularity <= 0 || entry.Popularity >= minPopularity) {
-			ids = append(ids, entry.ID)
-		}
-	}
-
-	return ids, nil
+	return c.bulkIDs(ctx, "tv_series_ids", func(e tmdbBulkEntry) bool {
+		return e.ID > 0 && (minPopularity <= 0 || e.Popularity >= minPopularity)
+	})
 }

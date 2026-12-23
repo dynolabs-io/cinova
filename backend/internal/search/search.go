@@ -29,9 +29,6 @@ const (
 	// and the search in the titles needs some of them when the model is slow.
 	modelTimeout = 10 * time.Second
 
-	// Sonnet 4.6 for NL search — quality matters for user-facing queries
-	searchModel = "claude-sonnet-4-6"
-
 	maxQueryLen = 300
 )
 
@@ -58,13 +55,14 @@ type Handler struct {
 }
 
 // NewHandler creates a new search Handler.
-func NewHandler(neo *graph.Driver, redis *store.RedisStore, cfg *config.Config) *Handler {
+func NewHandler(neo *graph.Driver, redis *store.RedisStore, cfg *config.Config, models http.RoundTripper) *Handler {
 	return &Handler{
 		titles: graph.NewMovieRepository(neo),
 		redis:  redis,
 		cfg:    cfg,
 		client: &http.Client{
-			Timeout: modelTimeout,
+			Timeout:   modelTimeout,
+			Transport: models,
 		},
 	}
 }
@@ -217,7 +215,7 @@ func (h *Handler) translateQuery(ctx context.Context, query, country string) (gr
 // askModel calls Axon's /v1/chat/completions and returns the text of the answer.
 func (h *Handler) askModel(ctx context.Context, userContent string) (string, error) {
 	reqBody := chatRequest{
-		Model: searchModel,
+		Model: h.cfg.SearchModel,
 		Messages: []chatMessage{
 			{Role: "system", Content: filterSystemPrompt},
 			{Role: "user", Content: userContent},

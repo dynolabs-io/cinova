@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/dynolabs-io/cinova/backend/internal/config"
 )
 
 const (
@@ -123,7 +126,7 @@ func runWorker() {
 
 	c, err := client.Dial(client.Options{
 		HostPort:  temporalAddress,
-		Namespace: "default",
+		Namespace: config.TemporalNamespace(),
 	})
 	if err != nil {
 		log.Fatal().Err(err).Str("address", temporalAddress).Msg("temporal: dial failed")
@@ -148,6 +151,10 @@ func runWorker() {
 	defer notifyWorker.Stop()
 
 	ensureSchedules(context.Background(), c)
+	go serveHealth(config.Port(), func(ctx context.Context) error {
+		_, err := c.CheckHealth(ctx, &client.CheckHealthRequest{})
+		return err
+	})
 
 	log.Info().
 		Str("address", temporalAddress).
@@ -157,6 +164,31 @@ func runWorker() {
 	if err := w.Run(worker.InterruptCh()); err != nil {
 		log.Fatal().Err(err).Msg("ingestion temporal worker stopped with error")
 	}
+}
+
+// serveHealth answers the probes of a long-running worker: /healthz while the process
+// runs, /readyz while it can reach Temporal.
+func serveHealth(port string, ready func(context.Context) error) {
+	srv := &http.Server{Addr: ":" + port, Handler: healthHandler(ready), ReadHeaderTimeout: 5 * time.Second}
+	log.Error().Err(srv.ListenAndServe()).Msg("health server stopped, the worker goes on")
+}
+
+func healthHandler(ready func(context.Context) error) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if err := ready(ctx); err != nil {
+			log.Warn().Err(err).Msg("not ready: temporal does not answer")
+			http.Error(w, "temporal does not answer", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	})
+	return mux
 }
 
 type ingestionScheduleSpec struct {
@@ -208,6 +240,13 @@ func ensureSchedules(ctx context.Context, c client.Client) {
 			cron:      "0 17 * * *", // daily 17:00 UTC: midday in the US, evening in Europe
 			taskQueue: notifyTaskQueue,
 			input:     IngestionInput{Mode: "notify"},
+			overlap:   enums.SCHEDULE_OVERLAP_POLICY_SKIP,
+		},
+		{
+			id:        "cinova-users-copy-daily",
+			cron:      "0 1 * * *",     // daily 01:00 UTC
+			taskQueue: notifyTaskQueue, // not behind a full ingestion
+			input:     IngestionInput{Mode: "copy-users"},
 			overlap:   enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		},
 	}

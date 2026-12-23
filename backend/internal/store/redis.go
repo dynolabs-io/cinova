@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -32,7 +33,7 @@ type RedisClient = RedisStore
 func NewRedisStore(ctx context.Context, redisURL string) (*RedisStore, error) {
 	opts, err := redis.ParseURL(redisURL)
 	if err != nil {
-		return nil, fmt.Errorf("redis parse url: %w", err)
+		return nil, errors.New("the address of the cache is not valid (special characters in the password must be percent-encoded)") // err would quote the password
 	}
 	opts.PoolSize = 10
 	opts.MinIdleConns = 2
@@ -168,6 +169,35 @@ func (r *RedisStore) Get(ctx context.Context, key string) (string, error) {
 // Set stores a raw string value with an optional TTL.
 func (r *RedisStore) Set(ctx context.Context, key, value string, ttl time.Duration) error {
 	return r.client.Set(ctx, key, value, ttl).Err()
+}
+
+// ---- Model in use ----
+
+const (
+	modelInUseKey = "cinova:model:in-use"
+
+	// modelInUseTTL covers a long chat answer and the time to read it and ask again.
+	modelInUseTTL = 2 * time.Minute
+)
+
+// MarkModelInUse tells the batch jobs that somebody is chatting or searching.
+func (r *RedisStore) MarkModelInUse(ctx context.Context) error {
+	return r.client.Set(ctx, modelInUseKey, "1", modelInUseTTL).Err()
+}
+
+// WaitForIdleModel returns once nobody has used the chat or the search for a while.
+func (r *RedisStore) WaitForIdleModel(ctx context.Context) error {
+	for {
+		ttl, err := r.client.PTTL(ctx, modelInUseKey).Result()
+		if err != nil || ttl <= 0 {
+			return err
+		}
+		select {
+		case <-time.After(ttl):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // ---- Helpers ----

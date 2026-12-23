@@ -26,7 +26,7 @@ go run ./cmd/api
 go run ./cmd/ingestion --mode=delta --country=US
 
 # Run a full bulk ingestion (first-time setup, takes several hours)
-go run ./cmd/ingestion --mode=bulk --country=US
+go run ./cmd/ingestion --mode=full --country=US
 ```
 
 Required env vars are documented in `backend/.env.example`. Secrets policy is in [SECURITY.md](SECURITY.md).
@@ -63,11 +63,12 @@ npx expo run:android
 
 > Source: previously the "CI/CD Pipeline" section of `README.md` (merged here on 2026-05-21); rewired on 2026-05-21 to retire EAS/Expo-Go and adopt the vcard-sibling macOS-native TestFlight pipeline (issue #100).
 
-Three GitHub Actions workflows live in `.github/workflows/`:
+These GitHub Actions workflows live in `.github/workflows/`:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `backend.yml` | push to `main` under `backend/**` | Builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
+| `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres, Neo4j and Valkey |
+| `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
@@ -107,6 +108,21 @@ Required repo secrets:
 | `IOS_DIST_PROVISION` | (reserved — `ios.yml` regenerates via fastlane sigh) | base64 of `Cinova_AppStore.mobileprovision` |
 
 Bootstrap on a fresh clone via `./scripts/bootstrap-secrets.sh` — prompts for each value once and pushes via `gh secret set`. The 6 Apple secrets belong to the single Apple Developer Team, not to one app. For the certificate see the next section. The 7th (`IOS_DIST_PROVISION`) is per-app and must be generated fresh for `io.dynolabs.cinova` in the Apple Developer portal.
+
+### Settings of the backend
+
+All settings are environment variables (`backend/internal/config/config.go`). A missing required one or a file that cannot be read stops the start, with every problem named at once.
+
+| Setting | Meaning |
+|---|---|
+| `<NAME>_FILE` | For every secret: the file that holds the value of `<NAME>`, for example `JWT_SECRET_FILE`. The file wins over `<NAME>`. An empty file counts as not set |
+| `DATABASE_BINDING_DIR` | Instead of `DATABASE_URL`: a folder with the files `host`, `port`, `database`, `username`, `password`, `sslmode` and, if needed, `ca.crt` |
+| `REDIS_URL`, `REDIS_PASSWORD_FILE` | Address of the cache, and the file with its password |
+| `AXON_CHAT_MODEL`, `AXON_SEARCH_MODEL`, `AXON_ENRICHMENT_MODEL` | Model names, as the gateway in `AXON_URL` knows them. `AXON_MODEL` was never used and is gone |
+| `AXON_MAX_CALLS` | How many model calls one process runs at once, 4 by default. The gateway is shared: with more than one API pod the limit counts per pod. The ingestion program always runs one |
+| `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` | The namespace is `default` if not set |
+
+Files are read once, at the start. After a password changes, restart the service. The ingestion worker answers `/healthz` and `/readyz` on `PORT` (8080), like the API.
 
 ### The signing certificate
 
@@ -159,13 +175,31 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 
 | Mode | Command | When |
 |---|---|---|
-| Delta | `go run ./cmd/ingestion --mode=delta --country=<ISO>` | Daily CronJob — syncs recent TMDB changes |
-| Bulk | `go run ./cmd/ingestion --mode=bulk --country=<ISO>` | First-time setup; takes hours |
-| Enrichment | `--mode=enrich` | Nightly CronJob — themes/moods via Axon |
+| Delta | `go run ./cmd/ingestion --mode=delta --country=<ISO>` | Daily CronJob — syncs recent TMDB changes, without the texts |
+| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. Loads the titles, without the texts. A run that was cut off goes on where it stopped if it began less than 6 days ago with the same settings, `--restart` loads everything again (only by hand: a job that repeats itself would start from zero each time). Stops with an error when more than half of 500 titles in a row fail |
+| Enrichment | `--mode=enrich-only` | Nightly CronJob — themes, moods and texts via Axon. The only mode that calls the model: one call at a time, and it waits while somebody uses the chat or the search. A title without a result is tried again after three days, alone. Stops with an error after five failed calls in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
+| Copy of the user data | `--mode=copy-users` | Daily 01:00 UTC. Copies ratings, watchlists, dismissals and scoring profiles from Neo4j to Postgres. A successful run deletes the copies older than 14 days. See [Neo4j was lost](#neo4j-was-lost) when it fails |
+| Restore of the user data | `--mode=restore-users --copy=<time>` | By hand. Without `--copy` it lists the copies |
 
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
+
+A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer, or user data is gone and somebody has to look.
+
+### Neo4j was lost
+
+`--mode=copy-users` ends with an error when the graph has less than half of the records of an earlier copy, and names that copy. It then deletes no copies, so there is time to look.
+
+1. Start Neo4j with an empty volume. The API and the ingestion create the schema themselves.
+2. `ingestion --mode=restore-users --copy=<time>` with the copy from the error. Titles that are missing are loaded from TMDB first, one after the other, about one to two seconds each. If it ends with an error, or if people used the app meanwhile, run it again.
+3. Run `--mode=full` to load the rest of the films, then `--mode=enrich-only` for the texts.
+
+The restore keeps whatever is newer than the copy. Things that somebody removed after the copy was taken come back.
+
+If the records went down for a good reason, delete the earlier copies: `DELETE FROM user_copies WHERE taken_at < '<time>'`.
+
+People delete their account in the app. That also deletes their records in all copies.
 
 ## GitHub issue bootstrap
 

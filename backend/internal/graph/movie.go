@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/neo4j/neo4j-go-driver/v5/neo4j/dbtype"
 
@@ -1262,16 +1263,18 @@ func (r *MovieRepository) UpdateNodeScore(ctx context.Context, label string, tmd
 }
 
 // GetMoviesWithoutSynopsis returns up to limit Movie nodes that lack a cinova_synopsis,
-// have a non-empty overview (so they can be enriched), ordered by popularity desc.
-func (r *MovieRepository) GetMoviesWithoutSynopsis(ctx context.Context, limit int) ([]models.Movie, error) {
+// have a non-empty overview (so they can be enriched), ordered by popularity desc: those
+// that were never tried, or if triedBefore is set, those that were last tried before it.
+func (r *MovieRepository) GetMoviesWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.Movie, error) {
 	records, err := r.driver.RunQuery(ctx, `
 		MATCH (m:Movie)
 		WHERE (m.cinova_synopsis IS NULL OR m.cinova_synopsis = '')
 		  AND m.overview IS NOT NULL AND m.overview <> ''
+		  AND CASE WHEN $tried_before = '' THEN m.enrich_tried_at IS NULL ELSE m.enrich_tried_at < $tried_before END
 		RETURN m
-		ORDER BY m.popularity DESC
+		ORDER BY coalesce(m.enrich_tried_at, ''), m.popularity DESC, m.tmdb_id
 		LIMIT $limit
-	`, map[string]interface{}{"limit": limit})
+	`, map[string]interface{}{"tried_before": triedAt(triedBefore), "limit": limit})
 	if err != nil {
 		return nil, fmt.Errorf("GetMoviesWithoutSynopsis: %w", err)
 	}
@@ -1283,6 +1286,27 @@ func (r *MovieRepository) GetMoviesWithoutSynopsis(ctx context.Context, limit in
 		}
 	}
 	return movies, nil
+}
+
+// MarkEnrichmentTried remembers which of the titles (label Movie or TVShow) got no synopsis.
+// With a zero time they count as never tried.
+func (r *MovieRepository) MarkEnrichmentTried(ctx context.Context, label string, tmdbIDs []int64, at time.Time) error {
+	err := r.driver.RunWriteUnit(ctx, fmt.Sprintf(`
+		MATCH (n:%s) WHERE n.tmdb_id IN $ids AND coalesce(n.cinova_synopsis, '') = ''
+		SET n.enrich_tried_at = CASE WHEN $at = '' THEN null ELSE $at END
+	`, label), map[string]interface{}{"ids": tmdbIDs, "at": triedAt(at)})
+	if err != nil {
+		return fmt.Errorf("MarkEnrichmentTried: %w", err)
+	}
+	return nil
+}
+
+// triedAt formats a time so that the database can compare it as text.
+func triedAt(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // QualityReport is returned by SampleQuality and summarises field completeness.
@@ -1625,16 +1649,17 @@ func (r *MovieRepository) UpdateMoviePlotSummary(ctx context.Context, tmdbID int
 	})
 }
 
-// GetTVShowsWithoutSynopsis returns up to limit TVShow nodes that lack a cinova_synopsis.
-func (r *MovieRepository) GetTVShowsWithoutSynopsis(ctx context.Context, limit int) ([]models.TVShow, error) {
+// GetTVShowsWithoutSynopsis is GetMoviesWithoutSynopsis for TVShow nodes.
+func (r *MovieRepository) GetTVShowsWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.TVShow, error) {
 	records, err := r.driver.RunQuery(ctx, `
 		MATCH (s:TVShow)
 		WHERE (s.cinova_synopsis IS NULL OR s.cinova_synopsis = '')
 		  AND s.overview IS NOT NULL AND s.overview <> ''
+		  AND CASE WHEN $tried_before = '' THEN s.enrich_tried_at IS NULL ELSE s.enrich_tried_at < $tried_before END
 		RETURN s
-		ORDER BY s.popularity DESC
+		ORDER BY coalesce(s.enrich_tried_at, ''), s.popularity DESC, s.tmdb_id
 		LIMIT $limit
-	`, map[string]interface{}{"limit": limit})
+	`, map[string]interface{}{"tried_before": triedAt(triedBefore), "limit": limit})
 	if err != nil {
 		return nil, fmt.Errorf("GetTVShowsWithoutSynopsis: %w", err)
 	}

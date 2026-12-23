@@ -29,8 +29,6 @@ import (
 )
 
 const (
-	chatModel        = "claude-haiku-4-5-20251001"
-	intentModel      = "claude-haiku-4-5-20251001"
 	intentTimeout    = 15 * time.Second
 	recommendTimeout = 60 * time.Second
 	historyLimit     = 10 // turns kept as context
@@ -218,12 +216,12 @@ type Service struct {
 }
 
 // New creates a new chat Service.
-func New(repo *graph.MovieRepository, pg *store.PostgresStore, cfg *config.Config) *Service {
+func New(repo *graph.MovieRepository, pg *store.PostgresStore, cfg *config.Config, models http.RoundTripper) *Service {
 	return &Service{
 		repo:   repo,
 		pg:     pg,
 		cfg:    cfg,
-		client: &http.Client{Timeout: recommendTimeout},
+		client: &http.Client{Timeout: recommendTimeout, Transport: models},
 		tracer: langfuse.NewClient(cfg.LangfuseURL, cfg.LangfusePublicKey, cfg.LangfuseSecretKey),
 	}
 }
@@ -344,7 +342,7 @@ func (s *Service) extractIntent(ctx context.Context, history []models.ChatMessag
 	intentCtx, cancel := context.WithTimeout(ctx, intentTimeout)
 	defer cancel()
 
-	raw, err := s.callAxonWithModel(intentCtx, messages, 400, intentModel)
+	raw, err := s.callAxonWithModel(intentCtx, messages, 400, s.cfg.ChatModel)
 	if err != nil {
 		return nil, messages, err
 	}
@@ -454,7 +452,7 @@ func (s *Service) writeRecommendations(
 
 // callAxon sends a chat completions request and returns the text content.
 func (s *Service) callAxon(ctx context.Context, messages []axonMessage, maxTokens int) (string, error) {
-	return s.callAxonWithModel(ctx, messages, maxTokens, chatModel)
+	return s.callAxonWithModel(ctx, messages, maxTokens, s.cfg.ChatModel)
 }
 
 func (s *Service) callAxonWithModel(ctx context.Context, messages []axonMessage, maxTokens int, model string) (string, error) {
@@ -554,8 +552,8 @@ func (s *Service) StreamChat(
 		SessionID:    sessionID,
 		Country:      country,
 		UserMessage:  newMessage,
-		RecommendModel: chatModel,
-		IntentModel:    intentModel,
+		RecommendModel: s.cfg.ChatModel,
+		IntentModel:    s.cfg.ChatModel,
 	}
 
 	sendSSE := func(v interface{}) {
@@ -812,7 +810,7 @@ func (s *Service) streamAxonToSSE(
 	flusher http.Flusher,
 ) (reply string, recJSON string, err error) {
 	reqBody := axonStreamRequest{
-		Model:     chatModel,
+		Model:     s.cfg.ChatModel,
 		Messages:  messages,
 		MaxTokens: maxTokens,
 		Stream:    true,
@@ -839,7 +837,7 @@ func (s *Service) streamAxonToSSE(
 	}
 
 	// No global timeout on streaming client — context controls it
-	streamClient := &http.Client{}
+	streamClient := &http.Client{Transport: s.client.Transport}
 	resp, err := streamClient.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("axon stream http: %w", err)
