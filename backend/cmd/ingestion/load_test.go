@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/dynolabs-io/cinova/backend/internal/enrichment"
 )
 
 type fakePositions struct {
@@ -142,6 +145,23 @@ func TestEnrichmentStopsWhenTheModelIsDown(t *testing.T) {
 	})
 	if err != nil || calls != maxFailedCalls {
 		t.Errorf("only old failures: %v after %d calls", err, calls)
+	}
+	// Fewer new titles than it takes to stop: a model that is down must still show
+	fewNew := func(failure error) error {
+		left := 2
+		return enrichAll(context.Background(), "movie", func(triedBefore time.Time, _ int) (int, int, error) {
+			if left == 0 || !triedBefore.IsZero() {
+				return 0, 0, nil
+			}
+			left--
+			return 5, 0, failure
+		})
+	}
+	if err := fewNew(fmt.Errorf("%w: status 401", enrichment.ErrNoAnswer)); !errors.As(err, &finalError{}) {
+		t.Errorf("few new titles, model down: %v", err)
+	}
+	if err := fewNew(errors.New("no JSON")); err != nil {
+		t.Errorf("few new titles, bad answers: %v", err)
 	}
 	graphDown := func(time.Time, int) (int, int, error) { return 0, 0, down }
 	if err := enrichAll(context.Background(), "movie", graphDown); !errors.Is(err, down) || errors.As(err, &finalError{}) {

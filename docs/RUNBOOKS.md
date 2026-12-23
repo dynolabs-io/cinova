@@ -176,7 +176,7 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Mode | Command | When |
 |---|---|---|
 | Delta | `go run ./cmd/ingestion --mode=delta --country=<ISO>` | Daily CronJob — syncs recent TMDB changes, without the texts |
-| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. Loads the titles, without the texts. A run that was cut off goes on where it stopped if it began less than 6 days ago with the same settings, `--restart` loads everything again. Stops with an error when more than half of 500 titles in a row fail |
+| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. Loads the titles, without the texts. A run that was cut off goes on where it stopped if it began less than 6 days ago with the same settings, `--restart` loads everything again (only by hand: a job that repeats itself would start from zero each time). Stops with an error when more than half of 500 titles in a row fail |
 | Enrichment | `--mode=enrich-only` | Nightly CronJob — themes, moods and texts via Axon. The only mode that calls the model: one call at a time, and it waits while somebody uses the chat or the search. A title without a result is tried again after three days, alone. Stops with an error after five failed calls in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
@@ -199,7 +199,7 @@ The restore keeps whatever is newer than the copy. Things that somebody removed 
 
 If the records went down for a good reason, delete the earlier copies: `DELETE FROM user_copies WHERE taken_at < '<time>'`.
 
-Whoever deletes an account must also delete its rows in `user_copy_records`, and those of the sessions it signed in from.
+People delete their account in the app. That also deletes their records in all copies.
 
 ## GitHub issue bootstrap
 

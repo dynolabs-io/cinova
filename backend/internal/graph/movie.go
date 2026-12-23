@@ -1289,10 +1289,11 @@ func (r *MovieRepository) GetMoviesWithoutSynopsis(ctx context.Context, triedBef
 }
 
 // MarkEnrichmentTried remembers which of the titles (label Movie or TVShow) got no synopsis.
+// With a zero time they count as never tried.
 func (r *MovieRepository) MarkEnrichmentTried(ctx context.Context, label string, tmdbIDs []int64, at time.Time) error {
 	err := r.driver.RunWriteUnit(ctx, fmt.Sprintf(`
 		MATCH (n:%s) WHERE n.tmdb_id IN $ids AND coalesce(n.cinova_synopsis, '') = ''
-		SET n.enrich_tried_at = $at
+		SET n.enrich_tried_at = CASE WHEN $at = '' THEN null ELSE $at END
 	`, label), map[string]interface{}{"ids": tmdbIDs, "at": triedAt(at)})
 	if err != nil {
 		return fmt.Errorf("MarkEnrichmentTried: %w", err)

@@ -64,4 +64,8 @@ func TestTitlesWithoutSynopsis(t *testing.T) {
 			t.Errorf("%s: movies %v, shows %v", c.name, gotMovies, gotShows)
 		}
 	}
+	must(t, r.MarkEnrichmentTried(ctx, "Movie", []int64{103}, time.Time{}))
+	if movies, err := r.GetMoviesWithoutSynopsis(ctx, time.Time{}, 5); err != nil || len(movies) != 2 {
+		t.Errorf("after a forgotten try: %d movies, %v", len(movies), err)
+	}
 }

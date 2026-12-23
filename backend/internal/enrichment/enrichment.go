@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -130,6 +131,9 @@ func (c *Client) ProcessMovieBatch(ctx context.Context, movies []models.Movie, r
 	return c.enrichBatch(ctx, movies, repo, "movie")
 }
 
+// ErrNoAnswer means that the model could not be asked. That says nothing about the titles.
+var ErrNoAnswer = errors.New("no answer from the model")
+
 // ProcessTVBatch is ProcessMovieBatch for TV shows.
 func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo *graph.MovieRepository) (int, error) {
 	movies := make([]models.Movie, 0, len(shows))
@@ -189,7 +193,7 @@ func (c *Client) enrichBatch(ctx context.Context, movies []models.Movie, repo gr
 
 	results, err := c.callChatCompletions(ctx, enrichmentSystemPrompt, userContent, 12000)
 	if err != nil {
-		return 0, fmt.Errorf("chat completions: %w", err)
+		return 0, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 
 	items, err := parseEnrichResponse(results)

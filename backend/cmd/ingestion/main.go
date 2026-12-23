@@ -586,6 +586,9 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 		enrichCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		enrichData, enrichErr := wikiClient.GetMovieEnrichment(enrichCtx, movie.WikidataID)
 		cancel()
+		if enrichErr != nil {
+			log.Warn().Err(enrichErr).Int("tmdb_id", id).Msg("no critics and awards from Wikidata, the score is without them until the next load")
+		}
 
 		if enrichErr == nil && enrichData != nil {
 			movie.Awards = enrichData.Awards
@@ -671,6 +674,9 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikid
 		enrichCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		enrichData, enrichErr := wikiClient.GetMovieEnrichment(enrichCtx, show.WikidataID)
 		cancel()
+		if enrichErr != nil {
+			log.Warn().Err(enrichErr).Int("tmdb_id", id).Msg("no critics from Wikidata, the score is without them until the next load")
+		}
 
 		if enrichErr == nil && enrichData != nil {
 			var criticSignals []float64
@@ -745,6 +751,7 @@ func runWikidataInfluences(ctx context.Context, repo *graph.MovieRepository, wik
 
 // runEnrichOnly enriches the movies without cinova_synopsis.
 func runEnrichOnly(ctx context.Context, enrichClient *enrichment.Client, repo *graph.MovieRepository) error {
+	var unanswered []int64
 	err := enrichAll(ctx, "movie", func(triedBefore time.Time, size int) (int, int, error) {
 		movies, err := repo.GetMoviesWithoutSynopsis(ctx, triedBefore, size)
 		if err != nil || len(movies) == 0 {
@@ -755,15 +762,19 @@ func runEnrichOnly(ctx context.Context, enrichClient *enrichment.Client, repo *g
 			ids = append(ids, m.TMDBID)
 		}
 		stored, err := enrichClient.ProcessMovieBatch(ctx, movies, repo)
+		if triedBefore.IsZero() && errors.Is(err, enrichment.ErrNoAnswer) {
+			unanswered = append(unanswered, ids...)
+		}
 		return len(movies), stored, errors.Join(err, repo.MarkEnrichmentTried(ctx, "Movie", ids, time.Now()))
 	})
 	runQualityCheck(ctx, repo, "phase2-final", 0)
-	return err
+	return forgetTries(ctx, repo, "Movie", unanswered, err)
 }
 
 // runEnrichOnlyTV is the TV show counterpart of runEnrichOnly.
 func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo *graph.MovieRepository) error {
-	return enrichAll(ctx, "tv", func(triedBefore time.Time, size int) (int, int, error) {
+	var unanswered []int64
+	err := enrichAll(ctx, "tv", func(triedBefore time.Time, size int) (int, int, error) {
 		shows, err := repo.GetTVShowsWithoutSynopsis(ctx, triedBefore, size)
 		if err != nil || len(shows) == 0 {
 			return 0, 0, err
@@ -773,8 +784,12 @@ func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo 
 			ids = append(ids, s.TMDBID)
 		}
 		stored, err := enrichClient.ProcessTVBatch(ctx, shows, repo)
+		if triedBefore.IsZero() && errors.Is(err, enrichment.ErrNoAnswer) {
+			unanswered = append(unanswered, ids...)
+		}
 		return len(shows), stored, errors.Join(err, repo.MarkEnrichmentTried(ctx, "TVShow", ids, time.Now()))
 	})
+	return forgetTries(ctx, repo, "TVShow", unanswered, err)
 }
 
 // runPlotRecovery fetches Wikipedia plot summaries for Movie nodes that have a

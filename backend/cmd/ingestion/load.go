@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/enrichment"
+	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/tmdb"
 )
 
@@ -75,6 +76,7 @@ func loadAll(ctx context.Context, pos loadPositions, load string, ids []int, res
 // or were last tried before triedBefore, and remembers the try.
 func enrichAll(ctx context.Context, mediaType string, batch func(triedBefore time.Time, size int) (taken, stored int, err error)) error {
 	total, start := 0, time.Now()
+	var noAnswer error
 	for _, again := range []bool{false, true} {
 		triedBefore, size := time.Time{}, enrichment.BatchSize
 		if again {
@@ -99,6 +101,9 @@ func enrichAll(ctx context.Context, mediaType string, batch func(triedBefore tim
 				continue
 			}
 			failures++
+			if !again && errors.Is(err, enrichment.ErrNoAnswer) {
+				noAnswer = err
+			}
 			if err == nil {
 				err = errors.New("the answer has no text for any title")
 			}
@@ -109,8 +114,20 @@ func enrichAll(ctx context.Context, mediaType string, batch func(triedBefore tim
 			}
 		}
 	}
+	if total == 0 && noAnswer != nil { // too few new titles for maxFailedCalls
+		return finalError{fmt.Errorf("enrichment of %s: %w", mediaType, noAnswer)}
+	}
 	log.Info().Str("media_type", mediaType).Int("enriched", total).Msg("enrichment complete")
 	return nil
+}
+
+// forgetTries makes titles new again when the run failed and the model gave no answer for them.
+// The tries go from the most popular title down, so those would otherwise wait the longest.
+func forgetTries(ctx context.Context, repo *graph.MovieRepository, label string, ids []int64, runErr error) error {
+	if len(ids) == 0 || !errors.As(runErr, &finalError{}) {
+		return runErr
+	}
+	return errors.Join(runErr, repo.MarkEnrichmentTried(ctx, label, ids, time.Time{}))
 }
 
 // sourceDown tells whether so many titles failed that the source is probably down.
