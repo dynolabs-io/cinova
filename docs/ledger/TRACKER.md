@@ -7,7 +7,7 @@
 
 ## 2026-12-23 — Current state (34 open issues)
 
-Checked against the code, not against labels. Everything is in [PR #114](https://github.com/dynolabs-io/cinova/pull/114), not merged. Merging starts the backend image build and `ios.yml`, which revokes Apple distribution certificates older than an hour on the shared team.
+Checked against the code, not against labels. Everything is in [PR #114](https://github.com/dynolabs-io/cinova/pull/114), not merged. Merging starts the backend image build and `ios.yml`. `ios.yml` is changed to sign with the shared Apple certificate from the secrets. This has not run yet, and Apple refuses the team until the Account Holder accepts an agreement (seen in a release run of iogrid on 23 December). The old version revoked every distribution certificate of the team older than an hour, also those of the sibling apps.
 
 What is proven: Go build, vet and unit tests pass, and the new SQL and Cypher pass on a temporary Postgres 16 and Neo4j 5.26 with a handful of test films. The mobile code passes type check and lint in CI. What is not: nothing has run on a phone or with production data.
 

@@ -50,7 +50,8 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | `OPENOVA_PRIVATE_PAT` | GitHub repo secret on `dynolabs-io/cinova` | Rotate every 90 days; tied to the cinova-bot machine user. |
 | `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
 | `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
-| Apple Developer / Google Play credentials | EAS dashboard only | Apple-cert lifecycle; Google service-account key 12 months. |
+| App Store Connect API key, Apple Distribution certificate | GitHub repo secrets, used by `ios.yml` | The certificate is shared by the whole Apple team: replace it before it expires, never revoke it. |
+| Google Play credentials | EAS dashboard only | Service-account key 12 months. |
 
 Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not commit a populated `.env`.
 

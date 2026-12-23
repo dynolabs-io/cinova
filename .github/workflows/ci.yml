@@ -6,11 +6,13 @@ on:
     paths:
       - 'mobile/**'
       - '.github/workflows/ci.yml'
+      - '.github/workflows/ios.yml'
   pull_request:
     branches: [main]
     paths:
       - 'mobile/**'
       - '.github/workflows/ci.yml'
+      - '.github/workflows/ios.yml'
   workflow_dispatch:
 
 jobs:
@@ -30,3 +32,8 @@ jobs:
       - run: npm ci || npm install --legacy-peer-deps
       - run: npx tsc --noEmit
       - run: npm run lint
+      - name: Test the iOS signing check
+        working-directory: mobile/scripts
+        run: |
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 -m unittest test_ios_signing
