@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -17,18 +18,8 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 )
 
-// How a part tests its methods in both databases:
-//
-//	type listRepo interface{ GetTrending(context.Context, string, int) ([]models.Movie, error) }
-//	var _, _ listRepo = (*PostgresRepository)(nil), (*MovieRepository)(nil)
-//
-//	forBoth(t, testData{movies: films}, func(t *testing.T, ctx context.Context, r listRepo) { ... })
-//
-// postgresWith(t, data) and neo4jWith(t, data) give one of them, with r.pool or r.driver.
-
 // testData is what a database holds when a test begins. The titles come with their genres,
-// people, themes, moods, providers and awards. Neo4j has one score per theme and mood, not one
-// per title, so a name needs the same score everywhere.
+// people, themes, moods, providers and awards.
 type testData struct {
 	movies          []models.Movie
 	shows           []models.TVShow
@@ -59,10 +50,31 @@ func timed(actions []userAction) []userAction {
 	return out
 }
 
-// forBoth runs a test in each database that is configured. R is the interface of a part.
-func forBoth[R any](t *testing.T, d testData, test func(t *testing.T, ctx context.Context, r R)) {
-	t.Run("PostgreSQL", func(t *testing.T) { test(t, context.Background(), any(postgresWith(t, d)).(R)) })
-	t.Run("Neo4j", func(t *testing.T) { test(t, context.Background(), any(neo4jWith(t, d)).(R)) })
+var (
+	netflix = models.Provider{ProviderID: 8, ProviderName: "Netflix", Type: "flatrate", Country: "US"}
+	hulu    = models.Provider{ProviderID: 15, ProviderName: "Hulu", Type: "flatrate", Country: "US"}
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func titles(movies []models.Movie) []string {
+	out := []string{}
+	for _, m := range movies {
+		out = append(out, m.Title)
+	}
+	return out
+}
+
+func want(t *testing.T, what string, got, expected any) {
+	t.Helper()
+	if !reflect.DeepEqual(got, expected) {
+		t.Errorf("%s: got %v, want %v", what, got, expected)
+	}
 }
 
 // postgresWith fills a schema of its own in the database with the URL TEST_DATABASE_URL, so the
@@ -105,7 +117,7 @@ func loadPostgres(t *testing.T, pool *pgxpool.Pool, d testData) {
 	rows := map[string][][]any{}
 	add := func(table string, values ...any) { rows[table] = append(rows[table], values) }
 
-	// Rows that several titles share, by their first column. The last one wins, as in Neo4j.
+	// Rows that several titles share, by their first column. The last one wins.
 	shared := map[string]map[any][]any{}
 	share := func(table string, key any, values ...any) {
 		if shared[table] == nil {
@@ -223,43 +235,4 @@ func loadPostgres(t *testing.T, pool *pgxpool.Pool, d testData) {
 	// COPY does not count the IDs of the tags. The next one that a test writes must be new
 	_, err := pool.Exec(ctx, `SELECT setval(pg_get_serial_sequence('tags', 'id'), count(*) + 1) FROM tags`)
 	must(t, err)
-}
-
-// neo4jWith fills the empty Neo4j through the methods of the program.
-func neo4jWith(t *testing.T, d testData) *MovieRepository {
-	t.Helper()
-	r, ctx := emptyNeo4j(t)
-	addTags := func(mediaType string, id int64, themes []models.Theme, moods []models.Mood) {
-		for _, x := range themes {
-			must(t, r.UpsertTheme(ctx, int(id), x.Name, x.Score, mediaType))
-		}
-		for _, x := range moods {
-			must(t, r.UpsertMood(ctx, int(id), x.Name, x.Score, mediaType))
-		}
-	}
-	for _, m := range d.movies {
-		must(t, r.UpsertMovie(ctx, &m))
-		addTags("movie", m.TMDBID, m.Themes, m.Moods)
-		for _, a := range m.Awards {
-			must(t, r.UpsertMovieAward(ctx, m.TMDBID, a))
-		}
-		must(t, r.SetVerticalTrailerKey(ctx, int(m.TMDBID), m.VerticalTrailerYouTubeKey))
-	}
-	for _, s := range d.shows {
-		must(t, r.UpsertTVShow(ctx, &s))
-		addTags("tv", s.TMDBID, s.Themes, s.Moods)
-	}
-	records := []models.UserRecord{}
-	for _, a := range timed(d.actions) {
-		props := map[string]any{timeProp[a.kind]: a.at.UTC().Format(time.RFC3339)}
-		if a.kind == "RATED" {
-			props["score"] = a.score
-		}
-		records = append(records, models.UserRecord{
-			OwnerType: a.ownerType, OwnerID: a.ownerID, Kind: a.kind, MediaType: a.mediaType, TMDBID: a.tmdbID, Props: props,
-		})
-	}
-	_, err := r.RestoreUserRecords(ctx, records)
-	must(t, err)
-	return r
 }

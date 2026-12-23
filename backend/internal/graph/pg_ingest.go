@@ -17,7 +17,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
-// repeatFor is as long as the driver of Neo4j repeats a write.
+// repeatFor is how long a job tries the same again.
 var repeatFor = 30 * time.Second
 
 // repeated does the work of a job again while the database is away for a moment. That is "at least

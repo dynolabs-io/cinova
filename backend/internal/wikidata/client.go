@@ -553,7 +553,7 @@ func parseYear(s string) int {
 }
 
 // GetDirectorInfluencesWithLabels returns director influence pairs with human-readable names.
-// Fetches up to 10k pairs. Used during full ingestion to wire INFLUENCED_BY edges.
+// Fetches up to 10k pairs. Used during full ingestion to store who influenced whom.
 func (c *Client) GetDirectorInfluencesWithLabels(ctx context.Context) ([]InfluenceWithLabels, error) {
 	sparql := `
 SELECT ?directorLabel ?influencerLabel WHERE {

@@ -25,8 +25,7 @@ func NewInteractionHandler(repo *graph.PostgresRepository, pg *store.PostgresSto
 	return &InteractionHandler{repo: repo, pg: pg, redis: redis}
 }
 
-// ownerInfo derives the Neo4j owner node label and ID from the request context.
-// Anonymous sessions use Session nodes; registered users use User nodes.
+// ownerInfo returns who acts: an anonymous session or an account.
 func ownerInfo(r *http.Request) (ownerID, ownerType string) {
 	if auth.IsAnonymousFromCtx(r.Context()) {
 		return auth.SessionIDFromCtx(r.Context()), "Session"

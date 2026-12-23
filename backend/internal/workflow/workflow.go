@@ -2,7 +2,7 @@
 //
 // The pipeline has three activities executed sequentially:
 //  1. ExtractIntent  — Haiku parses the user message into structured filters
-//  2. FetchCandidates — Neo4j returns matching film candidates
+//  2. FetchCandidates — the database returns matching film candidates
 //  3. WriteRecommendations — Sonnet selects + writes personalised reasons
 package workflow
 

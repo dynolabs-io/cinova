@@ -13,22 +13,6 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
-type listRepo interface {
-	GetTrending(ctx context.Context, country string, limit int) ([]models.Movie, error)
-	GetPopular(ctx context.Context, country string, limit, offset int) ([]models.Movie, error)
-	GetReels(ctx context.Context, country string, limit int) ([]models.Movie, error)
-	GetDiscoverMosaic(ctx context.Context, country string, filter models.DiscoverFilter, limit, offset int) ([]models.Movie, error)
-	GetRecommendations(ctx context.Context, ownerID, ownerType, country string, limit int) ([]models.Movie, error)
-	GetNewReleases(ctx context.Context, country, since, until string, limit int) ([]models.Movie, error)
-	GetAwardedMovies(ctx context.Context, country string, limit int) ([]AwardedMovie, error)
-	GetHomeSeeds(ctx context.Context, userID string, limit int) ([]HomeSeed, error)
-	GetSimilarMovies(ctx context.Context, seedID int64, userID, country string, limit int) ([]SimilarMovie, error)
-	GetTopNames(ctx context.Context, dimension, userID, country string, limit int) ([]string, error)
-	GetDismissedIDs(ctx context.Context, userID string) (map[int64]bool, error)
-}
-
-var _, _ listRepo = (*PostgresRepository)(nil), (*MovieRepository)(nil)
-
 var (
 	crime, drama = models.Genre{ID: 80, Name: "Crime"}, models.Genre{ID: 18, Name: "Drama"}
 	western      = models.Genre{ID: 37, Name: "Western"}
@@ -161,200 +145,197 @@ func TestLists(t *testing.T) {
 	}
 	const all = 50
 
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r listRepo) {
-		t.Run("GetTrending", func(t *testing.T) {
-			for _, tc := range []struct {
-				country string
-				limit   int
-				want    []string
-			}{
-				{"US", all, []string{"Paddington", "Heat", "Unforgiven", "The Searchers", "Drive", "No poster", "Out of Sight", "Ronin", "Collateral", "Undated", "Sixty", "Fifty"}},
-				{"US", 3, []string{"Paddington", "Heat", "Unforgiven"}},
-				{"TR", all, []string{"Eşkıya", "Heat"}},
-				{"FR", all, nil},
-			} {
-				got, err := r.GetTrending(ctx, tc.country, tc.limit)
-				must(t, err)
-				films(t, fmt.Sprint(tc.country, tc.limit), got, tc.country, tc.want...)
-			}
-		})
-		t.Run("GetPopular", func(t *testing.T) {
-			for _, tc := range []struct {
-				limit, offset int
-				want          []string
-			}{
-				{all, 0, []string{"Fifty", "Heat", "Collateral", "Drive", "Out of Sight", "Ronin", "Undated", "Sixty", "Unforgiven", "Paddington", "The Searchers", "No poster"}},
-				{2, 3, []string{"Drive", "Out of Sight"}},
-				{5, 10, []string{"The Searchers", "No poster"}},
-				{5, 15, nil},
-			} {
-				got, err := r.GetPopular(ctx, "US", tc.limit, tc.offset)
-				must(t, err)
-				films(t, fmt.Sprint(tc.limit, " from ", tc.offset), got, "US", tc.want...)
-			}
-		})
-		t.Run("GetReels", func(t *testing.T) {
-			for _, country := range []string{"US", "TR", "FR"} { // no filter: also a film that is not in the country, or nowhere
-				got, err := r.GetReels(ctx, country, all)
-				must(t, err)
-				slices.SortFunc(got, func(a, b models.Movie) int { return strings.Compare(a.Title, b.Title) })
-				films(t, country, got, country, "Heat", "No poster", "Rififi")
-			}
-			got, err := r.GetReels(ctx, "US", 2)
+	r, ctx := postgresWith(t, d), context.Background()
+	t.Run("GetTrending", func(t *testing.T) {
+		for _, tc := range []struct {
+			country string
+			limit   int
+			want    []string
+		}{
+			{"US", all, []string{"Paddington", "Heat", "Unforgiven", "The Searchers", "Drive", "No poster", "Out of Sight", "Ronin", "Collateral", "Undated", "Sixty", "Fifty"}},
+			{"US", 3, []string{"Paddington", "Heat", "Unforgiven"}},
+			{"TR", all, []string{"Eşkıya", "Heat"}},
+			{"FR", all, nil},
+		} {
+			got, err := r.GetTrending(ctx, tc.country, tc.limit)
 			must(t, err)
-			want(t, "limit", len(got), 2)
-		})
-		t.Run("GetDiscoverMosaic", func(t *testing.T) {
-			got, err := r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{}, all, 0)
+			films(t, fmt.Sprint(tc.country, tc.limit), got, tc.country, tc.want...)
+		}
+	})
+	t.Run("GetPopular", func(t *testing.T) {
+		for _, tc := range []struct {
+			limit, offset int
+			want          []string
+		}{
+			{all, 0, []string{"Fifty", "Heat", "Collateral", "Drive", "Out of Sight", "Ronin", "Undated", "Sixty", "Unforgiven", "Paddington", "The Searchers", "No poster"}},
+			{2, 3, []string{"Drive", "Out of Sight"}},
+			{5, 10, []string{"The Searchers", "No poster"}},
+			{5, 15, nil},
+		} {
+			got, err := r.GetPopular(ctx, "US", tc.limit, tc.offset)
+			must(t, err)
+			films(t, fmt.Sprint(tc.limit, " from ", tc.offset), got, "US", tc.want...)
+		}
+	})
+	t.Run("GetReels", func(t *testing.T) {
+		for _, country := range []string{"US", "TR", "FR"} { // no filter: also a film that is not in the country, or nowhere
+			got, err := r.GetReels(ctx, country, all)
 			must(t, err)
 			slices.SortFunc(got, func(a, b models.Movie) int { return strings.Compare(a.Title, b.Title) })
-			films(t, "no filter", got, "US", "Collateral", "Drive", "Heat", "Out of Sight", "Paddington", "Ronin", "Sixty", "The Searchers", "Undated", "Unforgiven")
-			got, err = r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{}, 5, 8)
-			must(t, err)
-			want(t, "last page", len(got), 2)
+			films(t, country, got, country, "Heat", "No poster", "Rififi")
+		}
+		got, err := r.GetReels(ctx, "US", 2)
+		must(t, err)
+		want(t, "limit", len(got), 2)
+	})
+	t.Run("GetDiscoverMosaic", func(t *testing.T) {
+		got, err := r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{}, all, 0)
+		must(t, err)
+		slices.SortFunc(got, func(a, b models.Movie) int { return strings.Compare(a.Title, b.Title) })
+		films(t, "no filter", got, "US", "Collateral", "Drive", "Heat", "Out of Sight", "Paddington", "Ronin", "Sixty", "The Searchers", "Undated", "Unforgiven")
+		got, err = r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{}, 5, 8)
+		must(t, err)
+		want(t, "last page", len(got), 2)
 
-			for _, tc := range []struct {
-				country       string
-				filter        models.DiscoverFilter
-				limit, offset int
-				want          []string
-			}{
-				{"US", models.DiscoverFilter{Genre: "cRIME"}, all, 0, []string{"Collateral", "Ronin", "Out of Sight", "Heat"}},
-				{"US", models.DiscoverFilter{Genre: "Crime"}, 2, 1, []string{"Ronin", "Out of Sight"}},
-				{"US", models.DiscoverFilter{Genre: "Western"}, all, 0, []string{"Unforgiven", "The Searchers"}},
-				{"US", models.DiscoverFilter{Theme: "heist"}, all, 0, []string{"Drive", "Ronin", "Out of Sight", "Heat"}},
-				{"US", models.DiscoverFilter{Theme: "Tense"}, all, 0, []string{"Sixty"}},
-				{"US", models.DiscoverFilter{Mood: "Tense"}, all, 0, []string{"Out of Sight", "Heat", "The Searchers"}},
-				{"US", models.DiscoverFilter{Provider: "APPLE TV+"}, all, 0, []string{"Sixty", "Heat"}},
-				{"US", models.DiscoverFilter{Provider: "BluTV"}, all, 0, nil},
-				{"TR", models.DiscoverFilter{Provider: "BluTV"}, all, 0, []string{"Eşkıya", "Heat"}},
-				{"US", models.DiscoverFilter{Theme: "heist", Provider: "Netflix"}, all, 0, []string{"Out of Sight", "Heat"}},
-				{"US", models.DiscoverFilter{Genre: "crime", Theme: "loyalty", Mood: "tense", Provider: "apple tv+"}, all, 0, []string{"Heat"}},
-				{"US", models.DiscoverFilter{Genre: "Crime", Mood: "epic"}, all, 0, nil},
-			} {
-				got, err := r.GetDiscoverMosaic(ctx, tc.country, tc.filter, tc.limit, tc.offset)
-				must(t, err)
-				films(t, fmt.Sprintf("%s %+v", tc.country, tc.filter), got, tc.country, tc.want...)
-			}
-		})
-		t.Run("GetRecommendations", func(t *testing.T) {
-			for _, tc := range []struct {
-				ownerID, ownerType, country string
-				limit                       int
-				want                        []string
-			}{
-				{"ann", "User", "US", all, []string{"Drive", "No poster", "Collateral"}},
-				{"ann", "User", "US", 2, []string{"Drive", "No poster"}},
-				{"ann", "User", "TR", all, []string{"Eşkıya"}},
-				{"bob", "User", "US", all, nil}, // saved one and disliked one
-				{"phone", "Session", "US", all, []string{"The Searchers"}},
-				{"nobody", "Session", "US", all, nil},
-			} {
-				got, err := r.GetRecommendations(ctx, tc.ownerID, tc.ownerType, tc.country, tc.limit)
-				must(t, err)
-				films(t, tc.ownerID+" in "+tc.country, got, tc.country, tc.want...)
-			}
-		})
-		t.Run("GetNewReleases", func(t *testing.T) {
-			got, err := r.GetNewReleases(ctx, "US", "1995-12-15", "2004-08-06", all)
+		for _, tc := range []struct {
+			country       string
+			filter        models.DiscoverFilter
+			limit, offset int
+			want          []string
+		}{
+			{"US", models.DiscoverFilter{Genre: "cRIME"}, all, 0, []string{"Collateral", "Ronin", "Out of Sight", "Heat"}},
+			{"US", models.DiscoverFilter{Genre: "Crime"}, 2, 1, []string{"Ronin", "Out of Sight"}},
+			{"US", models.DiscoverFilter{Genre: "Western"}, all, 0, []string{"Unforgiven", "The Searchers"}},
+			{"US", models.DiscoverFilter{Theme: "heist"}, all, 0, []string{"Drive", "Ronin", "Out of Sight", "Heat"}},
+			{"US", models.DiscoverFilter{Theme: "Tense"}, all, 0, []string{"Sixty"}},
+			{"US", models.DiscoverFilter{Mood: "Tense"}, all, 0, []string{"Out of Sight", "Heat", "The Searchers"}},
+			{"US", models.DiscoverFilter{Provider: "APPLE TV+"}, all, 0, []string{"Sixty", "Heat"}},
+			{"US", models.DiscoverFilter{Provider: "BluTV"}, all, 0, nil},
+			{"TR", models.DiscoverFilter{Provider: "BluTV"}, all, 0, []string{"Eşkıya", "Heat"}},
+			{"US", models.DiscoverFilter{Theme: "heist", Provider: "Netflix"}, all, 0, []string{"Out of Sight", "Heat"}},
+			{"US", models.DiscoverFilter{Genre: "crime", Theme: "loyalty", Mood: "tense", Provider: "apple tv+"}, all, 0, []string{"Heat"}},
+			{"US", models.DiscoverFilter{Genre: "Crime", Mood: "epic"}, all, 0, nil},
+		} {
+			got, err := r.GetDiscoverMosaic(ctx, tc.country, tc.filter, tc.limit, tc.offset)
 			must(t, err)
-			films(t, "from the first to the last day", got, "US", "Collateral", "Ronin", "Out of Sight", "Eşkıya", "Heat")
-			got, err = r.GetNewReleases(ctx, "TR", "1995-12-16", "2004-08-05", 2)
+			films(t, fmt.Sprintf("%s %+v", tc.country, tc.filter), got, tc.country, tc.want...)
+		}
+	})
+	t.Run("GetRecommendations", func(t *testing.T) {
+		for _, tc := range []struct {
+			ownerID, ownerType, country string
+			limit                       int
+			want                        []string
+		}{
+			{"ann", "User", "US", all, []string{"Drive", "No poster", "Collateral"}},
+			{"ann", "User", "US", 2, []string{"Drive", "No poster"}},
+			{"ann", "User", "TR", all, []string{"Eşkıya"}},
+			{"bob", "User", "US", all, nil}, // saved one and disliked one
+			{"phone", "Session", "US", all, []string{"The Searchers"}},
+			{"nobody", "Session", "US", all, nil},
+		} {
+			got, err := r.GetRecommendations(ctx, tc.ownerID, tc.ownerType, tc.country, tc.limit)
 			must(t, err)
-			films(t, "limit", got, "TR", "Ronin", "Out of Sight")
-			got, err = r.GetNewReleases(ctx, "US", "2027-01-01", "2027-02-01", all)
+			films(t, tc.ownerID+" in "+tc.country, got, tc.country, tc.want...)
+		}
+	})
+	t.Run("GetNewReleases", func(t *testing.T) {
+		got, err := r.GetNewReleases(ctx, "US", "1995-12-15", "2004-08-06", all)
+		must(t, err)
+		films(t, "from the first to the last day", got, "US", "Collateral", "Ronin", "Out of Sight", "Eşkıya", "Heat")
+		got, err = r.GetNewReleases(ctx, "TR", "1995-12-16", "2004-08-05", 2)
+		must(t, err)
+		films(t, "limit", got, "TR", "Ronin", "Out of Sight")
+		got, err = r.GetNewReleases(ctx, "US", "2027-01-01", "2027-02-01", all)
+		must(t, err)
+		films(t, "none", got, "US")
+	})
+	t.Run("GetAwardedMovies", func(t *testing.T) {
+		awarded := func(country string, limit int) (movies []models.Movie, awards []string) {
+			got, err := r.GetAwardedMovies(ctx, country, limit)
 			must(t, err)
-			films(t, "none", got, "US")
-		})
-		t.Run("GetAwardedMovies", func(t *testing.T) {
-			awarded := func(country string, limit int) (movies []models.Movie, awards []string) {
-				got, err := r.GetAwardedMovies(ctx, country, limit)
-				must(t, err)
-				movies = []models.Movie{}
-				for _, m := range got {
-					slices.Sort(m.Awards) // Neo4j has no order
-					movies, awards = append(movies, m.Movie), append(awards, strings.Join(m.Awards, ", "))
-				}
-				return movies, awards
+			movies = []models.Movie{}
+			for _, m := range got {
+				movies, awards = append(movies, m.Movie), append(awards, strings.Join(m.Awards, ", "))
 			}
-			got, awards := awarded("US", all)
-			films(t, "US", got, "US", "Paddington", "Heat")
-			want(t, "awards", awards, []string{"Best Film", "Audience Award, Best Film"})
-			got, _ = awarded("US", 1)
-			films(t, "limit", got, "US", "Paddington")
-			got, _ = awarded("TR", all)
-			films(t, "TR", got, "TR", "Heat")
-		})
-		t.Run("GetHomeSeeds", func(t *testing.T) {
-			got, err := r.GetHomeSeeds(ctx, "ann", all)
+			return movies, awards
+		}
+		got, awards := awarded("US", all)
+		films(t, "US", got, "US", "Paddington", "Heat")
+		want(t, "awards", awards, []string{"Best Film", "Audience Award, Best Film"})
+		got, _ = awarded("US", 1)
+		films(t, "limit", got, "US", "Paddington")
+		got, _ = awarded("TR", all)
+		films(t, "TR", got, "TR", "Heat")
+	})
+	t.Run("GetHomeSeeds", func(t *testing.T) {
+		got, err := r.GetHomeSeeds(ctx, "ann", all)
+		must(t, err)
+		seeds := []HomeSeed{{1, "Ronin", true}, {10, "Collateral", false}, {2, "Out of Sight", true}, {3, "Paddington", false}, {949, "Heat", true}}
+		want(t, "ann", got, seeds)
+		got, err = r.GetHomeSeeds(ctx, "ann", 2)
+		must(t, err)
+		want(t, "limit", got, seeds[:2])
+		got, err = r.GetHomeSeeds(ctx, "nobody", 2)
+		must(t, err)
+		want(t, "nobody", got, []HomeSeed{})
+	})
+	t.Run("GetSimilarMovies", func(t *testing.T) {
+		similar := func(seed int64, user, country string, limit int) (movies []models.Movie, shared []string) {
+			got, err := r.GetSimilarMovies(ctx, seed, user, country, limit)
 			must(t, err)
-			seeds := []HomeSeed{{1, "Ronin", true}, {10, "Collateral", false}, {2, "Out of Sight", true}, {3, "Paddington", false}, {949, "Heat", true}}
-			want(t, "ann", got, seeds)
-			got, err = r.GetHomeSeeds(ctx, "ann", 2)
+			movies = []models.Movie{}
+			for _, m := range got {
+				movies, shared = append(movies, m.Movie), append(shared, strings.Join(m.Shared, ", "))
+			}
+			return movies, shared
+		}
+		got, shared := similar(949, "nobody", "US", all)
+		films(t, "nobody", got, "US", "Fifty", "Drive", "Sixty", "Out of Sight", "Collateral", "Ronin", "Undated", "The Searchers")
+		want(t, "shared", shared, []string{"Crime", "Heist", "Drama", "Heist, Loyalty", "Crime", "Heist", "Drama", ""}) // the last one only a mood
+		got, _ = similar(949, "ann", "US", all)
+		films(t, "without what ann rated, saved or dismissed", got, "US", "Fifty", "Drive", "Sixty")
+		got, _ = similar(949, "", "US", 2)
+		films(t, "limit", got, "US", "Fifty", "Drive")
+		got, _ = similar(949, "nobody", "TR", all)
+		films(t, "TR", got, "TR", "Eşkıya")
+		got, _ = similar(12345, "nobody", "US", all)
+		films(t, "unknown film", got, "US")
+	})
+	t.Run("GetTopNames", func(t *testing.T) {
+		for _, tc := range []struct {
+			dimension, user, country string
+			limit                    int
+			want                     []string
+		}{
+			{"provider", "", "US", all, []string{"Hulu", "Netflix"}}, // five films each
+			{"provider", "", "US", 1, []string{"Hulu"}},
+			{"provider", "ann", "US", all, []string{"Netflix", "Hulu"}},
+			{"provider", "ann", "TR", all, []string{"BluTV"}},
+			{"theme", "", "US", all, []string{"Heist", "Loyalty", "Kindness", "Miami", "tense"}},
+			{"theme", "ann", "FR", all, []string{"Heist", "Loyalty", "Kindness", "Miami"}},
+			{"mood", "", "US", all, []string{"tense", "epic"}},
+			{"mood", "ann", "US", all, []string{"tense"}},
+			{"mood", "nobody", "US", all, []string{}},
+		} {
+			got, err := r.GetTopNames(ctx, tc.dimension, tc.user, tc.country, tc.limit)
 			must(t, err)
-			want(t, "limit", got, seeds[:2])
-			got, err = r.GetHomeSeeds(ctx, "nobody", 2)
+			want(t, fmt.Sprint(tc.dimension, " of ", tc.user, " in ", tc.country), got, tc.want)
+		}
+		if _, err := r.GetTopNames(ctx, "genre", "", "US", all); err == nil {
+			t.Error("no error for an unknown dimension")
+		}
+	})
+	t.Run("GetDismissedIDs", func(t *testing.T) {
+		for user, expected := range map[string]map[int64]bool{"ann": {9: true}, "nobody": {}} {
+			got, err := r.GetDismissedIDs(ctx, user)
 			must(t, err)
-			want(t, "nobody", got, []HomeSeed{})
-		})
-		t.Run("GetSimilarMovies", func(t *testing.T) {
-			similar := func(seed int64, user, country string, limit int) (movies []models.Movie, shared []string) {
-				got, err := r.GetSimilarMovies(ctx, seed, user, country, limit)
-				must(t, err)
-				movies = []models.Movie{}
-				for _, m := range got {
-					slices.Sort(m.Shared)
-					movies, shared = append(movies, m.Movie), append(shared, strings.Join(m.Shared, ", "))
-				}
-				return movies, shared
-			}
-			got, shared := similar(949, "nobody", "US", all)
-			films(t, "nobody", got, "US", "Fifty", "Drive", "Sixty", "Out of Sight", "Collateral", "Ronin", "Undated", "The Searchers")
-			want(t, "shared", shared, []string{"Crime", "Heist", "Drama", "Heist, Loyalty", "Crime", "Heist", "Drama", ""}) // the last one only a mood
-			got, _ = similar(949, "ann", "US", all)
-			films(t, "without what ann rated, saved or dismissed", got, "US", "Fifty", "Drive", "Sixty")
-			got, _ = similar(949, "", "US", 2)
-			films(t, "limit", got, "US", "Fifty", "Drive")
-			got, _ = similar(949, "nobody", "TR", all)
-			films(t, "TR", got, "TR", "Eşkıya")
-			got, _ = similar(12345, "nobody", "US", all)
-			films(t, "unknown film", got, "US")
-		})
-		t.Run("GetTopNames", func(t *testing.T) {
-			for _, tc := range []struct {
-				dimension, user, country string
-				limit                    int
-				want                     []string
-			}{
-				{"provider", "", "US", all, []string{"Hulu", "Netflix"}}, // five films each
-				{"provider", "", "US", 1, []string{"Hulu"}},
-				{"provider", "ann", "US", all, []string{"Netflix", "Hulu"}},
-				{"provider", "ann", "TR", all, []string{"BluTV"}},
-				{"theme", "", "US", all, []string{"Heist", "Loyalty", "Kindness", "Miami", "tense"}},
-				{"theme", "ann", "FR", all, []string{"Heist", "Loyalty", "Kindness", "Miami"}},
-				{"mood", "", "US", all, []string{"tense", "epic"}},
-				{"mood", "ann", "US", all, []string{"tense"}},
-				{"mood", "nobody", "US", all, []string{}},
-			} {
-				got, err := r.GetTopNames(ctx, tc.dimension, tc.user, tc.country, tc.limit)
-				must(t, err)
-				want(t, fmt.Sprint(tc.dimension, " of ", tc.user, " in ", tc.country), got, tc.want)
-			}
-			if _, err := r.GetTopNames(ctx, "genre", "", "US", all); err == nil {
-				t.Error("no error for an unknown dimension")
-			}
-		})
-		t.Run("GetDismissedIDs", func(t *testing.T) {
-			for user, expected := range map[string]map[int64]bool{"ann": {9: true}, "nobody": {}} {
-				got, err := r.GetDismissedIDs(ctx, user)
-				must(t, err)
-				want(t, user, got, expected)
-			}
-		})
+			want(t, user, got, expected)
+		}
 	})
 }
 
-// Films that are equal in everything a list sorts by. Neo4j has a rule only for some lists.
+// Films that are equal in everything a list sorts by.
 func TestTiesInLists(t *testing.T) {
 	d := testData{}
 	for _, id := range []int64{3, 1, 9, 4, 5, 2} {
@@ -368,59 +349,50 @@ func TestTiesInLists(t *testing.T) {
 	}
 	d.actions = append(d.actions, userAction{ownerType: "User", ownerID: "eve", kind: "RATED", mediaType: "movie", tmdbID: 9, score: 1})
 
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r listRepo) {
-		pg, postgres := r.(*PostgresRepository)
-		pages := func(what string, page func(offset int) ([]models.Movie, error)) {
-			got := []string{}
-			for _, offset := range []int{0, 2, 4} {
-				movies, err := page(offset)
-				must(t, err)
-				got = append(got, titles(movies)...)
-			}
-			want(t, what, got, []string{"1", "2", "3", "4", "5", "9"})
-		}
-		pages("filtered mosaic", func(offset int) ([]models.Movie, error) {
-			return r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{Genre: "Crime"}, 2, offset)
-		})
-		movies, err := r.GetNewReleases(ctx, "US", "2020-05-05", "2020-05-05", 4)
-		must(t, err)
-		want(t, "new releases", titles(movies), []string{"1", "2", "3", "4"})
-		awarded, err := r.GetAwardedMovies(ctx, "US", 4)
-		must(t, err)
-		similar, err := r.GetSimilarMovies(ctx, 9, "nobody", "US", 5)
-		must(t, err)
+	r, ctx := postgresWith(t, d), context.Background()
+	pages := func(what string, page func(offset int) ([]models.Movie, error)) {
 		got := []string{}
-		for _, m := range awarded {
-			got = append(got, m.Title)
-			if postgres {
-				want(t, "awards by name", m.Awards, []string{"First", "Second"})
-			}
+		for _, offset := range []int{0, 2, 4} {
+			movies, err := page(offset)
+			must(t, err)
+			got = append(got, titles(movies)...)
 		}
-		for i, m := range similar {
-			got = append(got, m.Title)
-			if postgres {
-				want(t, "shared by name", m.Shared, [][]string{{"a", "b", "c"}, {"Crime", "Drama"}}[i/4])
-			}
-		}
-		want(t, "awarded and similar", got, []string{"1", "2", "3", "4", "1", "2", "3", "4", "5"})
-		if !postgres {
-			return
-		}
-
-		// Without statistics PostgreSQL takes a plan that gives the films by number anyway
-		_, err = pg.pool.Exec(ctx, `ANALYZE`)
-		must(t, err)
-		pages("popular", func(offset int) ([]models.Movie, error) { return r.GetPopular(ctx, "US", 2, offset) })
-		movies, err = r.GetTrending(ctx, "US", 5)
-		must(t, err)
-		want(t, "trending", titles(movies), []string{"1", "2", "3", "4", "5"})
-		movies, err = r.GetRecommendations(ctx, "eve", "User", "US", 4)
-		must(t, err)
-		want(t, "recommendations", titles(movies), []string{"1", "2", "3", "4"})
-		seeds, err := r.GetHomeSeeds(ctx, "eve", 2)
-		must(t, err)
-		want(t, "seeds", seeds, []HomeSeed{{1, "1", false}, {2, "2", false}})
+		want(t, what, got, []string{"1", "2", "3", "4", "5", "9"})
+	}
+	pages("filtered mosaic", func(offset int) ([]models.Movie, error) {
+		return r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{Genre: "Crime"}, 2, offset)
 	})
+	movies, err := r.GetNewReleases(ctx, "US", "2020-05-05", "2020-05-05", 4)
+	must(t, err)
+	want(t, "new releases", titles(movies), []string{"1", "2", "3", "4"})
+	awarded, err := r.GetAwardedMovies(ctx, "US", 4)
+	must(t, err)
+	similar, err := r.GetSimilarMovies(ctx, 9, "nobody", "US", 5)
+	must(t, err)
+	got := []string{}
+	for _, m := range awarded {
+		got = append(got, m.Title)
+		want(t, "awards by name", m.Awards, []string{"First", "Second"})
+	}
+	for i, m := range similar {
+		got = append(got, m.Title)
+		want(t, "shared by name", m.Shared, [][]string{{"a", "b", "c"}, {"Crime", "Drama"}}[i/4])
+	}
+	want(t, "awarded and similar", got, []string{"1", "2", "3", "4", "1", "2", "3", "4", "5"})
+
+	// Without statistics PostgreSQL takes a plan that gives the films by number anyway
+	_, err = r.pool.Exec(ctx, `ANALYZE`)
+	must(t, err)
+	pages("popular", func(offset int) ([]models.Movie, error) { return r.GetPopular(ctx, "US", 2, offset) })
+	movies, err = r.GetTrending(ctx, "US", 5)
+	must(t, err)
+	want(t, "trending", titles(movies), []string{"1", "2", "3", "4", "5"})
+	movies, err = r.GetRecommendations(ctx, "eve", "User", "US", 4)
+	must(t, err)
+	want(t, "recommendations", titles(movies), []string{"1", "2", "3", "4"})
+	seeds, err := r.GetHomeSeeds(ctx, "eve", 2)
+	must(t, err)
+	want(t, "seeds", seeds, []HomeSeed{{1, "1", false}, {2, "2", false}})
 }
 
 // The chance changes the order of similar ranks, but a film far below stays there.
@@ -430,30 +402,29 @@ func TestRandomOrderOfLists(t *testing.T) {
 			Genres: []models.Genre{crime}, Providers: []models.Provider{inUS}, VerticalTrailerYouTubeKey: "key"}
 	}
 	films := []models.Movie{reel(1, "New", "2020-01-01"), reel(2, "Also new", "2020-02-02"), reel(3, "Old", "1980-01-01")}
-	forBoth(t, testData{movies: films}, func(t *testing.T, ctx context.Context, r listRepo) {
-		seen := map[string]int{}
-		for range 40 {
-			reels, err := r.GetReels(ctx, "US", 3)
-			must(t, err)
-			seen["reels: "+strings.Join(titles(reels), ", ")]++
-			mosaic, err := r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{}, 3, 0)
-			must(t, err)
-			seen["mosaic: "+strings.Join(titles(mosaic), ", ")]++
-			filtered, err := r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{Genre: "crime"}, 3, 0)
-			must(t, err)
-			seen["filtered: "+strings.Join(titles(filtered), ", ")]++
-		}
-		orders := []string{}
-		for order := range seen {
-			orders = append(orders, order)
-		}
-		slices.Sort(orders)
-		want(t, "orders", orders, []string{"filtered: New, Also new, Old",
-			"mosaic: Also new, New, Old", "mosaic: New, Also new, Old", "reels: Also new, New, Old", "reels: New, Also new, Old"})
-	})
+	r, ctx := postgresWith(t, testData{movies: films}), context.Background()
+	seen := map[string]int{}
+	for range 40 {
+		reels, err := r.GetReels(ctx, "US", 3)
+		must(t, err)
+		seen["reels: "+strings.Join(titles(reels), ", ")]++
+		mosaic, err := r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{}, 3, 0)
+		must(t, err)
+		seen["mosaic: "+strings.Join(titles(mosaic), ", ")]++
+		filtered, err := r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{Genre: "crime"}, 3, 0)
+		must(t, err)
+		seen["filtered: "+strings.Join(titles(filtered), ", ")]++
+	}
+	orders := []string{}
+	for order := range seen {
+		orders = append(orders, order)
+	}
+	slices.Sort(orders)
+	want(t, "orders", orders, []string{"filtered: New, Also new, Old",
+		"mosaic: Also new, New, Old", "mosaic: New, Also new, Old", "reels: Also new, New, Old", "reels: New, Also new, Old"})
 
-	// Neo4j puts a film without a date first. A show is no reel, also when it has such a trailer
-	r, ctx := postgresWith(t, testData{movies: append(films, reel(4, "Undated counts as 2000", "")), shows: []models.TVShow{fullShow}}), context.Background()
+	// A show is no reel, also when it has such a trailer
+	r = postgresWith(t, testData{movies: append(films, reel(4, "Undated counts as 2000", "")), shows: []models.TVShow{fullShow}})
 	_, err := r.pool.Exec(ctx, `UPDATE titles SET vertical_trailer_youtube_key = 'key' WHERE media_type = 'tv'`)
 	must(t, err)
 	got, err := r.GetReels(ctx, "US", 5)
@@ -496,7 +467,7 @@ func TestTextsThatPostgresRefusesInLists(t *testing.T) {
 	}
 }
 
-func TestErrorsOfListsInPostgres(t *testing.T) {
+func TestErrorsOfLists(t *testing.T) {
 	r := postgresWith(t, testData{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

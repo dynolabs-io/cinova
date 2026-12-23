@@ -327,13 +327,11 @@ func TestDeleteUser(t *testing.T) {
 			     + (SELECT count(*) FROM refresh_tokens WHERE user_id = $1)
 			     + (SELECT count(*) FROM chat_messages WHERE user_id = $1 OR session_id = $2)
 			     + (SELECT count(*) FROM push_devices WHERE owner_id = $1)
-			     + (SELECT count(*) FROM user_copy_records WHERE owner_id IN ($1, $2))
 		`, owner, session).Scan(&n))
 		return n
 	}
 	type person struct{ user, session string }
 	people := []person{}
-	records := []models.UserRecord{}
 	for range 2 {
 		p := person{newUser(t, s, ctx), uuid.NewString()}
 		people = append(people, p)
@@ -346,22 +344,10 @@ func TestDeleteUser(t *testing.T) {
 			must(t, err)
 		}
 		must(t, s.SavePushDevice(ctx, models.PushDevice{Token: uuid.NewString(), OwnerID: p.user, OwnerType: "User", Platform: "ios", Country: "US"}))
-		records = append(records,
-			models.UserRecord{OwnerType: "User", OwnerID: p.user, Kind: "PROFILE", Props: map[string]any{}},
-			models.UserRecord{OwnerType: "Session", OwnerID: p.session, Kind: "PROFILE", Props: map[string]any{}})
 	}
-	takenAt := time.Now().UTC().Truncate(time.Second)
-	_, err := s.SaveUserCopy(ctx, takenAt, each(records, nil))
-	must(t, err)
-	t.Cleanup(func() { must(t, s.DeleteUserCopies(ctx, time.Now().Add(time.Hour))) })
 
 	for range 2 { // it can be repeated
 		must(t, s.DeleteUser(ctx, people[0].user))
-	}
-	copies, err := s.ListUserCopies(ctx)
-	must(t, err)
-	if len(copies) != 1 || copies[0].Records != 2 {
-		t.Errorf("the copy counts %v, want 2 records", copies)
 	}
 	// What was still on its way when the account went
 	if id, err := s.SaveChatMessage(ctx, models.ChatOwner{UserID: people[0].user}, uuid.NewString(), "assistant", "Late"); err != nil || id != 0 {
@@ -373,7 +359,7 @@ func TestDeleteUser(t *testing.T) {
 	if n := rows(people[0].user, people[0].session); n != 0 {
 		t.Errorf("%d rows of the deleted account are left", n)
 	}
-	if n := rows(people[1].user, people[1].session); n != 8 {
-		t.Errorf("%d rows of the other account, want 8", n)
+	if n := rows(people[1].user, people[1].session); n != 6 {
+		t.Errorf("%d rows of the other account, want 6", n)
 	}
 }

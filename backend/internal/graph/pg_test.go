@@ -2,10 +2,7 @@ package graph
 
 import (
 	"context"
-	"fmt"
 	"reflect"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -79,7 +76,7 @@ func lines(t *testing.T, r *PostgresRepository, sql string) []string {
 	return out
 }
 
-func TestEveryFieldOfATitleInPostgres(t *testing.T) {
+func TestEveryFieldOfATitle(t *testing.T) {
 	want(t, "fields of the film without a value", unset(fullMovie), []string{"Writers", "Producers"})
 	want(t, "fields of the show without a value", unset(fullShow), []string{})
 	r := postgresWith(t, testData{movies: []models.Movie{fullMovie, bareMovie}, shows: []models.TVShow{fullShow, bareShow}})
@@ -142,59 +139,6 @@ func TestEveryFieldOfATitleInPostgres(t *testing.T) {
 	} {
 		want(t, tc.sql, lines(t, r, tc.sql), tc.want)
 	}
-}
-
-func TestEveryFieldOfATitleInNeo4j(t *testing.T) {
-	r := neo4jWith(t, testData{movies: []models.Movie{fullMovie, bareMovie}, shows: []models.TVShow{fullShow, bareShow}})
-	ctx := context.Background()
-	m, err := r.GetMovie(ctx, 949)
-	must(t, err)
-	slices.SortFunc(m.Genres, func(a, b models.Genre) int { return strings.Compare(a.Name, b.Name) })
-	wantMovie := fullMovie
-	wantMovie.Providers = nil // not part of GetMovie
-	want(t, "film", *m, wantMovie)
-	s, err := r.GetTVShow(ctx, 949)
-	must(t, err)
-	wantShow := fullShow
-	wantShow.Providers = nil
-	wantShow.Creators, wantShow.Keywords = []models.Person{}, []models.Keyword{} // Neo4j does not return them
-	want(t, "show", *s, wantShow)
-	providers, err := r.GetStreamingProviders(ctx, 949, "movie", "US")
-	must(t, err)
-	want(t, "providers", len(providers), 2)
-}
-
-func TestForBothLoadsTheSameActions(t *testing.T) {
-	d := testData{
-		movies: []models.Movie{fullMovie}, shows: []models.TVShow{fullShow}, users: []string{"idle"}, sessions: []string{"new phone"},
-		actions: []userAction{
-			{ownerType: "User", ownerID: "ann", kind: "RATED", mediaType: "movie", tmdbID: 949, score: -1},
-			{ownerType: "User", ownerID: "ann", kind: "SAVED", mediaType: "tv", tmdbID: 949, at: testsBegan},
-			{ownerType: "Session", ownerID: "phone", kind: "DISMISSED", mediaType: "movie", tmdbID: 949},
-		},
-	}
-	at := func(seconds int) string { return fmt.Sprint(testsBegan.Unix() + int64(seconds)) }
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r any) {
-		got := []string{}
-		switch r := r.(type) {
-		case *PostgresRepository:
-			got = lines(t, r, `SELECT concat_ws(' ', owner_id, kind, media_type, tmdb_id, score, extract(epoch FROM acted_at)::bigint) FROM user_titles ORDER BY 1`)
-			want(t, "owners", lines(t, r, `SELECT id FROM users UNION ALL SELECT uuid FROM anonymous_sessions ORDER BY 1`),
-				[]string{"ann", "idle", "new phone", "phone"})
-		case *MovieRepository:
-			records, err := r.driver.RunQuery(ctx, `
-				MATCH (o)-[rel:RATED|SAVED|DISMISSED]->(n)
-				RETURN o.id + ' ' + type(rel) + ' ' + CASE WHEN n:Movie THEN 'movie ' ELSE 'tv ' END + n.tmdb_id
-				       + coalesce(' ' + toString(toInteger(rel.score)), '') + ' '
-				       + datetime(coalesce(rel.updated_at, rel.saved_at, rel.dismissed_at)).epochSeconds AS line
-				ORDER BY line`, nil)
-			must(t, err)
-			for _, rec := range records {
-				got = append(got, strVal(rec.AsMap()["line"]))
-			}
-		}
-		want(t, "actions", got, []string{"ann RATED movie 949 -1 " + at(-3), "ann SAVED tv 949 " + at(0), "phone DISMISSED movie 949 " + at(-1)})
-	})
 }
 
 func TestListQuery(t *testing.T) {

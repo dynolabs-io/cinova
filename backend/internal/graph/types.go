@@ -88,14 +88,14 @@ type QualityReport struct {
 	PassRate float64 // 0–1
 }
 
-// AssessmentReport holds quality metrics for fully-enriched nodes.
-// It only covers nodes where cinova_synopsis is populated (phase 2 complete).
+// AssessmentReport holds quality metrics for fully-enriched titles.
+// It only covers titles where cinova_synopsis is populated (phase 2 complete).
 type AssessmentReport struct {
 	// Counts
 	TotalEnriched int
 	Sampled       int
 
-	// Phase-1 fields (should be ~100% for enriched nodes)
+	// Phase-1 fields (should be ~100% for enriched titles)
 	MissingTitle     int
 	MissingOverview  int
 	ZeroCinovaScore  int

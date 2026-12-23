@@ -6,7 +6,7 @@ import "time"
 type PushDevice struct {
 	Token           string
 	OwnerID         string
-	OwnerType       string // Neo4j label: "User" or "Session"
+	OwnerType       string // "User" or "Session"
 	Platform        string // "ios", "android" or "unknown"
 	Country         string // ISO 3166-1 alpha-2
 	Streaming       bool   // wants "now streaming" alerts

@@ -1,5 +1,5 @@
 // Package langfuse provides a lightweight client for the Langfuse tracing API.
-// It captures chat pipeline traces — intent extraction, Neo4j candidate fetch,
+// It captures chat pipeline traces — intent extraction, candidate fetch,
 // and LLM recommendation generation — and sends them asynchronously so the
 // hot path is never blocked.
 package langfuse
@@ -110,7 +110,7 @@ type ChatTrace struct {
 	IntentInput  interface{} // messages sent to haiku
 	IntentOutput interface{} // parsed intentResult JSON
 
-	// Pass 1b — Neo4j candidate fetch
+	// Pass 1b — candidate fetch
 	CandidateStart    time.Time
 	CandidateEnd      time.Time
 	CandidateFilters  interface{} // ChatFilters
@@ -196,7 +196,7 @@ func (c *Client) send(t ChatTrace) error {
 				},
 			},
 		},
-		// ── Span: Neo4j candidate fetch ───────────────────────────────────
+		// ── Span: candidate fetch ─────────────────────────────────────────
 		{
 			ID:        uuid.NewString(),
 			Type:      "span-create",
@@ -204,7 +204,7 @@ func (c *Client) send(t ChatTrace) error {
 			Body: spanBody{
 				ID:        uuid.NewString(),
 				TraceID:   traceID,
-				Name:      "neo4j-candidates",
+				Name:      "candidates",
 				StartTime: t.CandidateStart,
 				EndTime:   t.CandidateEnd,
 				Input:     t.CandidateFilters,

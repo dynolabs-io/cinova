@@ -57,7 +57,7 @@ type MovieSummary struct {
 
 // ---- Media ----
 
-// Movie represents a movie node in the graph database.
+// Movie is a film with everything that belongs to it.
 type Movie struct {
 	TMDBID             int64      `json:"tmdb_id"`
 	MediaType          string     `json:"media_type"`
@@ -104,7 +104,7 @@ type Movie struct {
 	VerticalTrailerYouTubeKey string     `json:"vertical_trailer_youtube_key,omitempty"`
 }
 
-// TVShow represents a TV series node in the graph database.
+// TVShow is a TV series with everything that belongs to it.
 type TVShow struct {
 	TMDBID           int64      `json:"tmdb_id"`
 	MediaType        string     `json:"media_type"`

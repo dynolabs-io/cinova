@@ -266,28 +266,6 @@ func TestNothingConfirmedIsLost(t *testing.T) {
 	}
 }
 
-// The job that deletes old copies locks a copy and then its records.
-func TestDeletionWhileOldCopiesAreDeleted(t *testing.T) {
-	s, ctx := testStore(t)
-	user, other := newUser(t, s, ctx), uuid.NewString()
-	takenAt := time.Now().UTC().Truncate(time.Second)
-	_, err := s.SaveUserCopy(ctx, takenAt, each([]models.UserRecord{
-		{OwnerType: "User", OwnerID: other, Kind: "PROFILE", Props: map[string]any{}},
-		{OwnerType: "User", OwnerID: user, Kind: "PROFILE", Props: map[string]any{}},
-	}, nil))
-	must(t, err)
-	t.Cleanup(func() { must(t, s.DeleteUserCopies(ctx, takenAt.Add(time.Hour))) })
-
-	holder, release := hold(t, s, ctx, `SELECT 1 FROM user_copy_records WHERE owner_id = $1 FOR UPDATE`, other)
-	cleanUp := start(func() error { return s.DeleteUserCopies(ctx, takenAt.Add(time.Second)) })
-	middle := waitFor(t, s, ctx, holder, 1)[0]
-	remove := start(func() error { return s.DeleteUser(ctx, user) })
-	waitFor(t, s, ctx, middle, 1)
-	release()
-	must(t, <-cleanUp)
-	must(t, <-remove)
-}
-
 func TestStartDoesNotWaitForAJobThatWritesTitles(t *testing.T) {
 	s, ctx := testStore(t)
 	var indexes string

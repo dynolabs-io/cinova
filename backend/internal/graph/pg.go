@@ -10,8 +10,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
-// PostgresRepository has the methods of MovieRepository on PostgreSQL. When all of them are
-// here, it takes its place and its name (ADR 0002).
+// PostgresRepository reads and writes the films, the shows and what people did with them.
 type PostgresRepository struct {
 	pool *pgxpool.Pool
 }

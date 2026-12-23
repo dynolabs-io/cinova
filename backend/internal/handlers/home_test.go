@@ -161,7 +161,7 @@ func TestHomeFeedReportsQueryErrors(t *testing.T) {
 		t.Fatalf("the other rows must still be there: %+v", feed)
 	}
 
-	repo.err = errors.New("neo4j down")
+	repo.err = errors.New("database down")
 	if feed, err := buildHomeFeed(context.Background(), repo, "", "US", testNow); feed != nil || err == nil {
 		t.Fatalf("no row could be built, got %+v, %v", feed, err)
 	}

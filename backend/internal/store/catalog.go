@@ -1,7 +1,7 @@
 package store
 
 // CatalogSchema is the DDL of the films, the shows and what people did with them. It can run
-// again. The tables are not in use yet: the graph is still in Neo4j (ADR 0002).
+// again.
 //
 // Every writing transaction takes the tables in the order in which they stand here.
 //

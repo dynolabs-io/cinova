@@ -772,7 +772,7 @@ func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo 
 	return forgetTries(ctx, repo, "tv", unanswered, err)
 }
 
-// runPlotRecovery fetches Wikipedia plot summaries for Movie nodes that have a
+// runPlotRecovery fetches Wikipedia plot summaries for films that have a
 // wikidata_id but no plot_summary. Processes in popularity order.
 func runPlotRecovery(ctx context.Context, wikiClient *wikidata.Client, repo *graph.PostgresRepository) {
 	const batchSize = 50
@@ -832,8 +832,8 @@ func runPlotRecovery(ctx context.Context, wikiClient *wikidata.Client, repo *gra
 	log.Info().Int("total", total).Int("skipped", skipped).Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("plot-recovery complete")
 }
 
-// runAssessment is an independent quality assessor for fully-enriched nodes.
-// It only evaluates nodes where cinova_synopsis is populated (both phase 1 and
+// runAssessment is an independent quality assessor for fully-enriched titles.
+// It only evaluates titles where cinova_synopsis is populated (both phase 1 and
 // phase 2 complete), giving a true picture of end-to-end data quality.
 // Run with: --mode assess
 func runAssessment(ctx context.Context, repo *graph.PostgresRepository) {
@@ -867,7 +867,7 @@ func runAssessment(ctx context.Context, repo *graph.PostgresRepository) {
 			Msg("ASSESSMENT: movies")
 
 		fmt.Printf("\n╔══════════════════════════════════════════════════════════════╗\n")
-		fmt.Printf("║  MOVIE QUALITY ASSESSMENT  (enriched nodes only)             ║\n")
+		fmt.Printf("║  MOVIE QUALITY ASSESSMENT  (enriched titles only)            ║\n")
 		fmt.Printf("╠══════════════════════════════════════════════════════════════╣\n")
 		fmt.Printf("║  Total enriched: %-8d  Sampled: %-8d               ║\n", mRep.TotalEnriched, mRep.Sampled)
 		fmt.Printf("╠══════════════════════════════════════════════════════════════╣\n")
@@ -912,7 +912,7 @@ func runAssessment(ctx context.Context, repo *graph.PostgresRepository) {
 			Msg("ASSESSMENT: tv shows")
 
 		fmt.Printf("\n╔══════════════════════════════════════════════════════════════╗\n")
-		fmt.Printf("║  TV SHOW QUALITY ASSESSMENT  (enriched nodes only)           ║\n")
+		fmt.Printf("║  TV SHOW QUALITY ASSESSMENT  (enriched titles only)          ║\n")
 		fmt.Printf("╠══════════════════════════════════════════════════════════════╣\n")
 		fmt.Printf("║  Total enriched: %-8d  Sampled: %-8d               ║\n", tvRep.TotalEnriched, tvRep.Sampled)
 		fmt.Printf("╠══════════════════════════════════════════════════════════════╣\n")
@@ -941,7 +941,7 @@ func runAssessment(ctx context.Context, repo *graph.PostgresRepository) {
 	}
 }
 
-// runQualityCheck samples recently ingested Movie nodes and logs a structured
+// runQualityCheck samples recently ingested films and logs a structured
 // quality report. Called every qualityEvery items during ingest and enrich phases.
 // Returns false if pass rate is below qualityMinPass (caller should log ERROR).
 func runQualityCheck(ctx context.Context, repo *graph.PostgresRepository, phase string, n int64) bool {

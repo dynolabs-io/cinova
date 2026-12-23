@@ -17,10 +17,6 @@ type Config struct {
 
 	DatabaseURL string
 
-	Neo4jURI      string
-	Neo4jUser     string
-	Neo4jPassword string
-
 	RedisURL string
 
 	JWTSecret        string
@@ -67,9 +63,6 @@ func Load() (*Config, error) {
 	c := &Config{
 		Port:              Port(),
 		DatabaseURL:       e.databaseURL(),
-		Neo4jURI:          e.required("NEO4J_URI"),
-		Neo4jUser:         e.required("NEO4J_USER"),
-		Neo4jPassword:     e.required("NEO4J_PASSWORD"),
 		RedisURL:          e.redisURL(),
 		JWTSecret:         e.required("JWT_SECRET"),
 		TMDBAPIKey:        e.get("TMDB_API_KEY"), // optional at startup; required only for ingestion

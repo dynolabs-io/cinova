@@ -1,7 +1,6 @@
 package graph
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -10,16 +9,6 @@ import (
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
-
-type titlePageRepo interface {
-	GetMovie(ctx context.Context, tmdbID int) (*models.Movie, error)
-	GetTVShow(ctx context.Context, tmdbID int) (*models.TVShow, error)
-	GetStreamingProviders(ctx context.Context, tmdbID int, mediaType string, country string) ([]models.Provider, error)
-	GetPerson(ctx context.Context, tmdbID int) (*personWithFilmography, error)
-	GetAwardWinners(ctx context.Context, wikidataID string) (*models.AwardWinners, error)
-}
-
-var _, _ titlePageRepo = (*PostgresRepository)(nil), (*MovieRepository)(nil)
 
 // wantBody compares what the app gets: a missing list is not there, an empty one can be [] or null.
 func wantBody(t *testing.T, what string, got, expected any) {
@@ -32,28 +21,6 @@ func wantBody(t *testing.T, what string, got, expected any) {
 	want(t, what, body(got), body(expected))
 }
 
-func isNeo4j(r titlePageRepo) bool {
-	_, ok := r.(*MovieRepository)
-	return ok
-}
-
-// sortLists puts the lists of a title in the order of PostgreSQL. Neo4j returns them in any order.
-func sortLists(keywords []models.Keyword, genres []models.Genre, themes []models.Theme, moods []models.Mood, people ...[]models.Person) {
-	slices.SortFunc(keywords, func(a, b models.Keyword) int { return cmp.Compare(a.ID, b.ID) })
-	slices.SortFunc(genres, func(a, b models.Genre) int { return cmp.Compare(a.Name, b.Name) })
-	slices.SortFunc(themes, func(a, b models.Theme) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Name, b.Name))
-	})
-	slices.SortFunc(moods, func(a, b models.Mood) int {
-		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Name, b.Name))
-	})
-	for _, list := range people {
-		slices.SortFunc(list, func(a, b models.Person) int {
-			return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(a.TMDBID, b.TMDBID))
-		})
-	}
-}
-
 func reversed[T any](list []T) []T {
 	out := slices.Clone(list)
 	slices.Reverse(out)
@@ -61,7 +28,7 @@ func reversed[T any](list []T) []T {
 }
 
 func TestTitlePages(t *testing.T) {
-	// As the pages show them. The databases get every list but the keywords the other way round
+	// As the pages show them. The database gets every list but the keywords the other way round
 	film, show := fullMovie, fullShow
 	film.Providers, show.Providers = nil, nil // not part of the two methods
 	film.Keywords = []models.Keyword{{ID: 1, Name: "bank \"job\""}, {ID: 5, Name: "los angeles"}}
@@ -102,63 +69,50 @@ func TestTitlePages(t *testing.T) {
 	showIn.Providers = fullShow.Providers
 
 	d := testData{movies: []models.Movie{filmIn, bareMovie}, shows: []models.TVShow{showIn, bareShow}}
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r titlePageRepo) {
-		m, err := r.GetMovie(ctx, 949)
-		must(t, err)
-		s, err := r.GetTVShow(ctx, 949)
-		must(t, err)
-		wantShow := show
-		if isNeo4j(r) {
-			sortLists(m.Keywords, m.Genres, m.Themes, m.Moods, m.Cast, m.Directors)
-			slices.SortFunc(m.Awards, func(a, b models.Award) int {
-				nomination := map[bool]int{true: 1}
-				return cmp.Or(nomination[a.IsNomination]-nomination[b.IsNomination], b.Year-a.Year,
-					cmp.Compare(a.AwardName, b.AwardName), cmp.Compare(a.WikidataID, b.WikidataID))
-			})
-			sortLists(s.Keywords, s.Genres, s.Themes, s.Moods, s.Cast)
-			wantShow.Creators, wantShow.Keywords = nil, nil // it never finds them
-		}
-		wantBody(t, "film", m, film)
-		wantBody(t, "show", s, wantShow)
+	r, ctx := postgresWith(t, d), context.Background()
+	m, err := r.GetMovie(ctx, 949)
+	must(t, err)
+	s, err := r.GetTVShow(ctx, 949)
+	must(t, err)
+	wantBody(t, "film", m, film)
+	wantBody(t, "show", s, show)
 
-		m, err = r.GetMovie(ctx, 1)
-		must(t, err)
-		bare := bareMovie
-		bare.VerticalTrailerYouTubeKey = ""
-		wantBody(t, "film without lists", m, bare)
-		s, err = r.GetTVShow(ctx, 1)
-		must(t, err)
-		wantBody(t, "show without lists", s, bareShow)
-	})
+	m, err = r.GetMovie(ctx, 1)
+	must(t, err)
+	bare := bareMovie
+	bare.VerticalTrailerYouTubeKey = ""
+	wantBody(t, "film without lists", m, bare)
+	s, err = r.GetTVShow(ctx, 1)
+	must(t, err)
+	wantBody(t, "show without lists", s, bareShow)
 }
 
 func TestTitlePagesThatAreNotThere(t *testing.T) {
 	d := testData{movies: []models.Movie{{TMDBID: 2, Title: "Only a film"}}, shows: []models.TVShow{{TMDBID: 3, Name: "Only a show"}}}
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r titlePageRepo) {
-		calls := func(ctx context.Context) map[string]error {
-			_, movie := r.GetMovie(ctx, 3)
-			_, show := r.GetTVShow(ctx, 2)
-			_, person := r.GetPerson(ctx, 4)
-			_, award := r.GetAwardWinners(ctx, "Q5")
-			return map[string]error{"movie 3 not found": movie, "tv show 2 not found": show, "person 4 not found": person, "award Q5 not found": award}
+	r, ctx := postgresWith(t, d), context.Background()
+	calls := func(ctx context.Context) map[string]error {
+		_, movie := r.GetMovie(ctx, 3)
+		_, show := r.GetTVShow(ctx, 2)
+		_, person := r.GetPerson(ctx, 4)
+		_, award := r.GetAwardWinners(ctx, "Q5")
+		return map[string]error{"movie 3 not found": movie, "tv show 2 not found": show, "person 4 not found": person, "award Q5 not found": award}
+	}
+	for message, err := range calls(ctx) {
+		if err == nil || err.Error() != message {
+			t.Errorf("got %v, want %s", err, message)
 		}
-		for message, err := range calls(ctx) {
-			if err == nil || err.Error() != message {
-				t.Errorf("got %v, want %s", err, message)
-			}
+	}
+	// The handlers answer 404 for these words, so a database that does not answer must not cause them
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	for message, err := range calls(cancelled) {
+		if err == nil || strings.Contains(err.Error(), "not found") {
+			t.Errorf("without a database: got %v instead of %s", err, message)
 		}
-		// The handlers answer 404 for these words, so a database that does not answer must not cause them
-		cancelled, cancel := context.WithCancel(ctx)
-		cancel()
-		for message, err := range calls(cancelled) {
-			if err == nil || strings.Contains(err.Error(), "not found") {
-				t.Errorf("without a database: got %v instead of %s", err, message)
-			}
-		}
-		if _, err := r.GetStreamingProviders(cancelled, 2, "movie", "US"); err == nil {
-			t.Error("providers without a database: no error")
-		}
-	})
+	}
+	if _, err := r.GetStreamingProviders(cancelled, 2, "movie", "US"); err == nil {
+		t.Error("providers without a database: no error")
+	}
 }
 
 func TestProvidersOfATitle(t *testing.T) {
@@ -182,28 +136,27 @@ func TestProvidersOfATitle(t *testing.T) {
 	shown := func(id int64, name, country, kind string) models.Provider {
 		return models.Provider{ProviderID: id, ProviderName: name, LogoPath: "/" + name, Type: kind, Country: country}
 	}
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r titlePageRepo) {
-		for _, tc := range []struct {
-			mediaType string
-			id        int
-			country   string
-			want      []models.Provider
-		}{
-			{"movie", 949, "US", []models.Provider{shown(15, "Hulu", "US", "flatrate"), shown(8, "Netflix", "US", "flatrate"),
-				shown(73, "Tubi", "US", "free"), shown(2, "Apple", "US", "rent"), shown(3, "Google", "US", "buy")}},
-			{"tv", 949, "US", []models.Provider{shown(99, "Peacock", "US", "flatrate")}},
-			{"tv", 949, "TR", []models.Provider{}},
-			{"movie", 949, "TR", []models.Provider{shown(9, "BluTV", "TR", "flatrate"), shown(8, "Netflix", "TR", "buy")}},
-			{"movie", 949, "FR", []models.Provider{}},
-			{"movie", 949, "us", []models.Provider{}},
-			{"movie", 1, "US", []models.Provider{}},
-			{"movie", 404, "US", []models.Provider{}},
-		} {
-			got, err := r.GetStreamingProviders(ctx, tc.id, tc.mediaType, tc.country)
-			must(t, err)
-			wantBody(t, "providers of the "+tc.mediaType+" in "+tc.country, got, tc.want)
-		}
-	})
+	r, ctx := postgresWith(t, d), context.Background()
+	for _, tc := range []struct {
+		mediaType string
+		id        int
+		country   string
+		want      []models.Provider
+	}{
+		{"movie", 949, "US", []models.Provider{shown(15, "Hulu", "US", "flatrate"), shown(8, "Netflix", "US", "flatrate"),
+			shown(73, "Tubi", "US", "free"), shown(2, "Apple", "US", "rent"), shown(3, "Google", "US", "buy")}},
+		{"tv", 949, "US", []models.Provider{shown(99, "Peacock", "US", "flatrate")}},
+		{"tv", 949, "TR", []models.Provider{}},
+		{"movie", 949, "TR", []models.Provider{shown(9, "BluTV", "TR", "flatrate"), shown(8, "Netflix", "TR", "buy")}},
+		{"movie", 949, "FR", []models.Provider{}},
+		{"movie", 949, "us", []models.Provider{}},
+		{"movie", 1, "US", []models.Provider{}},
+		{"movie", 404, "US", []models.Provider{}},
+	} {
+		got, err := r.GetStreamingProviders(ctx, tc.id, tc.mediaType, tc.country)
+		must(t, err)
+		wantBody(t, "providers of the "+tc.mediaType+" in "+tc.country, got, tc.want)
+	}
 }
 
 func TestPersonPage(t *testing.T) {
@@ -234,27 +187,15 @@ func TestPersonPage(t *testing.T) {
 		{TMDBID: 11, Title: "Old", PosterPath: "/old.jpg", CinovaScore: 81.5, Year: "1995", Role: "ACTED_IN"},
 		{TMDBID: 10, Title: "Undated", Role: "ACTED_IN"},
 	}}
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r titlePageRepo) {
-		got, err := r.GetPerson(ctx, 7)
-		must(t, err)
-		expected := personWithFilmography{Person: ann, Filmography: slices.Clone(want.Filmography)}
-		if isNeo4j(r) { // it has no order and never finds the year
-			for i := range expected.Filmography {
-				expected.Filmography[i].Year = ""
-			}
-			for _, films := range [][]filmographyEntry{got.Filmography, expected.Filmography} {
-				slices.SortFunc(films, func(a, b filmographyEntry) int {
-					return cmp.Or(cmp.Compare(a.TMDBID, b.TMDBID), cmp.Compare(a.Role, b.Role))
-				})
-			}
-		}
-		wantBody(t, "person", got, expected)
+	r, ctx := postgresWith(t, d), context.Background()
+	got, err := r.GetPerson(ctx, 7)
+	must(t, err)
+	wantBody(t, "person", got, want)
 
-		got, err = r.GetPerson(ctx, 9)
-		must(t, err)
-		wantBody(t, "person without films", got, personWithFilmography{
-			Person: models.Person{TMDBID: 9, Name: "Only shows"}, Filmography: []filmographyEntry{},
-		})
+	got, err = r.GetPerson(ctx, 9)
+	must(t, err)
+	wantBody(t, "person without films", got, personWithFilmography{
+		Person: models.Person{TMDBID: 9, Name: "Only shows"}, Filmography: []filmographyEntry{},
 	})
 }
 
@@ -292,28 +233,21 @@ func TestAwardPage(t *testing.T) {
 		{Movie: heat, AwardYear: 1996, RecipientName: "Art Linson"},
 		entry(5, "Both", 1990, "Winner", false), entry(21, "No year", 0, "", true),
 	}
-	forBoth(t, d, func(t *testing.T, ctx context.Context, r titlePageRepo) {
-		got, err := r.GetAwardWinners(ctx, "Q1")
-		must(t, err)
-		wantBody(t, "award", got, models.AwardWinners{Award: award, Winners: winners})
+	r, ctx := postgresWith(t, d), context.Background()
+	got, err := r.GetAwardWinners(ctx, "Q1")
+	must(t, err)
+	wantBody(t, "award", got, models.AwardWinners{Award: award, Winners: winners})
 
-		// An award whose film is gone
-		empty := models.Award{WikidataID: "Q7", AwardName: "Best Song"}
-		switch r := r.(type) {
-		case *PostgresRepository:
-			_, err = r.pool.Exec(ctx, `INSERT INTO awards (wikidata_id, award_name) VALUES ('Q7', 'Best Song')`)
-		case *MovieRepository:
-			err = r.UpsertMovieAward(ctx, 404, empty)
-		}
-		must(t, err)
-		got, err = r.GetAwardWinners(ctx, "Q7")
-		must(t, err)
-		wantBody(t, "award without films", got, models.AwardWinners{Award: empty, Winners: []models.AwardWinner{}})
-	})
+	// An award whose film is gone
+	empty := models.Award{WikidataID: "Q7", AwardName: "Best Song"}
+	_, err = r.pool.Exec(ctx, `INSERT INTO awards (wikidata_id, award_name) VALUES ('Q7', 'Best Song')`)
+	must(t, err)
+	got, err = r.GetAwardWinners(ctx, "Q7")
+	must(t, err)
+	wantBody(t, "award without films", got, models.AwardWinners{Award: empty, Winners: []models.AwardWinner{}})
 }
 
-// What Neo4j cannot answer: it has no order for equal values, and no awards of shows.
-func TestTitlePagesInPostgres(t *testing.T) {
+func TestTitlePagesWithEqualValues(t *testing.T) {
 	award := models.Award{WikidataID: "Q1", AwardName: "Best Film", Year: 1997}
 	sameTitle := func(id int64) models.Movie {
 		return models.Movie{TMDBID: id, Title: "Same", Awards: []models.Award{award}, Providers: []models.Provider{
@@ -349,4 +283,12 @@ func TestTitlePagesInPostgres(t *testing.T) {
 		names = append(names, p.ProviderName)
 	}
 	want(t, "providers with the same priority", names, []string{"Sooner", "Later"})
+}
+
+func TestDropNominationsOfWinners(t *testing.T) {
+	film := func(id int64, nomination bool) models.AwardWinner {
+		return models.AwardWinner{Movie: models.Movie{TMDBID: id}, IsNomination: nomination}
+	}
+	got := dropNominationsOfWinners([]models.AwardWinner{film(1, true), film(1, false), film(2, true)})
+	want(t, "winners", got, []models.AwardWinner{film(1, false), film(2, true)})
 }

@@ -13,8 +13,7 @@ import (
 func setEnv(t *testing.T, more map[string]string) {
 	t.Helper()
 	for k, v := range map[string]string{
-		"DATABASE_URL": "postgres://db", "NEO4J_URI": "bolt://graph", "NEO4J_USER": "neo4j", "NEO4J_PASSWORD": "graph-secret",
-		"REDIS_URL": "redis://cache:6379/1", "JWT_SECRET": "jwt-secret", "AXON_URL": "http://gateway",
+		"DATABASE_URL": "postgres://db", "REDIS_URL": "redis://cache:6379/1", "JWT_SECRET": "jwt-secret", "AXON_URL": "http://gateway",
 	} {
 		t.Setenv(k, v)
 	}
@@ -94,14 +93,14 @@ func TestLoadBuildsTheDatabaseAddress(t *testing.T) {
 func TestLoadNamesEverythingThatIsWrong(t *testing.T) {
 	dir := t.TempDir()
 	setEnv(t, map[string]string{
-		"JWT_SECRET": "", "AXON_API_KEY_FILE": filepath.Join(dir, "missing"), "NEO4J_PASSWORD_FILE": write(t, dir, "empty", "\n"),
+		"JWT_SECRET": "", "AXON_API_KEY_FILE": filepath.Join(dir, "missing"), "AXON_URL_FILE": write(t, dir, "empty", "\n"),
 		"REDIS_URL": "redis://user:hidden@cache:port", "REDIS_PASSWORD": "hidden-too", "DATABASE_BINDING_DIR": dir,
 	})
 	_, err := Load()
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, want := range []string{"JWT_SECRET is not set", "AXON_API_KEY_FILE", "NEO4J_PASSWORD is not set", "REDIS_URL is not a valid address", filepath.Join(dir, "password")} {
+	for _, want := range []string{"JWT_SECRET is not set", "AXON_API_KEY_FILE", "AXON_URL is not set", "REDIS_URL is not a valid address", filepath.Join(dir, "password")} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q is missing in: %v", want, err)
 		}

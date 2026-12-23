@@ -1,7 +1,7 @@
 // Package chat implements the AI film concierge service.
 // It uses a two-pass approach:
 //  1. Intent extraction — Claude parses the conversation into structured filters.
-//  2. Recommendation — Neo4j candidates are injected into Claude's context;
+//  2. Recommendation — candidates from the database are injected into Claude's context;
 //     Claude selects 3-5 films and writes personalised reasons.
 package chat
 
@@ -310,7 +310,7 @@ func (s *Service) Chat(
 		MinScore:   minScore,
 	}
 
-	// ── Query Neo4j for candidates (tiered fallback) ──────────────────────
+	// ── Query candidates (tiered fallback) ────────────────────────────────
 	candidates, providerDropped := s.fetchCandidates(ctx, filters, country)
 
 	// ── Pass 2: write recommendations ─────────────────────────────────────
@@ -648,7 +648,7 @@ func (s *Service) StreamChat(
 
 	sendSSE(map[string]string{"type": "status", "text": "Searching films…"})
 
-	// Neo4j query (tiered fallback)
+	// Candidates (tiered fallback)
 	candidateStart := time.Now()
 	candidates, providerDropped := s.fetchCandidates(ctx, filters, country)
 	trace.CandidateStart = candidateStart

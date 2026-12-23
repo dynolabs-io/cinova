@@ -121,7 +121,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_user    ON chat_messages (user_id, 
 ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conv_id TEXT;
 UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '') WHERE conv_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conv_id, created_at);
-` + pushSchema + userCopySchema
+` + pushSchema
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return err
 	}
@@ -391,8 +391,7 @@ func (s *PostgresStore) UserExists(ctx context.Context, id string) (found bool, 
 	return found, err
 }
 
-// DeleteUser deletes an account with everything that belongs to it, also in the copies of the
-// user data.
+// DeleteUser deletes an account with everything that belongs to it.
 func (s *PostgresStore) DeleteUser(ctx context.Context, userID string) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Whoever saves something for this user now waits, and then finds no account
@@ -416,14 +415,6 @@ func (s *PostgresStore) DeleteUser(ctx context.Context, userID string) error {
 			`DELETE FROM anonymous_sessions WHERE uuid = ANY($1)`,
 			`DELETE FROM chat_messages WHERE user_id = ANY($1) OR session_id = ANY($1)`,
 			`DELETE FROM push_devices WHERE owner_id = ANY($1)`,
-			// A copy before its records, because the job that deletes old copies takes them in this order
-			`SELECT 1 FROM user_copies c
-			 WHERE EXISTS (SELECT 1 FROM user_copy_records r WHERE r.taken_at = c.taken_at AND r.owner_id = ANY($1))
-			 ORDER BY taken_at FOR NO KEY UPDATE`,
-			// Without the new number, the next copy would look as if data was lost
-			`WITH deleted AS (DELETE FROM user_copy_records WHERE owner_id = ANY($1) RETURNING taken_at)
-			 UPDATE user_copies c SET records = c.records - d.n
-			 FROM (SELECT taken_at, count(*) AS n FROM deleted GROUP BY taken_at) d WHERE c.taken_at = d.taken_at`,
 			`DELETE FROM user_titles WHERE owner_id = ANY($1)`,
 			`DELETE FROM users WHERE id = ANY($1)`,
 		} {

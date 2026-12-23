@@ -13,17 +13,14 @@ import (
 // question. After a change to one of them the stored texts are old: run --mode=full --restart. That
 // does not write themes and moods, so the change has to bring an update of the table tags.
 
-// foldPairs is what fold and foldCypher replace after they have split letters from their
-// accents: the accents of Latin letters go, and letters that cannot be split get their
-// plain form. Go and Cypher must use the same list, or a name would not find itself.
-var foldPairs = []string{
+// foldReplacer is for a text whose letters are split from their accents: the accents of Latin
+// letters go, and letters that cannot be split get their plain form.
+var foldReplacer = strings.NewReplacer(
 	"\u0300", "", "\u0301", "", "\u0302", "", "\u0303", "", "\u0304", "", "\u0306", "", "\u0307", "", "\u0308", "",
 	"\u0309", "", "\u030a", "", "\u030b", "", "\u030c", "", "\u031b", "", "\u0323", "", "\u0326", "", "\u0327", "", "\u0328", "",
 	"ı", "i", "ß", "ss", "æ", "ae", "œ", "oe", "ø", "o", "ł", "l", "đ", "d", "ð", "d", "þ", "th", "ς", "σ",
 	"’", "'", "‘", "'", // phones type these for an apostrophe
-}
-
-var foldReplacer = strings.NewReplacer(foldPairs...)
+)
 
 // fold makes a name comparable: lower case, without accents.
 func fold(s string) string {
