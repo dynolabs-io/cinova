@@ -39,6 +39,15 @@ jobs:
           node-version: 22
           cache: 'npm'
           cache-dependency-path: mobile/package-lock.json
+      # Not every macOS image has these
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable

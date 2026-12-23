@@ -19,7 +19,6 @@ if [ "$1" = prepare ]; then
   exit 0
 fi
 
-export JAVA_HOME=${JAVA_HOME_17_arm64:-${JAVA_HOME_17_X64:-}}
 printf '%s\n' server.default_listen_address=127.0.0.1 server.bolt.enabled=true \
   server.bolt.listen_address=127.0.0.1:7687 server.http.enabled=false server.https.enabled=false \
   server.memory.heap.max_size=512m server.memory.pagecache.size=128m dbms.usage_report.enabled=false \
