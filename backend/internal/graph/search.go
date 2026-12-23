@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
@@ -66,13 +67,19 @@ func (r *MovieRepository) SearchTitles(ctx context.Context, f SearchFilter, coun
 	for i, names := range f.Genres {
 		genres[i] = lowerAll(names)
 	}
+	title, people := fold(f.Title), foldAll(f.People)
+	providers, topics := providerKeys(f.Providers), topicPatterns(f.Topics)
+	if (f.Title != "" && title == "") || len(people) < len(f.People) ||
+		(len(f.Providers) > 0 && len(providers) == 0) || (len(f.Topics) > 0 && len(topics) == 0) {
+		return []models.SearchResult{}, nil // asked for something without a letter: not the same as no filter
+	}
 	params := map[string]interface{}{
 		"media_type":  f.MediaType,
-		"title":       fold(f.Title),
+		"title":       title,
 		"genres":      genres,
-		"topics":      topicPatterns(f.Topics),
-		"people":      foldAll(f.People),
-		"providers":   providerKeys(f.Providers),
+		"topics":      topics,
+		"people":      people,
+		"providers":   providers,
 		"min_date":    "",
 		"max_date":    "",
 		"min_rating":  f.MinRating,
@@ -130,17 +137,23 @@ func (r *MovieRepository) SearchTitles(ctx context.Context, f SearchFilter, coun
 
 // topicPatterns finds topics at the start of a word, so "robot" finds "robots" but "rain"
 // does not find "train". A topic of up to three letters must be a whole word: "ai" is not
-// in "aim". The topic itself is quoted, it is never read as a pattern.
+// in "aim". "coming of age" also finds "coming-of-age". The topic itself is quoted, it is
+// never read as a pattern.
 func topicPatterns(topics []string) []string {
-	out := make([]string, len(topics))
-	for i, t := range topics {
+	return mapNonEmpty(topics, func(t string) string {
+		words := strings.FieldsFunc(t, func(r rune) bool { return r == '-' || unicode.IsSpace(r) })
+		if len(words) == 0 {
+			return ""
+		}
+		for i, w := range words {
+			words[i] = strings.NewReplacer("'", `['’]`, "’", `['’]`).Replace(regexp.QuoteMeta(w))
+		}
 		end := ""
 		if utf8.RuneCountInString(t) <= 3 {
 			end = `(?![\p{L}\p{N}])`
 		}
-		out[i] = `(?isu).*(?<![\p{L}\p{N}])` + regexp.QuoteMeta(t) + end + `.*`
-	}
-	return out
+		return `(?isu).*(?<![\p{L}\p{N}])` + strings.Join(words, `[\s-]+`) + end + `.*`
+	})
 }
 
 func lowerAll(ss []string) []string {
