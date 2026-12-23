@@ -65,7 +65,7 @@ mkdir build
 if [ "$*" = --simulator ]; then
   # Signed with "-", which needs no account: without any signature the simulator
   # keeps the app out of the keychain, and every start looks like a new user.
-  # DEPLOYMENT_LOCATION and INSTALL_PATH undo what the patches set for the archive.
+  # DEPLOYMENT_LOCATION and INSTALL_PATH undo what the Podfile patch sets for the archive.
   xcodebuild build "${xcode[@]}" -sdk iphonesimulator \
     -destination "generic/platform=iOS Simulator" ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=NO \
     CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= \
