@@ -34,6 +34,7 @@ import CinovaScore from '../../components/ui/CinovaScore';
 import { getDiscoverMosaicFeed, saveTitle } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { hapticSuccess } from '../../services/haptics';
+import { offerWatchlistAlerts } from '../../services/notifications';
 import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import type { Movie } from '../../types';
 
@@ -400,7 +401,9 @@ export default function DiscoverScreen() {
         next.delete(movie.id);
         return next;
       });
+      return;
     }
+    offerWatchlistAlerts();
   }, []);
 
   const handleScroll = useCallback(

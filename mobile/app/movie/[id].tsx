@@ -33,6 +33,7 @@ import StreamingBadge from '../../components/ui/StreamingBadge';
 import InlineTrailer from '../../components/ui/InlineTrailer';
 import RatingSheet from '../../components/ui/RatingSheet';
 import { getMovie, saveTitle, rateTitle, dismissTitle, getRecommendations } from '../../services/api';
+import { offerWatchlistAlerts } from '../../services/notifications';
 import { shareMovie } from '../../services/sharing';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -108,7 +109,10 @@ export default function MovieDetailScreen() {
 
   const saveMutation = useMutation({
     mutationFn: () => saveTitle(movie!.tmdbId),
-    onSuccess: () => setIsSaved(true),
+    onSuccess: () => {
+      setIsSaved(true);
+      offerWatchlistAlerts();
+    },
     onError: () => Alert.alert('Error', 'Could not save. Please try again.'),
   });
 

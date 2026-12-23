@@ -283,6 +283,12 @@ export interface ScoringProfile {
   presets?: ScoringPresetDescription[];
 }
 
+/** Which notifications the user wants. The names match the server's. */
+export interface NotificationSettings {
+  streaming: boolean;
+  recommendations: boolean;
+}
+
 export interface ScoringPresetDescription {
   id: string;
   name: string;

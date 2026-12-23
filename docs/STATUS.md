@@ -24,7 +24,7 @@
 | Mobile search (NL) | 🟢 Shipped — Axon NL→Cypher translation. |
 | Mobile AI chat | 🟡 Shipped with known quality gaps — see #84 (country hardcoded), #82 (voice input pending). |
 | Mobile watchlist | 🟢 Shipped — save / rate / dismiss persisted server-side. |
-| Push notifications | 🔴 2026-12-23: token endpoint only. The app never registers and nothing sends (#49). |
+| Push notifications | 🟡 2026-12-23: code written, never delivered to a phone. Needs an APNs key in the Expo account (#49). |
 | Streaming deep links | 🟡 Shipped with bugs — provider icons + open-in-app regressions (#90, #91, #46). |
 | Monetisation (AdMob + RevenueCat) | 🔴 2026-12-23: unused stubs, no SDKs installed (#50, #51, #52). |
 | Affiliate deep links | 🔴 2026-12-23: not started (#53). |
@@ -43,6 +43,7 @@
 | `internal/handlers` | HTTP handlers (movie, person, chat, scoring, …) | 🟢 |
 | `internal/langflow` | Langflow workflow engine | 🟡 (integration shipped, walk-coverage thin) |
 | `internal/langfuse` | LLM call tracing | 🟢 |
+| `internal/notify` | Push notifications (daily run, Expo client) | 🟡 (tested, never delivered to a phone) |
 | `internal/models` | Shared types | 🟢 |
 | `internal/scoring` | CinovaScore | 🟢 |
 | `internal/search` | NL → Cypher | 🟢 |

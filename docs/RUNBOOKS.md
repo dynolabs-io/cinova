@@ -31,6 +31,15 @@ go run ./cmd/ingestion --mode=bulk --country=US
 
 Required env vars are documented in `backend/.env.example`. Secrets policy is in [SECURITY.md](SECURITY.md).
 
+### Database tests
+
+The store and graph tests are skipped unless they get a database. **Use a disposable one: the graph tests delete everything in it.**
+
+```bash
+TEST_DATABASE_URL=postgres://… go test ./internal/store/
+TEST_NEO4J_URI=bolt://… TEST_NEO4J_PASSWORD=… go test ./internal/graph/
+```
+
 ### Mobile
 
 **Prerequisites:** Node.js 20+, Expo CLI.
@@ -144,6 +153,7 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Bulk | `go run ./cmd/ingestion --mode=bulk --country=<ISO>` | First-time setup; takes hours |
 | Enrichment | `--mode=enrich` | Nightly CronJob — themes/moods via Axon |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
+| Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
 
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
 

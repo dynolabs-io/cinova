@@ -2,8 +2,9 @@
  * Profile screen
  *
  * Anonymous: Sign In / Create Account CTA cards
- * Logged in: avatar, email, join date, stats row, region selector,
- *            "Remove Ads" premium button (RevenueCat placeholder)
+ * Logged in: avatar, email, join date, stats row
+ * Both: region selector, notification settings,
+ *       "Remove Ads" premium button (RevenueCat placeholder)
  */
 
 import React, { useState } from 'react';
@@ -23,6 +24,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppStore } from '../../store/useAppStore';
 import { clearSession } from '../../services/session';
 import { getScoringProfile, setScoringProfile } from '../../services/api';
+import { removePushRegistration } from '../../services/notifications';
+import NotificationSettings from '../../components/ui/NotificationSettings';
 import {
   Colors,
   Typography,
@@ -93,6 +96,7 @@ export default function ProfileScreen() {
         text: 'Sign Out',
         style: 'destructive',
         onPress: async () => {
+          await removePushRegistration();
           await clearSession();
           logout();
         },
@@ -239,6 +243,8 @@ export default function ProfileScreen() {
           Used to show streaming availability in your country.
         </Text>
       </View>
+
+      <NotificationSettings />
 
       {/* Premium button */}
       <View style={styles.section}>

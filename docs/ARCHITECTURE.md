@@ -204,7 +204,8 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `POST` | `/api/v1/me/save` | Save to watchlist |
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
 | `PATCH` | `/api/v1/me/country` | Update country preference |
-| `POST` | `/api/v1/me/push-token` | Register push-notification token |
+| `POST` | `/api/v1/me/push-token` | Register a device for push notifications, or update its region and settings |
+| `DELETE` | `/api/v1/me/push-token` | Remove a device, sent before signing out |
 | `GET` | `/api/v1/me/chat/sessions` | The caller's past AI conversations |
 | `GET` | `/api/v1/me/chat/sessions/{conv_id}/messages` | Messages of one conversation |
 
@@ -214,6 +215,19 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 |---|---|---|
 | `GET` | `/healthz` | Liveness probe |
 | `GET` | `/readyz` | Readiness (DB + cache check) |
+
+## Push notifications
+
+`ingestion --mode=notify` runs once a day (Temporal schedule `cinova-notify-daily`, 17:00 UTC, task queue `cinova-notify`). It has its own queue because a full ingestion occupies the other one for up to two days.
+
+1. For every movie on the watchlist of someone with alerts on, it asks TMDB which services offer it and compares that with the last check (`streaming_checks`). The first check of a movie only records what is there.
+2. A new subscription service becomes one alert per device in `push_alerts`. The graph is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new.
+3. Devices that opted in get one recommendation a week.
+4. Alerts go out through the Expo push service, at most three per device for streaming, or one summary when there are more. After 15 minutes the run reads the delivery receipts and removes devices that are gone. Unsent alerts are retried for three days.
+
+Movies only: the app has no screen for TV shows. There are no "leaving soon" alerts, because TMDB does not say when a title leaves a service.
+
+The app asks for permission after the first saved movie, never at launch.
 
 ## Caching strategy
 

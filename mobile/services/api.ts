@@ -32,6 +32,7 @@ import type {
   AwardWinners,
   ChatSession,
   ChatHistoryMessage,
+  NotificationSettings,
 } from '../types';
 
 export const BASE_URL = 'https://api.cinova.openova.io';
@@ -281,6 +282,18 @@ export async function unsaveTitle(tmdbId: number, mediaType: 'movie' | 'tv' = 'm
 
 export async function dismissTitle(tmdbId: number, mediaType: 'movie' | 'tv' = 'movie'): Promise<void> {
   await api.post('/api/v1/me/dismiss', { tmdb_id: tmdbId, media_type: mediaType });
+}
+
+/** Registers this device for push notifications, or updates its region and settings. */
+export async function registerPushToken(
+  device: { token: string; platform: 'ios' | 'android'; country: string } & NotificationSettings
+): Promise<void> {
+  await api.post('/api/v1/me/push-token', device);
+}
+
+export async function deletePushToken(token: string): Promise<void> {
+  // Short timeout: signing out waits for this
+  await api.delete('/api/v1/me/push-token', { data: { token }, timeout: 3_000 });
 }
 
 export async function getWatchlist(page = 1, limit = 20): Promise<Movie[]> {

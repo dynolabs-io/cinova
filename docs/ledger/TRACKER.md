@@ -9,12 +9,13 @@
 
 Checked against the code, not against labels. Branch `fix/open-items-mobile-reels-discover`, **local only**: `hatiyildiz` has READ on this repo, so nothing is pushed.
 
-What is proven: Go build, vet and unit tests pass. What is not: the mobile code has never been type-checked or run (no Node on the build host, CI needs a push), and the new Cypher and SQL have not run against a database.
+What is proven: Go build, vet and unit tests pass, and the new SQL and Cypher pass on a temporary Postgres 16 and Neo4j 5.26 with a handful of test films. What is not: the mobile code has never been type-checked or run (no Node on the build host, CI needs a push), and nothing has run with production data.
 
 ### Code written, needs CI + backend (#107) + device walk
 
 | # | Title | Note |
 |---|---|---|
+| 49 | Push notifications | "Now streaming" alerts and a weekly recommendation. Delivery needs an APNs key in Expo and a real phone. "Leaving soon" is not built: no data source |
 | 81 | IMDb / RT / Metacritic scores | Films show scores only after they are ingested again |
 | 83 | Rating dialog on reels | Was marked UAT passed, but reels still sent a fixed 8. The real dialog is new |
 | 88 | Personalised home feed | No AI-chat row. Reasons come from the stored synopsis or the row |
@@ -30,7 +31,6 @@ What is proven: Go build, vet and unit tests pass. What is not: the mobile code 
 | # | Title | What exists | What it needs |
 |---|---|---|---|
 | 48 | Sign in / sign up | Email sign-in. Session merge and token renewal fixed 2026-12-23 | Apple and Google buttons only say "Coming soon": needs developer credentials for both |
-| 49 | Push notifications | Token endpoint and a registration function that nothing calls | Sender, tap handling, preferences, APNs key in Expo. "Leaving soon" has no data source |
 | 50 | AdMob ads | Stub with placeholder ad unit IDs, used nowhere | AdMob account and IDs |
 | 51 | Rewarded ads | Nothing | AdMob account and IDs |
 | 52 | RevenueCat subscription | Stub that always returns false | RevenueCat account, store products |
@@ -47,8 +47,14 @@ What is proven: Go build, vet and unit tests pass. What is not: the mobile code 
 | 103 | Flip repo back to private | **Overdue since 2026-07-20.** Repo admin only |
 | 106 | Build on the founder's iPhone | TestFlight builds expire after 90 days, so builds 14 and 18 are gone. Needs a new build. The last two `ios.yml` runs (2026-06-02) failed and their logs have expired |
 | 107 | Re-enable backend | Parked. `/healthz` returns 503 |
-| 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy says the app does not use the microphone, but voice input (#82) does |
+| 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy draft was corrected on 2026-12-23 (microphone, AI chat, push) and needs the owner's approval. It lists AdMob, which is not built |
 | 45 | Chromecast | Parked, needs a Chromecast |
+
+### Found in the code, not in any issue
+
+- Saving a movie also saves the TV show with the same TMDB ID, if there is one, because `SaveTitle`, `RateTitle` and `DismissTitle` ignore `media_type`. The watchlist then shows a title nobody saved.
+- When a TMDB request fails, the logged error contains the full URL, including the API key (`internal/tmdb/client.go`).
+- Reels show debug overlays to users: `BUILD_VERSION` and a red state label.
 
 ## Recent session activity (2026-05-21)
 

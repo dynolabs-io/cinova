@@ -27,6 +27,7 @@ import { useRouter } from 'expo-router';
 import HeroCarousel, { HERO_HEIGHT } from '../../components/ui/HeroCarousel';
 import MovieCard from '../../components/ui/MovieCard';
 import { getTrending, getHomeFeed, saveTitle } from '../../services/api';
+import { offerWatchlistAlerts } from '../../services/notifications';
 import { useAppStore } from '../../store/useAppStore';
 import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import type { HomeRow, Movie } from '../../types';
@@ -84,7 +85,9 @@ export default function HomeScreen() {
       await saveTitle(movie.tmdbId);
     } catch {
       // Silent fail — will retry when user opens watchlist
+      return;
     }
+    offerWatchlistAlerts();
   }, []);
 
   // Nothing to show yet: one spinner, or one message, for the whole screen

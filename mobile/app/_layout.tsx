@@ -9,13 +9,15 @@
  *  - Anonymous session initialisation on first mount
  *  - Portrait lock (app.config.ts allows landscape, for the movie trailer only)
  *  - Floating AI assistant button above every screen
+ *  - Push notifications: keeps the server's registration current and handles taps
  *
  * Icon strategy:
  *  TabIcon uses pure View-drawn icons — no font dependency, no @expo/vector-icons.
  *  This sidesteps the Expo Go font conflict entirely.
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -24,8 +26,10 @@ import { Stack, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as SplashScreen from 'expo-splash-screen';
 import { initSession } from '../services/session';
-import { useAppStore } from '../store/useAppStore';
+import { syncPushRegistration } from '../services/notifications';
+import { storeRestored, useAppStore } from '../store/useAppStore';
 import ChatFAB from '../components/chat/ChatFAB';
+import NotificationTapHandler from '../components/NotificationTapHandler';
 import { Colors } from '../constants/theme';
 
 // Keep splash visible until fonts + session are ready
@@ -45,10 +49,15 @@ const queryClient = new QueryClient({
 export default function RootLayout() {
   const router = useRouter();
   const setSessionId = useAppStore((s) => s.setSessionId);
-  const hasOnboarded = useAppStore((s) => s.hasOnboarded);
+  const userId = useAppStore((s) => s.user?.id);
+  const country = useAppStore((s) => s.country);
+  const notifications = useAppStore((s) => s.notifications);
+  const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
     async function bootstrap() {
+      // Before this, hasOnboarded is always false and onboarding would show at every start
+      await storeRestored;
       try {
         const sessionId = await initSession();
         setSessionId(sessionId);
@@ -56,13 +65,19 @@ export default function RootLayout() {
         // Session init failed — app still works in degraded mode
       } finally {
         await SplashScreen.hideAsync();
-        if (!hasOnboarded) {
+        if (!useAppStore.getState().hasOnboarded) {
           router.replace('/onboarding');
         }
+        setIsReady(true);
       }
     }
     bootstrap();
-  }, [setSessionId]);
+  }, [router, setSessionId]);
+
+  // At every start, and when the account, region or notification settings change
+  useEffect(() => {
+    if (isReady) syncPushRegistration();
+  }, [isReady, userId, country, notifications]);
 
   // iOS already starts in portrait (config plugin). Android has no such setting.
   useEffect(() => {
@@ -95,6 +110,7 @@ export default function RootLayout() {
             />
           </Stack>
           <ChatFAB />
+          {isReady && Platform.OS !== 'web' ? <NotificationTapHandler /> : null}
         </QueryClientProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
