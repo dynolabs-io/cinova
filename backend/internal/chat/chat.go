@@ -319,7 +319,7 @@ func (s *Service) Chat(
 		for _, sg := range suggestions {
 			titles = append(titles, sg.Title)
 		}
-		assistantRecord += "\n\n[Recommended: " + strings.Join(titles, ", ") + "]"
+		assistantRecord += recommendedPrefix + strings.Join(titles, ", ") + "]"
 	}
 	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, assistantRecord)
 
@@ -509,6 +509,18 @@ func (s *Service) callAxonWithModel(ctx context.Context, messages []axonMessage,
 	return strings.TrimSpace(content), nil
 }
 
+// recommendedPrefix starts the line, added to stored replies only, that tells
+// Claude which films it already recommended.
+const recommendedPrefix = "\n\n[Recommended: "
+
+// DisplayReply returns a stored assistant message as the user first saw it.
+func DisplayReply(stored string) string {
+	if i := strings.LastIndex(stored, recommendedPrefix); i >= 0 && strings.HasSuffix(stored, "]") {
+		return stored[:i]
+	}
+	return stored
+}
+
 // PersistMessages saves the user message and assistant reply to postgres.
 // Errors are logged but not returned — persistence failure should not block the user.
 func (s *Service) PersistMessages(ctx context.Context, owner models.ChatOwner, convID, userMsg, assistantMsg string) {
@@ -690,7 +702,7 @@ func (s *Service) StreamChat(
 		titles = append(titles, sg.Title)
 	}
 	if len(titles) > 0 {
-		assistantRecord += "\n\n[Recommended: " + strings.Join(titles, ", ") + "]"
+		assistantRecord += recommendedPrefix + strings.Join(titles, ", ") + "]"
 	}
 	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, assistantRecord)
 

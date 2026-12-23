@@ -7,6 +7,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/auth"
+	"github.com/dynolabs-io/cinova/backend/internal/chat"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
@@ -63,6 +64,11 @@ func (h *ChatHandler) GetSessionMessages(w http.ResponseWriter, r *http.Request)
 	if len(messages) == 0 {
 		writeError(w, "not_found", "conversation not found", http.StatusNotFound)
 		return
+	}
+	for i := range messages {
+		if messages[i].Role == "assistant" {
+			messages[i].Content = chat.DisplayReply(messages[i].Content)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"conv_id": convID, "messages": messages})
 }
