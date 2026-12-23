@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,7 +20,8 @@ func TestRepeatsWhenBusy(t *testing.T) {
 		if string(b) != "question" {
 			t.Errorf("call %d has body %q", calls.Load(), b)
 		}
-		if calls.Add(1) <= 2 {
+		if n := calls.Add(1); n <= 2 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(n-1))) // 0, then 1 second
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -87,6 +89,26 @@ func TestRepeatsOnlyWhatCanHelp(t *testing.T) {
 			_ = resp.Body.Close()
 		}
 		srv.Close()
+	}
+}
+
+func TestDoesNotWaitForAUsedUpQuota(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "7200")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	tr := NewTransport(1, time.Minute, nil)
+	tr.pause = func(int) time.Duration { return 0 }
+	resp, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusTooManyRequests || calls.Load() != 1 {
+		t.Errorf("status %d after %d calls", resp.StatusCode, calls.Load())
 	}
 }
 

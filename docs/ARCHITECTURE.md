@@ -8,7 +8,7 @@
 
 Cinova is a mobile-first AI-powered movie and TV discovery app. The product surfaces:
 
-- **CinovaScore** — a Bayesian-weighted rating blended with graph prestige signals, scored 0–100.
+- **CinovaScore** — audience, critics, awards, director influence and box office in one number, 0–100.
 - **Natural-language search** — ask "a slow-burn thriller set in Scandinavia" and get results. Axon (Claude) turns the request into a filter: genres, topics, people, years and so on.
 - **Influence Graph** — a Neo4j knowledge graph mapping director influences sourced from Wikidata, connecting Kubrick to his descendants, Kurosawa to his.
 - **AI Enrichment** — themes, moods, and discovery tags extracted by Claude (via Axon) from plot summaries.
@@ -164,18 +164,24 @@ CinovaScore is a 0–100 quality signal that replaces raw star ratings.
 
 ```
 bayesian = (v * R + m * C) / (v + m)
-score    = ((bayesian / 10) * 0.8 + graphPrestige * 0.2) * 100
+score    = (audience * 0.40 + critics * 0.25 + awards * 0.20 + influence * 0.10 + boxOffice * 0.05) * 100
 ```
+
+The only formula is `backend/internal/scoring` ([ADR 0004](adr/0004-one-score-formula.md)). Each signal is between 0 and 1.
 
 Where:
 
 - `v` = vote count (from TMDB)
 - `R` = vote average 0–10 (from TMDB)
 - `m` = minimum-votes threshold (1000) — low-vote titles regress toward the mean
-- `C` = corpus mean rating (~6.5)
-- `graphPrestige` = normalised 0–1 PageRank-like signal from the influence graph
+- `C` = corpus mean rating (6.5)
+- `audience` = `bayesian / 10`
+- `critics` = mean of the known scores of Rotten Tomatoes, Metacritic and IMDb; the audience signal when none is known
+- `awards` = the best award or nomination (60%) and the number of wins (up to 40%); 0.5 when nothing is known, and for all shows
+- `influence` = how many people the most influential director of the title influenced, relative to the most influential director in the catalogue. A step after the full load adds it, because it needs the whole catalogue
+- `boxOffice` = revenue against budget; 0.5 when unknown, and for all shows
 
-The Bayesian adjustment prevents a film with 12 votes averaging 10.0 from outranking *The Godfather*. The graph-prestige component rewards culturally significant works that have influenced many other directors.
+The Bayesian adjustment prevents a film with 12 votes averaging 10.0 from outranking *The Godfather*. The influence signal rewards the works of directors who influenced many others.
 
 Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Arthouse / Blockbuster / AwardSeason) are listed in [GLOSSARY.md](GLOSSARY.md).
 
