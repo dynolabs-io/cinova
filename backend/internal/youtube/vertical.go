@@ -36,7 +36,8 @@ func NewVerticalFinder(apiKey string) *VerticalFinder {
 
 // FindVerticalTrailer searches YouTube for a portrait trailer for the given movie.
 // It tries multiple search queries in order of specificity and returns the first
-// validated vertical video key, or empty string if none found.
+// validated vertical video key, or empty string if none found. An error means that YouTube did not
+// answer: it says nothing about the film.
 //
 // Strictness rules to avoid wrong mappings:
 //   - Duration: 30s–5min only
@@ -57,15 +58,12 @@ func (f *VerticalFinder) FindVerticalTrailer(title string, year int) (string, er
 	for _, q := range queries {
 		candidates, err := f.search(q)
 		if err != nil {
-			if errors.Is(err, ErrQuotaExceeded) {
-				return "", ErrQuotaExceeded // stop immediately, don't burn more quota
-			}
-			continue
+			return "", err
 		}
 		for _, id := range candidates {
 			ok, err := f.validateVertical(id, title)
 			if err != nil {
-				continue
+				return "", err
 			}
 			if ok {
 				return id, nil
@@ -73,6 +71,31 @@ func (f *VerticalFinder) FindVerticalTrailer(title string, year int) (string, er
 		}
 	}
 	return "", nil
+}
+
+// get reads one answer of the YouTube Data API.
+func (f *VerticalFinder) get(address string, params url.Values, out any) error {
+	resp, err := f.httpClient.Get(address + "?" + params.Encode())
+	if err != nil {
+		// The URL contains the API key, and *url.Error prints the URL
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2000))
+		body := strings.ReplaceAll(string(raw), f.apiKey, "[key]") // Google names a blocked key in full
+		// 403 is also the answer to a key that may not use this API
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusForbidden && strings.Contains(body, "quotaExceeded") {
+			return fmt.Errorf("%w: %s", ErrQuotaExceeded, body)
+		}
+		return fmt.Errorf("youtube HTTP %d: %s", resp.StatusCode, body)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }
 
 // search returns up to 5 video IDs for a YouTube search query.
@@ -86,21 +109,6 @@ func (f *VerticalFinder) search(query string) ([]string, error) {
 	params.Set("videoEmbeddable", "true")   // only embeddable videos
 	params.Set("key", f.apiKey)
 
-	resp, err := f.httpClient.Get(searchURL + "?" + params.Encode())
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == 403 || resp.StatusCode == 429 {
-		io.Copy(io.Discard, resp.Body) //nolint:errcheck
-		return nil, ErrQuotaExceeded
-	}
-	if resp.StatusCode != 200 {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("youtube search HTTP %d: %s", resp.StatusCode, body)
-	}
-
 	var result struct {
 		Items []struct {
 			ID struct {
@@ -111,7 +119,7 @@ func (f *VerticalFinder) search(query string) ([]string, error) {
 			} `json:"snippet"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := f.get(searchURL, params, &result); err != nil {
 		return nil, err
 	}
 
@@ -133,12 +141,6 @@ func (f *VerticalFinder) validateVertical(videoID, movieTitle string) (bool, err
 	params.Set("maxWidth", "3840")
 	params.Set("key", f.apiKey)
 
-	resp, err := f.httpClient.Get(videosURL + "?" + params.Encode())
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-
 	var result struct {
 		Items []struct {
 			Snippet struct {
@@ -156,7 +158,7 @@ func (f *VerticalFinder) validateVertical(videoID, movieTitle string) (bool, err
 			} `json:"status"`
 		} `json:"items"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := f.get(videosURL, params, &result); err != nil {
 		return false, err
 	}
 	if len(result.Items) == 0 {
