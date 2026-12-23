@@ -92,6 +92,15 @@ func (d *Driver) RunWriteUnit(ctx context.Context, cypher string, params map[str
 // EnsureSchema creates Neo4j constraints and indexes needed by Cinova.
 // Safe to call on startup; uses CREATE CONSTRAINT IF NOT EXISTS.
 func (d *Driver) EnsureSchema(ctx context.Context) error {
+	found, err := d.RunQuery(ctx, `SHOW CONSTRAINTS YIELD name WHERE name = 'session_owner_id'`, nil)
+	if err != nil {
+		return fmt.Errorf("neo4j schema: %w", err)
+	}
+	if len(found) == 0 {
+		if err := d.mergeDuplicateSessions(ctx); err != nil {
+			return err
+		}
+	}
 	statements := []string{
 		`CREATE CONSTRAINT movie_tmdb_id  IF NOT EXISTS FOR (m:Movie)   REQUIRE m.tmdb_id IS UNIQUE`,
 		`CREATE CONSTRAINT tv_tmdb_id     IF NOT EXISTS FOR (t:TVShow)  REQUIRE t.tmdb_id IS UNIQUE`,
@@ -102,8 +111,9 @@ func (d *Driver) EnsureSchema(ctx context.Context) error {
 		`CREATE CONSTRAINT theme_name     IF NOT EXISTS FOR (t:Theme)   REQUIRE t.name IS UNIQUE`,
 		`CREATE CONSTRAINT mood_name      IF NOT EXISTS FOR (m:Mood)    REQUIRE m.name IS UNIQUE`,
 		`CREATE CONSTRAINT user_id        IF NOT EXISTS FOR (u:User)    REQUIRE u.id IS UNIQUE`,
-		`CREATE CONSTRAINT session_uuid   IF NOT EXISTS FOR (s:Session) REQUIRE s.uuid IS UNIQUE`,
-		`CREATE INDEX session_id         IF NOT EXISTS FOR (s:Session) ON (s.id)`,
+		// The index of earlier versions is in the way of the constraint
+		`DROP INDEX session_id IF EXISTS`,
+		`CREATE CONSTRAINT session_owner_id IF NOT EXISTS FOR (s:Session) REQUIRE s.id IS UNIQUE`,
 		`CREATE INDEX movie_popularity   IF NOT EXISTS FOR (m:Movie)   ON (m.popularity)`,
 		`CREATE INDEX tv_popularity      IF NOT EXISTS FOR (t:TVShow)  ON (t.popularity)`,
 		`CREATE INDEX movie_score        IF NOT EXISTS FOR (m:Movie)   ON (m.cinova_score)`,
@@ -120,7 +130,11 @@ func (d *Driver) EnsureSchema(ctx context.Context) error {
 	defer session.Close(ctx)
 
 	for _, stmt := range statements {
-		if _, err := session.Run(ctx, stmt, nil); err != nil {
+		result, err := session.Run(ctx, stmt, nil)
+		if err == nil {
+			_, err = result.Consume(ctx)
+		}
+		if err != nil {
 			return fmt.Errorf("neo4j schema %q: %w", stmt, err)
 		}
 	}

@@ -180,10 +180,24 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Enrichment | `--mode=enrich-only` | Nightly CronJob — themes/moods via Axon. Tries each title once per run, one call at a time, and waits while somebody uses the chat or the search. Stops with an error after three failed batches in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
-| Copy of the user data | `--mode=copy-users` | Daily 01:00 UTC. Copies ratings, watchlists, dismissals and scoring profiles from Neo4j to Postgres (`user_copies`, `user_copy_records`). A copy is kept for 14 days, also after somebody's data was deleted. The job fails when the graph has less than half of the records of an earlier copy |
-| Restore of the user data | `--mode=restore-users [--copy=<time>]` | By hand, after Neo4j was lost. Works on an empty graph: titles that are missing are loaded from TMDB, four per second. Can run again, and keeps whatever is newer than the copy. Things removed after the copy was taken come back |
+| Copy of the user data | `--mode=copy-users` | Daily 01:00 UTC. Copies ratings, watchlists, dismissals and scoring profiles from Neo4j to Postgres. A successful run deletes the copies older than 14 days. See [Neo4j was lost](#neo4j-was-lost) when it fails |
+| Restore of the user data | `--mode=restore-users --copy=<time>` | By hand. Without `--copy` it lists the copies |
 
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
+
+### Neo4j was lost
+
+`--mode=copy-users` ends with an error when the graph has less than half of the records of an earlier copy, and names that copy. It then deletes no copies, so there is time to look.
+
+1. Start Neo4j with an empty volume. The API and the ingestion create the schema themselves.
+2. `ingestion --mode=restore-users --copy=<time>` with the copy from the error. Titles that are missing are loaded from TMDB first, one after the other, about one to two seconds each. If it ends with an error, run it again.
+3. Run `--mode=full` to load the rest of the films.
+
+The restore keeps whatever is newer than the copy. Things that somebody removed after the copy was taken come back.
+
+If the records went down for a good reason, delete the earlier copies: `DELETE FROM user_copies WHERE taken_at < '<time>'`.
+
+Whoever deletes an account must also delete its rows in `user_copy_records`, and those of the sessions it signed in from.
 
 ## GitHub issue bootstrap
 
