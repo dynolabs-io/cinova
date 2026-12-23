@@ -202,6 +202,7 @@ func main() {
 
 			// User interaction routes
 			r.Route("/me", func(r chi.Router) {
+				r.Delete("/", authHandler.DeleteAccountHandler)
 				r.Post("/rate", interactionHandler.Rate)
 				r.Post("/save", interactionHandler.Save)
 				r.Delete("/save", interactionHandler.Unsave)

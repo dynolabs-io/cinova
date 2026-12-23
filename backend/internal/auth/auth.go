@@ -49,11 +49,11 @@ type Handler struct {
 	pg     *store.PostgresStore
 	redis  *store.RedisStore
 	jwtSvc *JWTService
-	graph  GraphMerger
+	graph  UserGraph
 }
 
 // NewHandler creates a new auth Handler.
-func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService, graph GraphMerger) *Handler {
+func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService, graph UserGraph) *Handler {
 	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc, graph: graph}
 }
 
@@ -304,6 +304,44 @@ func (h *Handler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+// DeleteAccountHandler handles DELETE /api/v1/me. It deletes the account of the signed-in user
+// and all its data.
+func (h *Handler) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if IsAnonymousFromCtx(ctx) {
+		writeError(w, "forbidden", "not signed in", http.StatusForbidden)
+		return
+	}
+	// It goes on when the app is closed
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := h.deleteAccount(ctx, UserIDFromCtx(ctx)); err != nil {
+		log.Error().Err(err).Msg("delete account")
+		writeError(w, "internal_error", "failed to delete the account", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// deleteAccount deletes the graph's part first: as long as the account exists the user can
+// repeat a deletion that failed halfway.
+func (h *Handler) deleteAccount(ctx context.Context, userID string) error {
+	sessions, err := h.pg.UserSessions(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := h.graph.DeleteOwners(ctx, append([]string{userID}, sessions...)); err != nil {
+		return err
+	}
+	if err := h.pg.DeleteUser(ctx, userID, sessions); err != nil {
+		return err
+	}
+	if err := h.redis.InvalidateRecommendations(ctx, userID); err != nil {
+		log.Warn().Err(err).Msg("cached recommendations of a deleted account stay until they expire")
+	}
+	return nil
+}
+
 // ExtractSession is middleware that parses the Bearer JWT and injects
 // userID, sessionID, and anonymous flag into the request context.
 // Requests without a valid token are rejected with 401.
@@ -330,6 +368,17 @@ func (h *Handler) ExtractSession(next http.Handler) http.Handler {
 		if claims.Kind != TokenKindAccess {
 			writeError(w, "unauthorized", "not an access token", http.StatusUnauthorized)
 			return
+		}
+
+		// Another phone can still have a token of a deleted account. Without an answer from the
+		// database the token counts: it is valid for minutes only.
+		if !claims.Anonymous {
+			if found, err := h.pg.UserExists(r.Context(), claims.UserID); err != nil {
+				log.Error().Err(err).Msg("look up the account of a token")
+			} else if !found {
+				writeError(w, "unauthorized", "the account does not exist", http.StatusUnauthorized)
+				return
+			}
 		}
 
 		ctx := r.Context()

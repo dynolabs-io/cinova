@@ -213,6 +213,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 |---|---|---|
 | `GET` | `/api/v1/me/watchlist?type=all&status=saved` | User watchlist |
 | `POST` | `/api/v1/me/rate` | Rate content (1–10) |
+| `DELETE` | `/api/v1/me` | Delete the account and all its data, also in the nightly copies |
 | `POST` | `/api/v1/me/save` | Save to watchlist |
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
 | `PATCH` | `/api/v1/me/country` | Update country preference |

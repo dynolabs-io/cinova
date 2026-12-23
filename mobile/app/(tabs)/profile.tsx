@@ -21,9 +21,10 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import axios from 'axios';
 import { useAppStore } from '../../store/useAppStore';
 import { clearSession, getRefreshToken } from '../../services/session';
-import { endSignIn, getScoringProfile, setScoringProfile } from '../../services/api';
+import { deleteAccount, endSignIn, getScoringProfile, setScoringProfile } from '../../services/api';
 import { removePushRegistration } from '../../services/notifications';
 import NotificationSettings from '../../components/ui/NotificationSettings';
 import {
@@ -104,6 +105,36 @@ export default function ProfileScreen() {
         },
       },
     ]);
+  };
+
+  const deleteMutation = useMutation({
+    mutationFn: deleteAccount,
+    onSuccess: async () => {
+      await clearSession();
+      logout();
+      Alert.alert('Account deleted', 'Your account and all its data are gone.');
+    },
+    onError: (error) => {
+      // The sign-in ended before, for example because an earlier try did work but its answer got lost
+      const signedOut = axios.isAxiosError(error) && error.response?.status === 403;
+      Alert.alert(
+        signedOut ? 'You are signed out' : 'Could not delete your account',
+        signedOut
+          ? 'Sign in and try again. If you cannot sign in any more, your account is already deleted.'
+          : 'Check your connection and try again.'
+      );
+    },
+  });
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'This deletes your account, watchlist, ratings and chats for good. It cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => deleteMutation.mutate() },
+      ]
+    );
   };
 
   const handlePremium = () => {
@@ -225,6 +256,18 @@ export default function ProfileScreen() {
             activeOpacity={0.75}
           >
             <Text style={styles.signOutText}>Sign Out</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.signOutBtn}
+            onPress={handleDeleteAccount}
+            disabled={deleteMutation.isPending}
+            activeOpacity={0.75}
+            accessibilityRole="button"
+          >
+            <Text style={styles.deleteAccountText}>
+              {deleteMutation.isPending ? 'Deleting…' : 'Delete Account'}
+            </Text>
           </TouchableOpacity>
         </View>
       )}
@@ -538,6 +581,11 @@ const styles = StyleSheet.create({
   },
   signOutText: {
     color: Colors.primary,
+    fontSize: Typography.base,
+    fontWeight: Typography.medium,
+  },
+  deleteAccountText: {
+    color: Colors.textSecondary,
     fontSize: Typography.base,
     fontWeight: Typography.medium,
   },

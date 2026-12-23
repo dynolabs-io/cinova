@@ -133,7 +133,8 @@ func chatOwnerFilter(owner models.ChatOwner) (cond string, arg string) {
 	return "user_id IS NULL AND session_id = $1", owner.SessionID
 }
 
-// SaveChatMessage persists a single chat turn. Returns the new row ID.
+// SaveChatMessage persists a single chat turn. Returns the new row ID. An answer that comes
+// after the user deleted the account is not saved, and has ID 0.
 func (s *PostgresStore) SaveChatMessage(ctx context.Context, owner models.ChatOwner, convID, role, content string) (int64, error) {
 	var uid *string
 	if owner.UserID != "" {
@@ -142,9 +143,14 @@ func (s *PostgresStore) SaveChatMessage(ctx context.Context, owner models.ChatOw
 	var id int64
 	err := s.pool.QueryRow(ctx,
 		`INSERT INTO chat_messages (user_id, session_id, conv_id, role, content)
-		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		 SELECT $1::text, $2::text, $3::text, $4::text, $5::text
+		 WHERE $1::text IS NULL OR EXISTS (SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE)
+		 RETURNING id`,
 		uid, owner.SessionID, convID, role, content,
 	).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
 	return id, err
 }
 
@@ -350,6 +356,51 @@ func (s *PostgresStore) ClaimedSessions(ctx context.Context, userID string) ([]s
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// UserExists tells whether there still is an account with this ID.
+func (s *PostgresStore) UserExists(ctx context.Context, id string) (found bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)`, id).Scan(&found)
+	return found, err
+}
+
+// UserSessions returns all anonymous sessions of an account, also the merged ones.
+func (s *PostgresStore) UserSessions(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT uuid FROM anonymous_sessions WHERE user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// DeleteUser deletes an account with everything that belongs to it, also in the copies of the
+// user data. sessions are its anonymous sessions.
+func (s *PostgresStore) DeleteUser(ctx context.Context, userID string, sessions []string) error {
+	owners := append([]string{userID}, sessions...)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		for _, stmt := range []string{
+			// Whoever saves something for this user now waits, and then finds no account
+			`SELECT 1 FROM users WHERE id = ANY($1) FOR UPDATE`,
+			// Without the new number, the next copy would look as if data was lost
+			`WITH deleted AS (DELETE FROM user_copy_records WHERE owner_id = ANY($1) RETURNING taken_at)
+			 UPDATE user_copies c SET records = c.records - d.n
+			 FROM (SELECT taken_at, count(*) AS n FROM deleted GROUP BY taken_at) d WHERE c.taken_at = d.taken_at`,
+			`DELETE FROM chat_messages WHERE user_id = ANY($1) OR session_id = ANY($1)`,
+			`DELETE FROM push_devices WHERE owner_id = ANY($1)`,
+			`DELETE FROM refresh_tokens WHERE user_id = ANY($1) OR session_id = ANY($1)`,
+			`DELETE FROM anonymous_sessions WHERE uuid = ANY($1) OR user_id = ANY($1)`,
+			`DELETE FROM users WHERE id = ANY($1)`,
+		} {
+			if _, err := tx.Exec(ctx, stmt, owners); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	return nil
+}
+
 // GetAnonymousSession retrieves an anonymous session by UUID.
 func (s *PostgresStore) GetAnonymousSession(ctx context.Context, uuid string) (*AnonymousSessionRow, error) {
 	row := s.pool.QueryRow(ctx, `
@@ -379,10 +430,14 @@ type AnonymousSessionRow struct {
 // StoreRefreshToken persists a hashed refresh token. replaces is the ID of the
 // token it was exchanged for, or empty for a new sign-in.
 func (s *PostgresStore) StoreRefreshToken(ctx context.Context, id, userID, sessionID, tokenHash string, anonymous bool, expiresAt time.Time, replaces string) error {
-	_, err := s.pool.Exec(ctx, `
+	tag, err := s.pool.Exec(ctx, `
 		INSERT INTO refresh_tokens (id, user_id, session_id, token_hash, anonymous, expires_at, replaces)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
+		SELECT $1::text, $2::text, $3::text, $4::text, $5::boolean, $6::timestamptz, NULLIF($7::text, '')
+		WHERE $5::boolean OR EXISTS (SELECT 1 FROM users WHERE id = $2 FOR KEY SHARE)
 	`, id, userID, sessionID, tokenHash, anonymous, expiresAt, replaces)
+	if err == nil && tag.RowsAffected() == 0 {
+		return errors.New("the account does not exist")
+	}
 	return err
 }
 

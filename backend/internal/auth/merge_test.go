@@ -50,8 +50,9 @@ func (f *fakeSessions) MergeAnonymousSessions(_ context.Context, sessionUUIDs []
 }
 
 type fakeGraph struct {
-	merged []string
-	err    error
+	merged  []string
+	deleted []string
+	err     error
 }
 
 func (f *fakeGraph) MergeSessionsToUser(_ context.Context, sessionUUIDs []string, _ string) error {
@@ -59,6 +60,14 @@ func (f *fakeGraph) MergeSessionsToUser(_ context.Context, sessionUUIDs []string
 		return f.err
 	}
 	f.merged = append(f.merged, sessionUUIDs...)
+	return nil
+}
+
+func (f *fakeGraph) DeleteOwners(_ context.Context, ids []string) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.deleted = append(f.deleted, ids...)
 	return nil
 }
 

@@ -220,3 +220,15 @@ func TestStartsTogether(t *testing.T) {
 		t.Errorf("%d sessions, want %d; ratings lost: %v", profiles, phones, confirmed)
 	}
 }
+
+func TestDeleteOwners(t *testing.T) {
+	r, ctx := testRepo(t)
+	must(t, r.RateTitle(ctx, "ann", "User", 949, "movie", 1))
+	must(t, r.SaveTitle(ctx, "phone", "Session", 949, "movie"))
+	must(t, r.SaveTitle(ctx, "bob", "User", 949, "movie"))
+	must(t, r.DeleteOwners(ctx, []string{"ann", "phone", "nobody"}))
+	got := userRecords(t, r, ctx)
+	if len(got) != 2 || got[0].OwnerID != "bob" || got[1].OwnerID != "bob" {
+		t.Errorf("left: %v", got)
+	}
+}

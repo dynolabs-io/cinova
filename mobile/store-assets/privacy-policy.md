@@ -14,7 +14,7 @@
 
 ## How Long We Keep Data
 
-- Your saves, ratings and messages stay on our servers until you ask us to delete them.
+- Your saves, ratings and messages stay on our servers until you delete your account or ask us to delete them. You delete your account in the app: Profile, Delete Account. This also removes them from our safety copies.
 - We make safety copies of saves and ratings and delete them after about 14 days.
 
 ## Data We Do NOT Collect

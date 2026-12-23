@@ -32,7 +32,7 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | Country preference | Low | PostgreSQL `users.country` | ISO 3166-1 alpha-2. |
 | Push token | Medium | PostgreSQL `push_devices` | One per device, removed on logout. Sent to the Expo push service with the movie title. |
 | Search history | Low | Valkey (1h TTL) + Langfuse traces | Used to improve NL search quality. |
-| AI chat history | Medium | PostgreSQL (chat sessions table) + Langfuse traces | Linked to `user_id`. |
+| AI chat history | Medium | PostgreSQL (chat sessions table) + Langfuse traces | Linked to `user_id`. Deleting an account does **not** delete its Langfuse traces: leave `LANGFUSE_URL` empty wherever real people use the app. |
 | TMDB IDs, movie/TV metadata | Public | PostgreSQL + Neo4j | Sourced from TMDB API; not user data. |
 
 ## Secrets policy

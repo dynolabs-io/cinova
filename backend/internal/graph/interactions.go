@@ -172,6 +172,18 @@ func (r *MovieRepository) GetSavedMovies(ctx context.Context, ownerType string, 
 	return saved, nil
 }
 
+// DeleteOwners deletes users and anonymous sessions with their ratings, watchlist and dismissals.
+func (r *MovieRepository) DeleteOwners(ctx context.Context, ids []string) error {
+	err := r.driver.RunWriteUnit(ctx, `
+		MATCH (o) WHERE (o:User OR o:Session) AND o.id IN $ids
+		DETACH DELETE o
+	`, map[string]interface{}{"ids": ids})
+	if err != nil {
+		return fmt.Errorf("DeleteOwners: %w", err)
+	}
+	return nil
+}
+
 // MergeSessionsToUser moves the ratings, watchlist and dismissals of anonymous
 // sessions to a user and deletes the sessions. This is called when someone signs up
 // or signs in. If a title has several ratings, one of the user included, the latest
