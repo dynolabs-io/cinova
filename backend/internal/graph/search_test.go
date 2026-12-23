@@ -41,11 +41,14 @@ func TestSearchTitles(t *testing.T) {
 		{TMDBID: 2, Title: "Ocean's Eleven", Overview: "Eleven friends rob a casino.", ReleaseDate: "2001-12-07", Runtime: 117, VoteAverage: 7.4, CinovaScore: 80, Genres: []models.Genre{crime}},
 		{TMDBID: 3, Title: "Alien Resurrection", ReleaseDate: "1997-11-12", Runtime: 109, VoteAverage: 6.1, CinovaScore: 60, Genres: []models.Genre{scifi}, Directors: []models.Person{jeunet}},
 		{TMDBID: 4, Title: "Undated"},
+		{TMDBID: 5, Title: "İstanbul Hatırası", Overview: "He trains again and again.", ReleaseDate: "1980-01-01", CinovaScore: 10, Directors: []models.Person{{TMDBID: 7, Name: "Krzysztof Kieślowski"}, {TMDBID: 8, Name: "İbrahim Çelikkol"}}, Providers: []models.Provider{{ProviderID: 337, ProviderName: "Disney Plus", Type: "flatrate", Country: "US"}}},
 	} {
 		do(r.UpsertMovie(ctx, &m))
 	}
 	do(r.UpsertTVShow(ctx, &models.TVShow{TMDBID: 1, Name: "The Expanse", FirstAirDate: "2015-12-14", VoteAverage: 8.1, CinovaScore: 83, Genres: []models.Genre{both}}))
+	do(driver.RunWriteUnit(ctx, `MATCH (m:Movie {tmdb_id: 4}) REMOVE m.cinova_score`, nil))
 	do(r.UpsertTheme(ctx, 1, "Heist", 1, "movie"))
+	do(r.UpsertTheme(ctx, 3, "Rogue AI", 1, "movie"))
 	do(r.UpsertMood(ctx, 2, "playful", 1, "movie"))
 
 	for name, tc := range map[string]struct {
@@ -61,10 +64,17 @@ func TestSearchTitles(t *testing.T) {
 		"all genres":               {SearchFilter{Genres: [][]string{{"crime"}, {"sci-fi"}}}, nil},
 		"shows only":               {SearchFilter{MediaType: "tv"}, []string{"The Expanse"}},
 		"all people":               {SearchFilter{People: []string{"Al Pacino", "de niro"}}, []string{"Heat"}},
+		"short topic, whole word":  {SearchFilter{Topics: []string{"ai"}}, []string{"Alien Resurrection"}},
+		"start of a word":          {SearchFilter{Topics: []string{"rain", "job", "frien"}}, []string{"Heat", "Ocean's Eleven"}},
+		"topic is no pattern":      {SearchFilter{Topics: []string{".*", "h.ist", "(", "\\E.*"}}, nil},
+		"Turkish title":            {SearchFilter{Title: "İSTANBUL HATI"}, []string{"İstanbul Hatırası"}},
+		"title without accents":    {SearchFilter{Title: "istanbul hatirasi"}, []string{"İstanbul Hatırası"}},
+		"Polish and Turkish name":  {SearchFilter{People: []string{"Krzysztof Kieślowski", "ibrahim celikkol"}}, []string{"İstanbul Hatırası"}},
+		"provider with a plus":     {SearchFilter{Providers: []string{"Disney+"}}, []string{"İstanbul Hatırası"}},
 		"accents in a name":        {SearchFilter{People: []string{"Jéunet"}}, []string{"Alien Resurrection"}},
 		"provider":                 {SearchFilter{Providers: []string{"netflix"}}, []string{"Heat"}},
 		"years":                    {SearchFilter{MinYear: 1996, MaxYear: 2001}, []string{"Alien Resurrection", "Ocean's Eleven"}},
-		"until a year":             {SearchFilter{MaxYear: 1995}, []string{"Heat"}},
+		"until a year":             {SearchFilter{MaxYear: 1995}, []string{"Heat", "İstanbul Hatırası"}},
 		"rating":                   {SearchFilter{MinRating: 7.5}, []string{"Heat", "The Expanse"}},
 		"runtime":                  {SearchFilter{MaxRuntime: 110}, []string{"Alien Resurrection"}},
 	} {
@@ -96,7 +106,7 @@ func TestSearchTitles(t *testing.T) {
 	}
 	all, err := r.SearchTitles(ctx, SearchFilter{}, "US", 20)
 	do(err)
-	if len(all) != 5 || all[0].Title != "Heat" || all[4].Title != "Undated" {
+	if len(all) != 6 || all[0].Title != "Heat" || all[5].Title != "Undated" {
 		t.Fatalf("all titles, best first: %+v", all)
 	}
 	if h := all[0]; h.MediaType != "movie" || h.ReleaseYear != "1995" || len(h.Genres) != 1 || len(h.Providers) != 1 {
