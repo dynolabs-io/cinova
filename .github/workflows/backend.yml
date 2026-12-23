@@ -35,7 +35,6 @@ jobs:
       - name: Resolve dependencies and verify build
         run: |
           cd backend
-          go mod tidy
           go build ./cmd/api/...
 
       - name: Login to GHCR
@@ -78,7 +77,6 @@ jobs:
       - name: Resolve dependencies and verify build
         run: |
           cd backend
-          go mod tidy
           go build ./cmd/ingestion/...
 
       - name: Login to GHCR

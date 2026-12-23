@@ -5,10 +5,11 @@ RUN apk add --no-cache git ca-certificates tzdata
 
 WORKDIR /build
 
-# Copy module files and source, generate go.sum
-COPY go.mod ./
+# go.sum fixes the exact content of every dependency
+COPY go.mod go.sum ./
+RUN go mod download
+
 COPY . .
-RUN go mod tidy
 
 # Build the ingestion binary with static linking
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \

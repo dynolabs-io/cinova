@@ -5,13 +5,11 @@ RUN apk add --no-cache git ca-certificates tzdata
 
 WORKDIR /build
 
-# Copy module files — go.sum may not exist on first build, tidy generates it
-COPY go.mod ./
-RUN go mod download -x 2>/dev/null || true
+# go.sum fixes the exact content of every dependency
+COPY go.mod go.sum ./
+RUN go mod download
 
-# Copy source and resolve dependencies
 COPY . .
-RUN go mod tidy
 
 # Build both binaries with static linking
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
