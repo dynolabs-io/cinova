@@ -21,9 +21,6 @@ const (
 	axonBatchTimeout = 600 * time.Second
 	batchSize        = 10 // smaller batch — Sonnet 4.6 generates more tokens per item
 
-	// Sonnet 4.6 — superior semantic understanding for enrichment quality
-	enrichmentModel = "claude-sonnet-4-6"
-
 	enrichmentSystemPrompt = `You are an editorial enrichment assistant for Cinova, a film and TV discovery platform. You receive structured metadata for each title including: title, tagline, TMDB overview, keywords, and when available a full Wikipedia plot_summary (400-800 words).
 
 For each item produce ALL of the following:
@@ -49,22 +46,13 @@ type Client struct {
 }
 
 // NewClient creates an enrichment Client.
-func NewClient(axonURL, axonAPIKey string) *Client {
+func NewClient(axonURL, axonAPIKey, model string) *Client {
 	return &Client{
 		axonURL:    axonURL,
 		axonAPIKey: axonAPIKey,
-		model:      enrichmentModel,
+		model:      model,
 		httpClient: &http.Client{Timeout: axonBatchTimeout},
 	}
-}
-
-// NewClientWithModel creates an enrichment Client with a custom model.
-func NewClientWithModel(axonURL, axonAPIKey, model string) *Client {
-	c := NewClient(axonURL, axonAPIKey)
-	if model != "" {
-		c.model = model
-	}
-	return c
 }
 
 // ---- OpenAI-compatible request/response structs ----

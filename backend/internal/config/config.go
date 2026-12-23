@@ -1,9 +1,14 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // Config holds all application configuration loaded from environment variables.
@@ -18,15 +23,19 @@ type Config struct {
 
 	RedisURL string
 
-	JWTSecret          string
-	JWTAccessTTLSec    int
-	JWTRefreshTTLSec   int
+	JWTSecret        string
+	JWTAccessTTLSec  int
+	JWTRefreshTTLSec int
 
 	TMDBAPIKey string
 
 	AxonURL    string
 	AxonAPIKey string
-	AxonModel  string
+
+	// Models, by the names that the gateway in AxonURL knows
+	ChatModel       string
+	SearchModel     string
+	EnrichmentModel string
 
 	LangfuseURL       string
 	LangfusePublicKey string
@@ -36,7 +45,8 @@ type Config struct {
 	LangflowFlowID string
 	LangflowAPIKey string
 
-	TemporalAddress string
+	TemporalAddress   string
+	TemporalNamespace string
 
 	GroqAPIKey string // for Whisper STT via Groq (optional)
 
@@ -47,56 +57,131 @@ type Config struct {
 	LogLevel string
 }
 
-// Load reads configuration from environment variables. Returns an error if any
-// required variable is missing.
+// Load reads the configuration from the environment. Every secret can also come from a
+// file: DATABASE_URL_FILE names the file with the value of DATABASE_URL, and so on.
+// Load fails if a required value is missing or a file cannot be read.
 func Load() (*Config, error) {
+	var e env
 	c := &Config{
-		Port:             getEnv("PORT", "8080"),
-		DatabaseURL:      mustGetEnv("DATABASE_URL"),
-		Neo4jURI:         mustGetEnv("NEO4J_URI"),
-		Neo4jUser:        mustGetEnv("NEO4J_USER"),
-		Neo4jPassword:    mustGetEnv("NEO4J_PASSWORD"),
-		RedisURL:         mustGetEnv("REDIS_URL"),
-		JWTSecret:        mustGetEnv("JWT_SECRET"),
-		TMDBAPIKey:       getEnv("TMDB_API_KEY", ""), // optional at startup; required only for ingestion
-		AxonURL:           mustGetEnv("AXON_URL"),
-		AxonAPIKey:        getEnv("AXON_API_KEY", ""),
-		AxonModel:         getEnv("AXON_MODEL", "claude-opus-4-6"),
+		Port:              Port(),
+		DatabaseURL:       e.databaseURL(),
+		Neo4jURI:          e.required("NEO4J_URI"),
+		Neo4jUser:         e.required("NEO4J_USER"),
+		Neo4jPassword:     e.required("NEO4J_PASSWORD"),
+		RedisURL:          e.redisURL(),
+		JWTSecret:         e.required("JWT_SECRET"),
+		TMDBAPIKey:        e.get("TMDB_API_KEY"), // optional at startup; required only for ingestion
+		AxonURL:           e.required("AXON_URL"),
+		AxonAPIKey:        e.get("AXON_API_KEY"),
+		ChatModel:         getEnv("AXON_CHAT_MODEL", "claude-haiku-4-5-20251001"),
+		SearchModel:       getEnv("AXON_SEARCH_MODEL", "claude-sonnet-4-6"),
+		EnrichmentModel:   getEnv("AXON_ENRICHMENT_MODEL", "claude-sonnet-4-6"),
 		LangfuseURL:       getEnv("LANGFUSE_URL", ""),
 		LangfusePublicKey: getEnv("LANGFUSE_PUBLIC_KEY", ""),
-		LangfuseSecretKey: getEnv("LANGFUSE_SECRET_KEY", ""),
+		LangfuseSecretKey: e.get("LANGFUSE_SECRET_KEY"),
 		LangflowURL:       getEnv("LANGFLOW_URL", ""),
 		LangflowFlowID:    getEnv("LANGFLOW_FLOW_ID", ""),
-		LangflowAPIKey:    getEnv("LANGFLOW_API_KEY", ""),
+		LangflowAPIKey:    e.get("LANGFLOW_API_KEY"),
 		TemporalAddress:   getEnv("TEMPORAL_ADDRESS", ""),
-		GroqAPIKey:        getEnv("GROQ_API_KEY", ""),
-		YouTubeAPIKey:     getEnv("YOUTUBE_API_KEY", ""),
-		ExpoAccessToken:   getEnv("EXPO_ACCESS_TOKEN", ""),
+		TemporalNamespace: TemporalNamespace(),
+		GroqAPIKey:        e.get("GROQ_API_KEY"),
+		YouTubeAPIKey:     e.get("YOUTUBE_API_KEY"),
+		ExpoAccessToken:   e.get("EXPO_ACCESS_TOKEN"),
 		LogLevel:          getEnv("LOG_LEVEL", "info"),
-		JWTAccessTTLSec:  getEnvInt("JWT_ACCESS_TTL_SEC", 900),   // 15 min
-		JWTRefreshTTLSec: getEnvInt("JWT_REFRESH_TTL_SEC", 2592000), // 30 days
+		JWTAccessTTLSec:   getEnvInt("JWT_ACCESS_TTL_SEC", 900),      // 15 min
+		JWTRefreshTTLSec:  getEnvInt("JWT_REFRESH_TTL_SEC", 2592000), // 30 days
 	}
-
-	var missing []string
-	checkRequired := map[string]string{
-		"DATABASE_URL":   c.DatabaseURL,
-		"NEO4J_URI":      c.Neo4jURI,
-		"NEO4J_USER":     c.Neo4jUser,
-		"NEO4J_PASSWORD": c.Neo4jPassword,
-		"REDIS_URL":      c.RedisURL,
-		"JWT_SECRET":     c.JWTSecret,
-		"AXON_URL":       c.AxonURL,
+	if err := errors.Join(e.errs...); err != nil {
+		return nil, err
 	}
-	for k, v := range checkRequired {
-		if v == "" {
-			missing = append(missing, k)
-		}
-	}
-	if len(missing) > 0 {
-		return nil, fmt.Errorf("missing required environment variables: %v", missing)
-	}
-
 	return c, nil
+}
+
+// Port and TemporalNamespace are also for the ingestion worker, which runs without the
+// rest of the configuration.
+func Port() string {
+	return getEnv("PORT", "8080")
+}
+
+// TemporalNamespace is the namespace for all workflows.
+func TemporalNamespace() string {
+	return getEnv("TEMPORAL_NAMESPACE", "default")
+}
+
+// env reads values and collects what is wrong with them. Its errors name variables and
+// files, never a value.
+type env struct{ errs []error }
+
+// get returns the value of key, or the content of the file that key_FILE names.
+func (e *env) get(key string) string {
+	if path := os.Getenv(key + "_FILE"); path != "" {
+		return e.file(key+"_FILE", path)
+	}
+	return os.Getenv(key)
+}
+
+func (e *env) required(key string) string {
+	before := len(e.errs)
+	v := e.get(key)
+	if v == "" && len(e.errs) == before {
+		e.errs = append(e.errs, fmt.Errorf("%s is not set", key))
+	}
+	return v
+}
+
+func (e *env) file(key, path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		e.errs = append(e.errs, fmt.Errorf("%s: %w", key, err))
+		return ""
+	}
+	v := strings.TrimRight(string(b), "\r\n")
+	if v == "" {
+		e.errs = append(e.errs, fmt.Errorf("%s: %s is empty", key, path))
+	}
+	return v
+}
+
+// databaseURL returns DATABASE_URL, or builds it from the folder DATABASE_BINDING_DIR.
+// The platform writes a database login there as one file per value.
+func (e *env) databaseURL() string {
+	dir := os.Getenv("DATABASE_BINDING_DIR")
+	if dir == "" {
+		return e.required("DATABASE_URL")
+	}
+	read := func(name string) string { return e.file("DATABASE_BINDING_DIR", filepath.Join(dir, name)) }
+	query := url.Values{"sslmode": {read("sslmode")}}
+	if ca := filepath.Join(dir, "ca.crt"); fileExists(ca) {
+		query.Set("sslrootcert", ca)
+	}
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(read("username"), read("password")),
+		Host:     net.JoinHostPort(read("host"), read("port")),
+		Path:     "/" + read("database"),
+		RawQuery: query.Encode(),
+	}
+	return u.String()
+}
+
+// redisURL returns REDIS_URL. The password can come separately, in REDIS_PASSWORD.
+func (e *env) redisURL() string {
+	raw, password := e.required("REDIS_URL"), e.get("REDIS_PASSWORD")
+	if raw == "" || password == "" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		e.errs = append(e.errs, errors.New("REDIS_URL is not a valid address")) // the parser's text would quote it
+		return ""
+	}
+	u.User = url.UserPassword(u.User.Username(), password)
+	return u.String()
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Size() > 0
 }
 
 func getEnv(key, fallback string) string {
@@ -104,10 +189,6 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-func mustGetEnv(key string) string {
-	return os.Getenv(key)
 }
 
 func getEnvInt(key string, fallback int) int {

@@ -108,6 +108,20 @@ Required repo secrets:
 
 Bootstrap on a fresh clone via `./scripts/bootstrap-secrets.sh` — prompts for each value once and pushes via `gh secret set`. The 6 Apple secrets belong to the single Apple Developer Team, not to one app. For the certificate see the next section. The 7th (`IOS_DIST_PROVISION`) is per-app and must be generated fresh for `io.dynolabs.cinova` in the Apple Developer portal.
 
+### Settings of the backend
+
+All settings are environment variables (`backend/internal/config/config.go`). A missing required one or a file that cannot be read stops the start, with every problem named at once.
+
+| Setting | Meaning |
+|---|---|
+| `<NAME>_FILE` | For every secret: the file that holds the value of `<NAME>`, for example `JWT_SECRET_FILE`. The file wins over `<NAME>` |
+| `DATABASE_BINDING_DIR` | Instead of `DATABASE_URL`: a folder with the files `host`, `port`, `database`, `username`, `password`, `sslmode` and, if needed, `ca.crt` |
+| `REDIS_URL`, `REDIS_PASSWORD_FILE` | Address of the cache, and the file with its password |
+| `AXON_CHAT_MODEL`, `AXON_SEARCH_MODEL`, `AXON_ENRICHMENT_MODEL` | Model names, as the gateway in `AXON_URL` knows them. `AXON_MODEL` was never used and is gone |
+| `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` | The namespace is `default` if not set |
+
+Files are read once, at the start. After a password changes, restart the service. The ingestion worker answers `/healthz` and `/readyz` on `PORT` (8080), like the API.
+
 ### The signing certificate
 
 The Apple Distribution certificates belong to the whole team, which iogrid, vcard and ping use too. **Never revoke one, and never let a workflow create one.** Revoking one breaks the siblings' releases, and Apple allows only a few.

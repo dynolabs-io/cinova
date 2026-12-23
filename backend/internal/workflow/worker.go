@@ -14,7 +14,7 @@ import (
 // Returns a shutdown func (stop the worker + close the client) and a nil error.
 // Temporal startup failures are non-fatal: the API continues without workflow
 // routing and falls back to direct execution.
-func Start(temporalAddress string, chatSvc *chat.Service) (func(), client.Client, error) {
+func Start(temporalAddress, namespace string, chatSvc *chat.Service) (func(), client.Client, error) {
 	if temporalAddress == "" {
 		log.Warn().Msg("temporal: address not configured — workflow engine disabled")
 		return func() {}, nil, nil
@@ -22,7 +22,7 @@ func Start(temporalAddress string, chatSvc *chat.Service) (func(), client.Client
 
 	c, err := client.Dial(client.Options{
 		HostPort:  temporalAddress,
-		Namespace: "default",
+		Namespace: namespace,
 	})
 	if err != nil {
 		log.Warn().Err(err).Str("address", temporalAddress).Msg("temporal: dial failed — falling back to direct execution")

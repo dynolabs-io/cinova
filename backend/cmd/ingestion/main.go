@@ -77,7 +77,7 @@ func main() {
 	}
 
 	tmdbClient   := tmdb.NewClient(cfg.TMDBAPIKey)
-	enrichClient := enrichment.NewClient(cfg.AxonURL, cfg.AxonAPIKey)
+	enrichClient := enrichment.NewClient(cfg.AxonURL, cfg.AxonAPIKey, cfg.EnrichmentModel)
 	movieRepo    := graph.NewMovieRepository(neo)
 	wikiClient   := wikidata.NewClient()
 

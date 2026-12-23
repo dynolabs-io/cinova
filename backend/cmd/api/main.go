@@ -98,7 +98,7 @@ func main() {
 	}
 
 	// Temporal worker (optional — disabled when TEMPORAL_ADDRESS is unset or Langflow is active)
-	temporalShutdown, temporalClient, err := workflow.Start(cfg.TemporalAddress, chatSvc)
+	temporalShutdown, temporalClient, err := workflow.Start(cfg.TemporalAddress, cfg.TemporalNamespace, chatSvc)
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed to start temporal worker")
 	}
