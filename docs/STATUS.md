@@ -21,7 +21,7 @@
 | Mobile auth | 🟢 Shipped — anonymous → registered with session migration. |
 | Mobile home + discover (reels) | 🟢 Shipped — vertical trailer feed, 21 titles per founder fix-train (commits 5f240fd, 7d865f9, ca307a1, 180f453). |
 | Mobile movie/TV detail | 🟡 Shipped with known bugs — see open issues #78, #80, #94. |
-| Mobile search (NL) | 🟢 Shipped — Axon NL→Cypher translation. |
+| Mobile search (NL) | 🟢 Shipped — Axon turns the request into a filter. |
 | Mobile AI chat | 🟡 Shipped with known quality gaps — see #84 (country hardcoded), #82 (voice input pending). |
 | Mobile watchlist | 🟢 Shipped — save / rate / dismiss persisted server-side. |
 | Push notifications | 🟡 Backend token registration shipped; client-side notification delivery pending #49. |
@@ -45,7 +45,7 @@
 | `internal/langfuse` | LLM call tracing | 🟢 |
 | `internal/models` | Shared types | 🟢 |
 | `internal/scoring` | CinovaScore | 🟢 |
-| `internal/search` | NL → Cypher | 🟢 |
+| `internal/search` | Request → checked filter → fixed query | 🟢 |
 | `internal/store` | PG + Valkey | 🟢 |
 | `internal/streaming` | Watch providers + deep links | 🟡 (#46, #90, #91) |
 | `internal/tmdb` | TMDB client | 🟢 |
