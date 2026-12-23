@@ -18,7 +18,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     supportsTablet: false,
     bundleIdentifier: 'io.dynolabs.cinova',
-    buildNumber: '1',
+    buildNumber: process.env.IOS_BUILD_NUMBER || '1',
     infoPlist: {
       // Landscape is for trailers. The expo-screen-orientation plugin makes the app
       // start in portrait, and app/_layout.tsx keeps it there.

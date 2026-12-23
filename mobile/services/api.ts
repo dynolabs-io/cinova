@@ -19,6 +19,7 @@ import {
 } from './session';
 import { queryClient } from './queryClient';
 import { useAppStore } from '../store/useAppStore';
+import { BASE_URL } from '../constants/api';
 import type {
   Movie,
   TVShow,
@@ -36,8 +37,6 @@ import type {
   ChatHistoryMessage,
   NotificationSettings,
 } from '../types';
-
-export const BASE_URL = 'https://api.cinova.openova.io';
 
 // Recursively converts snake_case keys to camelCase to match frontend types
 function toCamel(s: string): string {

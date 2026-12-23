@@ -239,10 +239,10 @@ class VerifyProfile(unittest.TestCase):
 
 
 class SharedCertInvariant(unittest.TestCase):
-    """No workflow may create or revoke a certificate."""
+    """No workflow, and no script of one, may create or revoke a certificate."""
 
     def test_workflows_never_touch_certificates(self):
-        workflows = sorted(WORKFLOW.parent.glob("*.y*ml"))
+        workflows = sorted([*WORKFLOW.parent.glob("*.y*ml"), *pathlib.Path(__file__).parent.glob("*.sh")])
         self.assertIn(WORKFLOW, workflows)
         for path in workflows:
             with self.subTest(path.name):

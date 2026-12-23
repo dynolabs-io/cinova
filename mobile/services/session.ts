@@ -9,12 +9,11 @@
 import * as SecureStore from 'expo-secure-store';
 import axios from 'axios';
 import { Platform } from 'react-native';
-
-const API_BASE = 'https://api.cinova.openova.io';
+import { BASE_URL } from '../constants/api';
 
 async function fetchAnonymousToken(deviceId: string): Promise<string> {
   // Short timeout: the splash screen waits for this, and the app also works without
-  const res = await axios.post(`${API_BASE}/api/v1/auth/anonymous`, { device_id: deviceId }, { timeout: 5_000 });
+  const res = await axios.post(`${BASE_URL}/api/v1/auth/anonymous`, { device_id: deviceId }, { timeout: 5_000 });
   return res.data.access_token;
 }
 

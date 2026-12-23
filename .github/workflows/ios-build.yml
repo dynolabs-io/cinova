@@ -1,0 +1,50 @@
+name: ios-build
+
+# Proves that the app still builds for iPhone. Uses no secret and signs nothing:
+# ios.yml makes the releases.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/app.json'
+      - 'mobile/app.config.ts'
+      - 'mobile/babel.config.js'
+      - 'mobile/metro.config.js'
+      - 'mobile/plugins/**'
+      - 'mobile/assets/**'
+      - 'mobile/scripts/ios-*.sh'
+      - '.github/workflows/ios-build.yml'
+  workflow_dispatch:
+    inputs:
+      simulator:
+        description: Build the simulator app instead of the archive
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash mobile/scripts/ios-build.sh ${{ inputs.simulator && '--simulator' || '' }}
+      # As a tar file, because an artifact loses the file modes.
+      - name: Pack the result, unless it is larger than 300 MB
+        run: |
+          tar -czf ios-build.tar.gz -C mobile/build .
+          ls -lh ios-build.tar.gz
+          find ios-build.tar.gz -size +300M -delete
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-build
+          path: ios-build.tar.gz
+          if-no-files-found: warn
+          retention-days: 3

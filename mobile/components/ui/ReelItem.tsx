@@ -21,13 +21,13 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CinovaScore from './CinovaScore';
 import StreamingBadge from './StreamingBadge';
+import { EMBED_BASE } from '../../constants/api';
 import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import { openProvider } from '../../services/deeplinks';
 import { hapticSuccess, hapticMedium } from '../../services/haptics';
 import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-const EMBED_BASE = 'https://api.cinova.openova.io/api/v1/embed';
 
 interface ReelItemProps {
   movie: Movie;
