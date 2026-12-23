@@ -466,21 +466,20 @@ func (r *PostgresRepository) AddDirectorInfluence(ctx context.Context, weight fl
 	return nil
 }
 
-// readMovies returns films with their keywords, without what is in the other tables. rest is
-// what follows FROM titles t.
-func (r *PostgresRepository) readMovies(ctx context.Context, rest string, args ...any) (movies []models.Movie, err error) {
+// readTitles runs a query, repeated. fields tells where the columns of a row go.
+func readTitles[T any](ctx context.Context, r *PostgresRepository, fields func(*T) []any, sql string, args ...any) (titles []T, err error) {
 	err = r.repeated(ctx, func() error {
-		rows, err := r.pool.Query(ctx, `SELECT `+movieColumns+`, t.keywords FROM titles t `+rest, args...)
+		rows, err := r.pool.Query(ctx, sql, args...)
 		if err != nil {
 			return err
 		}
-		movies, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (m models.Movie, err error) {
-			err = row.Scan(append(movieFields(&m), &m.Keywords)...)
-			return m, err
+		titles, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (title T, err error) {
+			err = row.Scan(fields(&title)...)
+			return title, err
 		})
 		return err
 	})
-	return movies, err
+	return titles, err
 }
 
 // withoutSynopsis is the end of a query for titles t of the type $1 that need a synopsis and can
@@ -492,9 +491,11 @@ const withoutSynopsis = `
 	LIMIT $3`
 
 // GetMoviesWithoutSynopsis returns the most popular films without a synopsis: those that were
-// never tried, or if triedBefore is set, those that were last tried before it.
+// never tried, or if triedBefore is set, those that were last tried before it. The keywords are
+// for the prompt.
 func (r *PostgresRepository) GetMoviesWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.Movie, error) {
-	movies, err := r.readMovies(ctx, withoutSynopsis, "movie", timeOrNull(triedBefore), limit)
+	movies, err := readTitles(ctx, r, func(m *models.Movie) []any { return append(movieFields(m), &m.Keywords) },
+		`SELECT `+movieColumns+`, t.keywords FROM titles t `+withoutSynopsis, "movie", timeOrNull(triedBefore), limit)
 	if err != nil {
 		return nil, fmt.Errorf("GetMoviesWithoutSynopsis: %w", err)
 	}
@@ -502,18 +503,9 @@ func (r *PostgresRepository) GetMoviesWithoutSynopsis(ctx context.Context, tried
 }
 
 // GetTVShowsWithoutSynopsis is GetMoviesWithoutSynopsis for shows.
-func (r *PostgresRepository) GetTVShowsWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) (shows []models.TVShow, err error) {
-	err = r.repeated(ctx, func() error {
-		rows, err := r.pool.Query(ctx, `SELECT `+showColumns+`, t.keywords FROM titles t `+withoutSynopsis, "tv", timeOrNull(triedBefore), limit)
-		if err != nil {
-			return err
-		}
-		shows, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (s models.TVShow, err error) {
-			err = row.Scan(append(showFields(&s), &s.Keywords)...)
-			return s, err
-		})
-		return err
-	})
+func (r *PostgresRepository) GetTVShowsWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.TVShow, error) {
+	shows, err := readTitles(ctx, r, func(s *models.TVShow) []any { return append(showFields(s), &s.Keywords) },
+		`SELECT `+showColumns+`, t.keywords FROM titles t `+withoutSynopsis, "tv", timeOrNull(triedBefore), limit)
 	if err != nil {
 		return nil, fmt.Errorf("GetTVShowsWithoutSynopsis: %w", err)
 	}
@@ -710,7 +702,7 @@ func (r *PostgresRepository) assessEnriched(ctx context.Context, mediaType strin
 // GetMoviesWithoutVerticalTrailer returns the most popular films that have a trailer and for
 // which nobody has looked for a vertical one.
 func (r *PostgresRepository) GetMoviesWithoutVerticalTrailer(ctx context.Context, limit int) ([]models.Movie, error) {
-	movies, err := r.readMovies(ctx, `
+	movies, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t
 		WHERE t.media_type = 'movie' AND t.trailer_youtube_key <> '' AND t.vertical_trailer_youtube_key = ''
 		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $1`, limit)
 	if err != nil {
@@ -731,7 +723,7 @@ func (r *PostgresRepository) SetVerticalTrailerKey(ctx context.Context, tmdbID i
 
 // GetMoviesWithoutPlot returns the most popular films that Wikidata knows and that have no plot.
 func (r *PostgresRepository) GetMoviesWithoutPlot(ctx context.Context, limit int) ([]models.Movie, error) {
-	movies, err := r.readMovies(ctx, `
+	movies, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t
 		WHERE t.media_type = 'movie' AND t.wikidata_id <> '' AND t.plot_summary = ''
 		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $1`, limit)
 	if err != nil {

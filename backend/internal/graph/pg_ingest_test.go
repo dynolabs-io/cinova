@@ -64,14 +64,9 @@ func stored(t *testing.T, r ingestRepo) []string {
 	switch r := r.(type) {
 	case *PostgresRepository:
 		var err error
-		films, err = r.readMovies(ctx, `WHERE t.media_type = 'movie'`)
+		films, err = readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t WHERE t.media_type = 'movie'`)
 		must(t, err)
-		rows, err := r.pool.Query(ctx, `SELECT `+showColumns+` FROM titles t WHERE t.media_type = 'tv'`)
-		must(t, err)
-		shows, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (s models.TVShow, err error) {
-			err = row.Scan(showFields(&s)...)
-			return s, err
-		})
+		shows, err = readTitles(ctx, r, showFields, `SELECT `+showColumns+` FROM titles t WHERE t.media_type = 'tv'`)
 		must(t, err)
 		out = lines(t, r, `
 			SELECT concat_ws('|', media_type, tmdb_id, 'genre', id, name) FROM title_genres JOIN genres ON id = genre_id
@@ -110,9 +105,6 @@ func stored(t *testing.T, r ingestRepo) []string {
 				shows = append(shows, *tvNodeToModel(n["n"]))
 			}
 		}
-	}
-	for i := range films {
-		films[i].Keywords = nil // has lines of its own
 	}
 	out = append(out, asStored(films, shows)...)
 	slices.Sort(out)
@@ -873,11 +865,16 @@ func TestTriesForASynopsis(t *testing.T) {
 		if inPostgres {
 			movie, tv = "movie", "tv"
 		}
+		keywords := []models.Keyword{{ID: 1, Name: "Keyword"}}
 		film := func(id int64, popularity float64) models.Movie {
-			return models.Movie{TMDBID: id, MediaType: "movie", Title: "Film", Overview: "Text", Popularity: popularity}
+			return models.Movie{TMDBID: id, MediaType: "movie", Title: "Film", Overview: "Text", Popularity: popularity, Keywords: keywords}
 		}
 		show := func(id int64, popularity float64) models.TVShow {
-			return models.TVShow{TMDBID: id, MediaType: "tv", Name: "Show", Overview: "Text", Popularity: popularity}
+			s := models.TVShow{TMDBID: id, MediaType: "tv", Name: "Show", Overview: "Text", Popularity: popularity}
+			if inPostgres { // Neo4j does not store them for shows
+				s.Keywords = keywords
+			}
+			return s
 		}
 		bare := film(9, 99)
 		bare.Overview = ""
@@ -897,6 +894,14 @@ func TestTriesForASynopsis(t *testing.T) {
 			showIDs := []int64{}
 			for _, s := range gotShows {
 				showIDs = append(showIDs, s.TMDBID)
+				if inPostgres { // Neo4j does not return them, not for films either
+					want(t, what+", keywords of a show", s.Keywords, keywords)
+				}
+			}
+			for _, m := range gotFilms {
+				if inPostgres {
+					want(t, what+", keywords of a film", m.Keywords, keywords)
+				}
 			}
 			want(t, what+", films", ids(gotFilms), wantFilms)
 			want(t, what+", shows", showIDs, wantShows)
@@ -952,7 +957,7 @@ func TestTrailersAndPlotsByHand(t *testing.T) {
 		}
 		show := models.TVShow{TMDBID: 2, MediaType: "tv", Name: "e", Popularity: 9, TrailerYouTubeKey: "t", WikidataID: "Q5"}
 		for i := range films {
-			films[i].MediaType = "movie"
+			films[i].MediaType, films[i].Keywords = "movie", []models.Keyword{{ID: 1, Name: "Keyword"}}
 			must(t, r.UpsertMovie(ctx, &films[i]))
 		}
 		must(t, r.UpsertTVShow(ctx, &show))
@@ -961,6 +966,9 @@ func TestTrailersAndPlotsByHand(t *testing.T) {
 			got, err := get(ctx, limit)
 			must(t, err)
 			want(t, what, ids(got), append([]int64{}, expected...))
+			for _, m := range got {
+				want(t, what+", keywords", len(m.Keywords), 0)
+			}
 		}
 		check("no vertical trailer", r.GetMoviesWithoutVerticalTrailer, 9, 4, 2, 1)
 		check("no vertical trailer, limit", r.GetMoviesWithoutVerticalTrailer, 2, 4, 2)
