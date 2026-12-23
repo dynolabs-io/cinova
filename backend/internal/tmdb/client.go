@@ -4,9 +4,11 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -412,7 +414,7 @@ type tmdbReleaseDatesRoot struct {
 }
 
 type tmdbReleaseDateEntry struct {
-	Iso31661    string           `json:"iso_3166_1"`
+	Iso31661     string            `json:"iso_3166_1"`
 	ReleaseDates []tmdbReleaseDate `json:"release_dates"`
 }
 
@@ -601,16 +603,26 @@ func (c *Client) GetWatchProviders(ctx context.Context, id int, mediaType string
 
 // ---- Internal helpers ----
 
-func (c *Client) get(ctx context.Context, url string, dst interface{}) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// withoutURL drops the request URL from an error of net/http. The URL contains
+// the API key, and these errors are logged.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	return err
+}
+
+func (c *Client) get(ctx context.Context, requestURL string, dst interface{}) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return fmt.Errorf("build request: %w", withoutURL(err))
 	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("http get: %w", err)
+		return fmt.Errorf("http get: %w", withoutURL(err))
 	}
 	defer resp.Body.Close()
 

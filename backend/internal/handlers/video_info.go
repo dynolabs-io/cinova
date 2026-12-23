@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 	"unicode"
@@ -102,13 +104,18 @@ func (h *VideoInfoHandler) GetVideoInfo(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	url := fmt.Sprintf(
+	requestURL := fmt.Sprintf(
 		"https://www.googleapis.com/youtube/v3/videos?id=%s&part=player&maxWidth=3840&key=%s",
 		key, h.youtubeAPIKey,
 	)
 
-	resp, err := h.httpClient.Get(url)
+	resp, err := h.httpClient.Get(requestURL)
 	if err != nil {
+		// The URL contains the API key, and *url.Error prints the URL
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		log.Error().Err(err).Str("youtube_key", key).Msg("YouTube API request failed")
 		writeError(w, "upstream_error", "failed to reach YouTube API", http.StatusBadGateway)
 		return
