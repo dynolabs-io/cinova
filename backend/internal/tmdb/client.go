@@ -603,6 +603,9 @@ func (c *Client) GetWatchProviders(ctx context.Context, id int, mediaType string
 
 // ---- Internal helpers ----
 
+// ErrNotFound means that TMDB has no such title, for example because it was deleted.
+var ErrNotFound = errors.New("not found (404)")
+
 // withoutURL drops the request URL from an error of net/http. The URL contains
 // the API key, and these errors are logged.
 func withoutURL(err error) error {
@@ -627,7 +630,7 @@ func (c *Client) get(ctx context.Context, requestURL string, dst interface{}) er
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("not found (404)")
+		return ErrNotFound
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return fmt.Errorf("rate limited (429)")

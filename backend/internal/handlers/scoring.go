@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 
 	"github.com/rs/zerolog/log"
 
@@ -68,6 +69,11 @@ func (h *ScoringHandler) SetScoringProfile(w http.ResponseWriter, r *http.Reques
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, "bad_request", "invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	if req.Preset != "" && !slices.ContainsFunc(presetDescriptions(), func(p presetDescription) bool { return p.ID == req.Preset }) {
+		writeError(w, "bad_request", "unknown preset", http.StatusBadRequest)
 		return
 	}
 

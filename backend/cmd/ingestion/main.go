@@ -38,7 +38,7 @@ const (
 
 func main() {
 	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, score-recompute, vertical-trailers, notify, copy-users, restore-users, or worker")
-	copyTime       := flag.String("copy", "", "time of the copy to use in restore-users mode, for example 2026-12-23T01:00:00Z (default: the newest)")
+	copyTime       := flag.String("copy", "", "time of the copy for restore-users mode, for example 2026-12-23T01:00:00Z. Without it the available ones are listed")
 	mediaType      := flag.String("media-type", "all", "media type: movie, tvshow, or all")
 	country        := flag.String("country", "US", "ISO 3166-1 alpha-2 country code for streaming providers")
 	minVotes       := flag.Int("min-votes", 100, "minimum vote_count to include (quality filter)")
@@ -228,16 +228,10 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient
 				return
 			}
 
-			if err := repo.UpsertMovie(ctx, movie); err != nil {
+			if err := storeMovie(ctx, repo, movie); err != nil {
 				log.Error().Err(err).Int64("tmdb_id", movie.TMDBID).Msg("upsert failed")
 				errors.Add(1)
 				return
-			}
-
-			for _, award := range movie.Awards {
-				if err := repo.UpsertMovieAward(ctx, movie.TMDBID, award); err != nil {
-					log.Debug().Err(err).Int64("tmdb_id", movie.TMDBID).Str("award", award.AwardName).Msg("award upsert failed")
-				}
 			}
 
 			n := processed.Add(1)
@@ -415,16 +409,10 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClien
 				return
 			}
 
-			if err := repo.UpsertMovie(ctx, movie); err != nil {
+			if err := storeMovie(ctx, repo, movie); err != nil {
 				log.Error().Err(err).Int64("tmdb_id", movie.TMDBID).Msg("upsert failed")
 				errors.Add(1)
 				return
-			}
-
-			for _, award := range movie.Awards {
-				if err := repo.UpsertMovieAward(ctx, movie.TMDBID, award); err != nil {
-					log.Debug().Err(err).Int64("tmdb_id", movie.TMDBID).Str("award", award.AwardName).Msg("award upsert failed")
-				}
 			}
 
 			processed.Add(1)

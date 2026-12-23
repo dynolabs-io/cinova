@@ -1,14 +1,26 @@
 package graph
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"sort"
+	"sync"
 	"testing"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
+
+func userRecords(t *testing.T, r *MovieRepository, ctx context.Context) []models.UserRecord {
+	t.Helper()
+	out := []models.UserRecord{}
+	for rec, err := range r.UserRecords(ctx) {
+		must(t, err)
+		out = append(out, rec)
+	}
+	return out
+}
 
 func sorted(records []models.UserRecord) []string {
 	out := []string{}
@@ -30,8 +42,7 @@ func TestUserRecordsSurviveALostGraph(t *testing.T) {
 	must(t, r.DismissTitle(ctx, "phone", "Session", 2, "movie"))
 	must(t, r.UpsertScoringProfile(ctx, "ann", models.ScoringProfile{Preset: "custom", Audience: 0.5, Critic: 1}))
 
-	before, err := r.UserRecords(ctx)
-	must(t, err)
+	before := userRecords(t, r, ctx)
 	if len(before) != 6 {
 		t.Fatalf("copied %d records, want 2 profiles and 4 titles: %v", len(before), sorted(before))
 	}
@@ -59,8 +70,7 @@ func TestUserRecordsSurviveALostGraph(t *testing.T) {
 		if n, err := r.RestoreUserRecords(ctx, records); err != nil || n != 6 {
 			t.Errorf("restored %d, %v", n, err)
 		}
-		after, err := r.UserRecords(ctx)
-		must(t, err)
+		after := userRecords(t, r, ctx)
 		if !reflect.DeepEqual(sorted(after), sorted(before)) {
 			t.Errorf("restored\n%v\nwant\n%v", sorted(after), sorted(before))
 		}
@@ -96,5 +106,62 @@ func TestRestoreKeepsWhatIsNewer(t *testing.T) {
 	must(t, err)
 	if got := score(); got != "1 map[p:critic s:0.75]" {
 		t.Errorf("the latest did not win: %s", got)
+	}
+}
+
+func TestCopyLeavesOutWhatPostgresRefuses(t *testing.T) {
+	r, ctx := testRepo(t)
+	must(t, r.UpsertScoringProfile(ctx, "ann", models.ScoringProfile{Preset: "a\x00b"}))
+	if got := userRecords(t, r, ctx); len(got) != 1 || got[0].Props["scoring_preset"] != "ab" {
+		t.Errorf("records %v", got)
+	}
+}
+
+func TestASessionHasOneNode(t *testing.T) {
+	r, ctx := testRepo(t)
+	// Two first requests at the same moment
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		for _, first := range []func(string) error{
+			func(id string) error { return r.RateTitle(ctx, id, "Session", 949, "movie", 1) },
+			func(id string) error { return r.SaveTitle(ctx, id, "Session", 949, "movie") },
+		} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := first(fmt.Sprint("phone-", i)); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+	if got := userRecords(t, r, ctx); len(got) != 20*3 {
+		t.Errorf("%d records, want a profile, a rating and a save for each of 20 sessions", len(got))
+	}
+
+	// What an earlier version left behind
+	must(t, r.driver.RunWriteUnit(ctx, `MATCH (n:Session) DETACH DELETE n`, nil))
+	must(t, r.driver.RunWriteUnit(ctx, `DROP CONSTRAINT session_owner_id`, nil))
+	must(t, r.driver.RunWriteUnit(ctx, `CREATE INDEX session_id FOR (s:Session) ON (s.id)`, nil))
+	must(t, r.driver.RunWriteUnit(ctx, `
+		MATCH (heat:Movie {tmdb_id: 949}), (ronin:Movie {tmdb_id: 1})
+		CREATE (a:Session {id: 'phone'}), (b:Session {id: 'phone'}), (c:Session {id: 'phone'}), (:Session {id: 'other'}),
+		       (a)-[:RATED {score: 0.25, updated_at: '2026-01-01T00:00:00Z'}]->(heat),
+		       (b)-[:RATED {score: 1.0, updated_at: '2026-01-03T00:00:00Z'}]->(heat),
+		       (c)-[:RATED {score: 0.5, updated_at: '2026-01-02T00:00:00Z'}]->(heat),
+		       (b)-[:SAVED {saved_at: '2026-01-01T00:00:00Z'}]->(ronin),
+		       (c)-[:DISMISSED {dismissed_at: '2026-01-01T00:00:00Z'}]->(ronin)`, nil))
+	for i := 0; i < 2; i++ {
+		must(t, r.driver.EnsureSchema(ctx))
+		got := userRecords(t, r, ctx)
+		if len(got) != 5 {
+			t.Errorf("%d records, want 2 sessions, a rating, a save and a dismissal: %v", len(got), sorted(got))
+		}
+		for _, rec := range got {
+			if rec.Kind == "RATED" && rec.Props["score"] != 1.0 {
+				t.Errorf("the latest rating did not win: %v", rec)
+			}
+		}
 	}
 }
