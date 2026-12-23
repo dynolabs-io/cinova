@@ -7,9 +7,17 @@
 
 ## 2026-12-23 — Current state (34 open issues)
 
-Checked against the code, not against labels. Everything is in [PR #114](https://github.com/dynolabs-io/cinova/pull/114), not merged. Merging starts the backend image build and `ios.yml`. `ios.yml` is changed to sign with the shared Apple certificate from the secrets. This has not run yet, and Apple refuses the team until the Account Holder accepts an agreement (seen in a release run of iogrid on 23 December). The old version revoked every distribution certificate of the team older than an hour, also those of the sibling apps.
+Checked against the code, not against labels.
 
-What is proven: Go build, vet and unit tests pass, and the new SQL and Cypher pass on a temporary Postgres 16 and Neo4j 5.26 with a handful of test films. The mobile code passes type check and lint in CI. What is not: nothing has run on a phone or with production data.
+| Pull request | What | State |
+|---|---|---|
+| [#114](https://github.com/dynolabs-io/cinova/pull/114) | The app's open items, accounts, push notifications, and the signing of the iOS build with the shared Apple certificate | Two independent reviews, all findings fixed. Walk on an iPhone simulator on 2026-12-23: all pages come up, onboarding shows once, Home shows its pictures. One step ran out of time because the test database was slow after its start; the page came up right after |
+| [#115](https://github.com/dynolabs-io/cinova/pull/115) | Search with one fixed query | Merged 2026-12-23. Images built. The step that writes the new image tags to `openova-private` fails: `OPENOVA_PRIVATE_PAT` is no longer valid |
+| not open yet | Settings from files, repeatable image builds, tests with real databases on every pull request, a nightly copy of the user data with a restore, a limit on model calls, a full load that goes on after a restart, ADR 0002 and 0003 | Written and tested on branches. They follow after #114 |
+
+Merging #114 starts the backend image build and `ios.yml`. `ios.yml` is expected to stop at its first step until the stored Apple certificate is replaced by the new shared one. The old version revoked every distribution certificate of the team older than an hour, also those of the sibling apps.
+
+What is not proven: nothing has run on a phone or with production data.
 
 ### Code written, needs CI + backend (#107) + device walk
 
@@ -47,7 +55,7 @@ What is proven: Go build, vet and unit tests pass, and the new SQL and Cypher pa
 | 103 | Flip repo back to private | **Overdue since 2026-07-20.** Repo admin only |
 | 106 | Build on the founder's iPhone | TestFlight builds expire after 90 days, so builds 14 and 18 are gone. Needs a new build. The last two `ios.yml` runs (2026-06-02) failed and their logs have expired |
 | 107 | Re-enable backend | Parked. `/healthz` returns 503 |
-| 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy draft was corrected on 2026-12-23 (microphone, AI chat, push) and needs the owner's approval. It lists AdMob, which is not built |
+| 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy draft was corrected on 2026-12-23 (microphone, AI chat, push) and needs the owner's approval. It lists AdMob, which is not built. Apple also asks every app with sign-up for a way to delete the account in the app, which Cinova does not have |
 | 45 | Chromecast | Parked, needs a Chromecast |
 
 ### Found in the code, not in any issue
