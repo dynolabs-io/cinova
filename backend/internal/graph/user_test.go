@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/owner"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 )
 
@@ -265,13 +266,15 @@ func TestActionsThatCannotBeStoredFail(t *testing.T) {
 			"rate": r.RateTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType, 1), "save": r.SaveTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType),
 			"dismiss": r.DismissTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType), "unsave": r.UnsaveTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType),
 		} {
-			if err == nil || errors.Is(err, ErrNobodyActs) != tc.nobody {
+			if err == nil || errors.Is(err, owner.ErrGone) != tc.nobody {
 				t.Errorf("%s by %v: %v", action, tc, err)
 			}
 		}
 	}
-	if err := r.UpsertScoringProfile(ctx, "nobody", models.ScoringProfile{}); err == nil {
-		t.Error("a profile without an account")
+	for _, id := range []string{"nobody", "phone"} {
+		if err := r.UpsertScoringProfile(ctx, id, models.ScoringProfile{}); !errors.Is(err, owner.ErrGone) {
+			t.Errorf("a profile without an account: %v", err)
+		}
 	}
 	want(t, "actions", withoutTimes(storedActions(t, r)), []string{"ann SAVED movie 949"})
 

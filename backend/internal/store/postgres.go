@@ -139,20 +139,22 @@ func chatOwnerFilter(owner models.ChatOwner) (cond string, arg string) {
 	return "user_id IS NULL AND session_id = $1", owner.SessionID
 }
 
-// SaveChatMessage persists a single chat turn. Returns the new row ID. An answer that comes
-// after the user deleted the account is not saved, and has ID 0.
+// SaveChatMessage persists a single chat turn. Returns the new row ID. An answer takes a while:
+// if the session was merged meanwhile, it belongs to the account, as the rest of the
+// conversation does. If the account was deleted, it is not saved, and has ID 0.
 func (s *PostgresStore) SaveChatMessage(ctx context.Context, owner models.ChatOwner, convID, role, content string) (int64, error) {
-	var uid *string
+	who, ownerID := `SELECT CASE WHEN merged_at IS NOT NULL THEN user_id END AS account
+		FROM anonymous_sessions WHERE uuid = $1 FOR SHARE`, owner.SessionID
 	if owner.UserID != "" {
-		uid = &owner.UserID
+		who, ownerID = `SELECT id AS account FROM users WHERE id = $1 FOR KEY SHARE`, owner.UserID
 	}
 	var id int64
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO chat_messages (user_id, session_id, conv_id, role, content)
-		 SELECT $1::text, $2::text, $3::text, $4::text, $5::text
-		 WHERE $1::text IS NULL OR EXISTS (SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE)
+		`WITH owner AS (`+who+`)
+		 INSERT INTO chat_messages (user_id, session_id, conv_id, role, content)
+		 SELECT account, $2::text, $3::text, $4::text, $5::text FROM owner
 		 RETURNING id`,
-		uid, owner.SessionID, convID, role, content,
+		ownerID, owner.SessionID, convID, role, content,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil

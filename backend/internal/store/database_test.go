@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"os"
 	"reflect"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/owner"
 )
 
 // testStore connects to the database in TEST_DATABASE_URL, which must be empty or
@@ -70,11 +72,11 @@ func TestMigrationCanRunAgain(t *testing.T) {
 
 func TestPushDevices(t *testing.T) {
 	s, ctx := testStore(t)
-	d := device(uuid.NewString())
+	d := device(newUser(t, s, ctx))
 	must(t, s.SavePushDevice(ctx, d))
 
 	// The same phone, now with another account and region
-	d.OwnerID, d.Country, d.Recommendations = uuid.NewString(), "GB", false
+	d.OwnerID, d.Country, d.Recommendations = newUser(t, s, ctx), "GB", false
 	must(t, s.SavePushDevice(ctx, d))
 	if got := findDevice(t, s, ctx, d.Token); got == nil || *got != d {
 		t.Fatalf("got %+v, want %+v", got, d)
@@ -92,7 +94,7 @@ func TestPushDevices(t *testing.T) {
 
 func TestStreamingChecksAndAlerts(t *testing.T) {
 	s, ctx := testStore(t)
-	d := device(uuid.NewString())
+	d := device(newUser(t, s, ctx))
 	must(t, s.SavePushDevice(ctx, d))
 	movieID := time.Now().UnixNano()
 	hourAgo := time.Now().Add(-time.Hour)
@@ -159,7 +161,7 @@ func TestStreamingChecksAndAlerts(t *testing.T) {
 
 	// Someone else signs in on this phone, before we learn that an alert was not delivered
 	must(t, s.MarkPushAlertsSent(ctx, []int64{queue[0].ID}, "ticket 2"))
-	d.OwnerID = uuid.NewString()
+	d.OwnerID = newUser(t, s, ctx)
 	must(t, s.SavePushDevice(ctx, d))
 	must(t, s.RequeuePushAlerts(ctx, []string{"ticket 2"}))
 	if q := pending(); len(q) != 0 {
@@ -287,8 +289,17 @@ func TestMergeMovesChatAndDevices(t *testing.T) {
 		t.Fatalf("still unmerged: %v", claimed)
 	}
 
+	alert := models.PushAlert{Token: d.Token, OwnerID: user, Kind: models.AlertRecommendation, TMDBID: 7, Title: "Ronin"}
+	must(t, s.AddPushAlert(ctx, alert))
+	// The app sent this before it knew of the account
+	if err := s.SavePushDevice(ctx, d); !errors.Is(err, owner.ErrGone) {
+		t.Fatalf("a merged session registers a device: %v", err)
+	}
 	if got := findDevice(t, s, ctx, d.Token); got == nil || got.OwnerID != user || got.OwnerType != "User" {
 		t.Fatalf("device = %+v", got)
+	}
+	if ids, _, err := s.PastRecommendations(ctx, d.Token); err != nil || len(ids) != 1 {
+		t.Fatalf("alerts of the account: %v, %v", ids, err)
 	}
 	chats, err := s.ListChatSessions(ctx, models.ChatOwner{UserID: user}, 10)
 	must(t, err)
@@ -318,16 +329,58 @@ func TestChatHistoryKeepsTheLatestMessages(t *testing.T) {
 	}
 }
 
+func TestAnAnswerFollowsItsConversation(t *testing.T) {
+	s, ctx := testStore(t)
+	p := newPerson(t, s, ctx, 0)
+	asGuest, asAccount := models.ChatOwner{SessionID: p.session}, models.ChatOwner{UserID: p.account}
+	say := func(text string) error {
+		_, err := s.SaveChatMessage(ctx, asGuest, "c", "assistant", text)
+		return err
+	}
+	check := func(when string, owner models.ChatOwner, want ...string) {
+		t.Helper()
+		msgs, err := s.GetChatHistory(ctx, owner, "c", 10)
+		must(t, err)
+		got := []string(nil)
+		for _, m := range msgs {
+			got = append(got, m.Content)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	must(t, say("before"))
+	check("claimed, not merged", asGuest, "before")
+	check("claimed, not merged", asAccount)
+
+	holder, release := hold(t, s, ctx, `SELECT 1 FROM chat_messages WHERE session_id = $1 FOR UPDATE`, p.session)
+	merge := start(func() error { return s.MergeAnonymousSessions(ctx, []string{p.session}, p.account) })
+	middle := waitFor(t, s, ctx, holder, 1)[0]
+	answer := start(func() error { return say("during") })
+	waitFor(t, s, ctx, middle, 1)
+	release()
+	must(t, <-merge)
+	must(t, <-answer)
+	must(t, say("after"))
+	check("merged", asGuest)
+	check("merged", asAccount, "before", "during", "after")
+
+	must(t, s.DeleteUser(ctx, p.account))
+	if id, err := s.SaveChatMessage(ctx, asGuest, "c", "assistant", "late"); id != 0 || err != nil {
+		t.Errorf("after the deletion: ID %d, %v", id, err)
+	}
+}
+
 func TestDeleteUser(t *testing.T) {
 	s, ctx := testStore(t)
-	rows := func(owner, session string) (n int) {
+	rows := func(user, session string) (n int) {
 		must(t, s.pool.QueryRow(ctx, `
 			SELECT (SELECT count(*) FROM users WHERE id = $1)
 			     + (SELECT count(*) FROM anonymous_sessions WHERE uuid = $2)
 			     + (SELECT count(*) FROM refresh_tokens WHERE user_id = $1)
 			     + (SELECT count(*) FROM chat_messages WHERE user_id = $1 OR session_id = $2)
 			     + (SELECT count(*) FROM push_devices WHERE owner_id = $1)
-		`, owner, session).Scan(&n))
+		`, user, session).Scan(&n))
 		return n
 	}
 	type person struct{ user, session string }
@@ -335,15 +388,14 @@ func TestDeleteUser(t *testing.T) {
 	for range 2 {
 		p := person{newUser(t, s, ctx), uuid.NewString()}
 		people = append(people, p)
-		device := uuid.NewString()
-		must(t, s.CreateAnonymousSession(ctx, p.session, device))
-		must(t, s.ClaimSessions(ctx, device, p.user))
+		must(t, s.CreateAnonymousSession(ctx, p.session, ""))
+		must(t, s.ClaimSessions(ctx, p.session, p.user))
 		must(t, s.StoreRefreshToken(ctx, uuid.NewString(), p.user, "", uuid.NewString(), false, time.Now().Add(time.Hour), ""))
 		for _, owner := range []models.ChatOwner{{UserID: p.user}, {SessionID: p.session}} {
 			_, err := s.SaveChatMessage(ctx, owner, uuid.NewString(), "user", "Hello")
 			must(t, err)
 		}
-		must(t, s.SavePushDevice(ctx, models.PushDevice{Token: uuid.NewString(), OwnerID: p.user, OwnerType: "User", Platform: "ios", Country: "US"}))
+		must(t, s.SavePushDevice(ctx, device(p.user)))
 	}
 
 	for range 2 { // it can be repeated
@@ -352,6 +404,9 @@ func TestDeleteUser(t *testing.T) {
 	// What was still on its way when the account went
 	if id, err := s.SaveChatMessage(ctx, models.ChatOwner{UserID: people[0].user}, uuid.NewString(), "assistant", "Late"); err != nil || id != 0 {
 		t.Errorf("late answer: ID %d, %v", id, err)
+	}
+	if err := s.SavePushDevice(ctx, device(people[0].user)); !errors.Is(err, owner.ErrGone) {
+		t.Errorf("a deleted account registers a device: %v", err)
 	}
 	if err := s.StoreRefreshToken(ctx, uuid.NewString(), people[0].user, "", uuid.NewString(), false, time.Now().Add(time.Hour), ""); err == nil {
 		t.Error("a deleted account got a new token")

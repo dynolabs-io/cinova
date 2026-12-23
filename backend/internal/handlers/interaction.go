@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -13,9 +14,18 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 )
 
+// titleActions is the part of the graph repository that stores what people do with titles.
+type titleActions interface {
+	RateTitle(ctx context.Context, ownerID, ownerType string, tmdbID int, mediaType string, score float64) error
+	SaveTitle(ctx context.Context, ownerID, ownerType string, tmdbID int, mediaType string) error
+	UnsaveTitle(ctx context.Context, ownerID, ownerType string, tmdbID int, mediaType string) error
+	DismissTitle(ctx context.Context, ownerID, ownerType string, tmdbID int, mediaType string) error
+	GetWatchlist(ctx context.Context, ownerID string) ([]models.Movie, error)
+}
+
 // InteractionHandler handles user interaction endpoints (rate, save, dismiss, watchlist).
 type InteractionHandler struct {
-	repo  *graph.Repository
+	repo  titleActions
 	pg    *store.PostgresStore
 	redis *store.RedisStore
 }
@@ -74,7 +84,9 @@ func (h *InteractionHandler) Rate(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.RateTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType, score); err != nil {
+	if err := h.repo.RateTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType, score); ownerGone(w, err) {
+		return
+	} else if err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Rate")
 		writeError(w, "internal_error", "failed to rate title", http.StatusInternalServerError)
 		return
@@ -106,7 +118,9 @@ func (h *InteractionHandler) Save(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.SaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); err != nil {
+	if err := h.repo.SaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); ownerGone(w, err) {
+		return
+	} else if err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Save")
 		writeError(w, "internal_error", "failed to save title", http.StatusInternalServerError)
 		return
@@ -137,7 +151,9 @@ func (h *InteractionHandler) Unsave(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.UnsaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); err != nil {
+	if err := h.repo.UnsaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); ownerGone(w, err) {
+		return
+	} else if err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Unsave")
 		writeError(w, "internal_error", "failed to unsave title", http.StatusInternalServerError)
 		return
@@ -163,7 +179,9 @@ func (h *InteractionHandler) Dismiss(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.DismissTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); err != nil {
+	if err := h.repo.DismissTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); ownerGone(w, err) {
+		return
+	} else if err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Dismiss")
 		writeError(w, "internal_error", "failed to dismiss title", http.StatusInternalServerError)
 		return

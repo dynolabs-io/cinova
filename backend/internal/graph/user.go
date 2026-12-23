@@ -8,20 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/owner"
 )
-
-// actingOwner finds the account or the open session that acts, and holds its row until the
-// action is stored. A merge or a deletion that begins meanwhile waits, and then sees the action.
-// An action that has to wait for one of them finds nobody afterwards. For a session this needs
-// FOR SHARE: a merge does not change its key, so it would not stop FOR KEY SHARE.
-var actingOwner = map[string]string{
-	"User":    `SELECT id FROM users WHERE id = $1 FOR KEY SHARE`,
-	"Session": `SELECT uuid AS id FROM anonymous_sessions WHERE uuid = $1 AND merged_at IS NULL FOR SHARE`,
-}
-
-// ErrNobodyActs is the error of an action whose account was deleted, or whose session was deleted
-// or merged into an account. The person must not see an action as done that is not stored.
-var ErrNobodyActs = errors.New("the account does not exist, or the session was merged into one")
 
 // act runs the statement of an action. It reads who acts from the table "owner"; $2 is the media
 // type and $3 the TMDB number.
@@ -29,20 +17,20 @@ func (r *Repository) act(ctx context.Context, ownerID, ownerType string, tmdbID 
 	if err := checkMediaType(mediaType); err != nil {
 		return err
 	}
-	owner, ok := actingOwner[ownerType]
+	who, ok := owner.Lock[ownerType]
 	if !ok {
 		return fmt.Errorf("unknown owner type %q", ownerType)
 	}
 	var found bool
 	err := r.pool.QueryRow(ctx, `
-		WITH owner AS (`+owner+`), action AS (`+statement+`)
+		WITH owner AS (`+who+`), action AS (`+statement+`)
 		SELECT EXISTS (SELECT 1 FROM owner)`,
 		append([]any{ownerID, mediaType, tmdbID}, more...)...).Scan(&found)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return ErrNobodyActs
+		return owner.ErrGone
 	}
 	return nil
 }
@@ -139,16 +127,19 @@ func (r *Repository) GetSavedMovies(ctx context.Context, ownerIDs []string) (map
 	return saved, nil
 }
 
-// UpsertScoringProfile stores the scoring profile of an account. It is an error when the account
-// does not exist.
+// UpsertScoringProfile stores the scoring profile of an account.
 func (r *Repository) UpsertScoringProfile(ctx context.Context, userID string, profile models.ScoringProfile) error {
-	_, err := r.pool.Exec(ctx, `
+	stored, err := r.pool.Exec(ctx, `
+		WITH owner AS (`+owner.Lock["User"]+`)
 		INSERT INTO scoring_profiles (user_id, preset, audience, critic, award, prestige, commercial)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		SELECT id, $2::text, $3::float8, $4::float8, $5::float8, $6::float8, $7::float8 FROM owner
 		ON CONFLICT (user_id) DO UPDATE
 		SET preset = excluded.preset, audience = excluded.audience, critic = excluded.critic,
 		    award = excluded.award, prestige = excluded.prestige, commercial = excluded.commercial`,
 		userID, profile.Preset, profile.Audience, profile.Critic, profile.Award, profile.Prestige, profile.Commercial)
+	if err == nil && stored.RowsAffected() == 0 {
+		err = owner.ErrGone
+	}
 	if err != nil {
 		return fmt.Errorf("UpsertScoringProfile: %w", err)
 	}

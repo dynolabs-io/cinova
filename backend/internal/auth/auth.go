@@ -26,6 +26,13 @@ const (
 	ctxKeyAnonymous ctxKey = iota
 )
 
+// WithOwner returns a context in which the functions below find who sent the request.
+func WithOwner(ctx context.Context, userID, sessionID string, anonymous bool) context.Context {
+	ctx = context.WithValue(ctx, ctxKeyUserID, userID)
+	ctx = context.WithValue(ctx, ctxKeySessionID, sessionID)
+	return context.WithValue(ctx, ctxKeyAnonymous, anonymous)
+}
+
 // UserIDFromCtx returns the authenticated user ID from the request context.
 func UserIDFromCtx(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyUserID).(string)
@@ -374,12 +381,7 @@ func (h *Handler) ExtractSession(next http.Handler) http.Handler {
 			}
 		}
 
-		ctx := r.Context()
-		ctx = context.WithValue(ctx, ctxKeyUserID, claims.UserID)
-		ctx = context.WithValue(ctx, ctxKeySessionID, claims.SessionID)
-		ctx = context.WithValue(ctx, ctxKeyAnonymous, claims.Anonymous)
-
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(WithOwner(r.Context(), claims.UserID, claims.SessionID, claims.Anonymous)))
 	})
 }
 

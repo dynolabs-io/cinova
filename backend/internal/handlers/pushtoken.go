@@ -66,6 +66,9 @@ func (h *PushTokenHandler) RegisterPushToken(w http.ResponseWriter, r *http.Requ
 		Platform: req.Platform, Country: req.Country,
 		Streaming: req.Streaming, Recommendations: req.Recommendations,
 	})
+	if ownerGone(w, err) {
+		return
+	}
 	if err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Msg("RegisterPushToken")
 		writeError(w, "internal_error", "failed to register device", http.StatusInternalServerError)

@@ -10,11 +10,14 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
-type fakePushStore struct{ saved []models.PushDevice }
+type fakePushStore struct {
+	saved []models.PushDevice
+	err   error
+}
 
 func (f *fakePushStore) SavePushDevice(_ context.Context, d models.PushDevice) error {
 	f.saved = append(f.saved, d)
-	return nil
+	return f.err
 }
 func (f *fakePushStore) DeleteOwnPushDevice(context.Context, string, string) error { return nil }
 

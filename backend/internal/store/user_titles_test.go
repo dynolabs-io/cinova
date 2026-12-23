@@ -130,6 +130,12 @@ func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 		return repo.UpsertScoringProfile(ctx, p.account, models.ScoringProfile{Preset: "cinephile"})
 	}
 	claim := func(p person) error { return s.ClaimSessions(ctx, p.phone, p.account) }
+	accountRegisters := func(p person) error { return s.SavePushDevice(ctx, device(p.account)) }
+	sessionRegisters := func(p person) error {
+		d := device(p.session)
+		d.OwnerType = "Session"
+		return s.SavePushDevice(ctx, d)
+	}
 
 	const (
 		ratingOf = `SELECT 1 FROM user_titles WHERE owner_id = $1 AND kind = 'RATED' FOR UPDATE`
@@ -154,7 +160,7 @@ func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 	}{
 		{"session rates, then merge", ratingOf, session, sessionRates, []step{merge}, false, ratedAndMerged},
 		{"session saves, then merge", newSaveOf, session, sessionSaves, []step{merge}, false, append(slices.Clone(merged), "account SAVED 1")},
-		{"merge, then the session acts", chatOf, session, merge, []step{sessionRates, sessionSaves, sessionDismisses, sessionUnsaves}, true, merged},
+		{"merge, then the session acts", chatOf, session, merge, []step{sessionRates, sessionSaves, sessionDismisses, sessionUnsaves, sessionRegisters}, true, merged},
 		{"account rates, then merge", ratingOf, account, accountRates, []step{merge}, false, ratedAndMerged},
 		{"merge, then the account acts", saveOf, account, merge, []step{accountRates}, false, ratedAndMerged},
 		{"two merges", chatOf, session, merge, []step{merge}, false, merged},
@@ -165,7 +171,7 @@ func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 		{"session rates, then deletion", ratingOf, session, sessionRates, []step{remove}, false, []string{}},
 		{"session saves, then deletion", newSaveOf, session, sessionSaves, []step{remove}, false, []string{}},
 		{"deletion, then everything else", chatOf, account, remove,
-			[]step{accountRates, accountSaves, accountUnsaves, sessionRates, sessionSaves, sessionUnsaves, profile, merge, claim}, true, []string{}},
+			[]step{accountRates, accountSaves, accountUnsaves, sessionRates, sessionSaves, sessionUnsaves, profile, merge, claim, accountRegisters, sessionRegisters}, true, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPerson(t, s, ctx, film)

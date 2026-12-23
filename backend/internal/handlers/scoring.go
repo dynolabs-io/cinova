@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -13,9 +14,15 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/scoring"
 )
 
+// scoringProfiles is the part of the graph repository that stores the profiles.
+type scoringProfiles interface {
+	GetScoringProfile(ctx context.Context, userID string) (models.ScoringProfile, error)
+	UpsertScoringProfile(ctx context.Context, userID string, profile models.ScoringProfile) error
+}
+
 // ScoringHandler handles GET/PUT /api/v1/me/scoring-profile.
 type ScoringHandler struct {
-	repo *graph.Repository
+	repo scoringProfiles
 }
 
 // NewScoringHandler creates a ScoringHandler.
@@ -98,7 +105,9 @@ func (h *ScoringHandler) SetScoringProfile(w http.ResponseWriter, r *http.Reques
 		profile.Commercial = w.Commercial
 	}
 
-	if err := h.repo.UpsertScoringProfile(r.Context(), userID, profile); err != nil {
+	if err := h.repo.UpsertScoringProfile(r.Context(), userID, profile); ownerGone(w, err) {
+		return
+	} else if err != nil {
 		log.Error().Err(err).Str("user_id", userID).Msg("SetScoringProfile")
 		writeError(w, "internal_error", "failed to save scoring profile", http.StatusInternalServerError)
 		return
