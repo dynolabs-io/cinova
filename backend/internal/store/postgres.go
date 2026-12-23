@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -91,6 +92,7 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id    ON refresh_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_anon_sessions_user_id     ON anonymous_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_anon_sessions_device_id   ON anonymous_sessions(device_id);
 
 CREATE TABLE IF NOT EXISTS push_tokens (
     user_id    TEXT        NOT NULL PRIMARY KEY,
@@ -113,46 +115,94 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_user    ON chat_messages (user_id,    created_at);
+
+-- Conversations: rows written before conv_id existed form one conversation per owner.
+-- Signed-in users have an empty session_id, so those rows fall back to the user ID.
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conv_id TEXT;
+UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '') WHERE conv_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conv_id, created_at);
 `
 	_, err := s.pool.Exec(ctx, ddl)
 	return err
 }
 
+// chatOwnerFilter returns the SQL condition, with its value as $1, that limits
+// chat_messages to one owner. Every read must use it: conv_id comes from the
+// client, so on its own it does not prove the caller owns the conversation.
+func chatOwnerFilter(owner models.ChatOwner) (cond string, arg string) {
+	if owner.UserID != "" {
+		return "user_id = $1", owner.UserID
+	}
+	return "user_id IS NULL AND session_id = $1", owner.SessionID
+}
+
 // SaveChatMessage persists a single chat turn. Returns the new row ID.
-func (s *PostgresStore) SaveChatMessage(ctx context.Context, userID, sessionID, role, content string) (int64, error) {
+func (s *PostgresStore) SaveChatMessage(ctx context.Context, owner models.ChatOwner, convID, role, content string) (int64, error) {
 	var uid *string
-	if userID != "" {
-		uid = &userID
+	if owner.UserID != "" {
+		uid = &owner.UserID
 	}
 	var id int64
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO chat_messages (user_id, session_id, role, content)
-		 VALUES ($1, $2, $3, $4) RETURNING id`,
-		uid, sessionID, role, content,
+		`INSERT INTO chat_messages (user_id, session_id, conv_id, role, content)
+		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		uid, owner.SessionID, convID, role, content,
 	).Scan(&id)
 	return id, err
 }
 
-// GetChatHistory returns the last n messages for a session, oldest first.
-func (s *PostgresStore) GetChatHistory(ctx context.Context, sessionID string, n int) ([]models.ChatMessage, error) {
+// ListChatSessions returns the owner's conversations, most recent first.
+func (s *PostgresStore) ListChatSessions(ctx context.Context, owner models.ChatOwner, limit int) ([]models.ChatSession, error) {
+	cond, arg := chatOwnerFilter(owner)
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, role, content, created_at
-		 FROM (
-		     SELECT id, role, content, created_at
-		     FROM chat_messages
-		     WHERE session_id = $1
-		     ORDER BY created_at DESC
-		     LIMIT $2
-		 ) sub
-		 ORDER BY created_at ASC`,
-		sessionID, n,
+		`SELECT conv_id,
+		        COALESCE(left((array_agg(content ORDER BY id) FILTER (WHERE role = 'user'))[1], 120), ''),
+		        max(created_at),
+		        count(*)
+		 FROM chat_messages
+		 WHERE `+cond+` AND conv_id <> ''
+		 GROUP BY conv_id
+		 ORDER BY max(created_at) DESC
+		 LIMIT $2`,
+		arg, limit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var msgs []models.ChatMessage
+	sessions := []models.ChatSession{}
+	for rows.Next() {
+		var c models.ChatSession
+		if err := rows.Scan(&c.ConvID, &c.Title, &c.LastMessageAt, &c.MessageCount); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, c)
+	}
+	return sessions, rows.Err()
+}
+
+// GetChatHistory returns the last n messages of one of the owner's conversations, oldest first.
+func (s *PostgresStore) GetChatHistory(ctx context.Context, owner models.ChatOwner, convID string, n int) ([]models.ChatMessage, error) {
+	cond, arg := chatOwnerFilter(owner)
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, role, content, created_at
+		 FROM (
+		     SELECT id, role, content, created_at
+		     FROM chat_messages
+		     WHERE `+cond+` AND conv_id = $2
+		     ORDER BY id DESC
+		     LIMIT $3
+		 ) sub
+		 ORDER BY id ASC`,
+		arg, convID, n,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	msgs := []models.ChatMessage{}
 	for rows.Next() {
 		var m models.ChatMessage
 		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt); err != nil {
@@ -234,15 +284,36 @@ func (s *PostgresStore) CreateAnonymousSession(ctx context.Context, uuid, device
 }
 
 // MergeAnonymousSession marks an anonymous session as merged into the given
-// user account. The caller is responsible for also merging Neo4j graph edges
-// (see graph.MergeSessionToUser).
+// user account and moves its chat messages there. The caller is responsible for
+// also merging Neo4j graph edges (see graph.MergeSessionToUser).
 func (s *PostgresStore) MergeAnonymousSession(ctx context.Context, sessionUUID, userID string) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE anonymous_sessions
-		SET merged_at = now(), user_id = $1
-		WHERE uuid = $2 AND merged_at IS NULL
+		WITH merged AS (
+		    UPDATE anonymous_sessions
+		    SET merged_at = now(), user_id = $1
+		    WHERE uuid = $2 AND merged_at IS NULL
+		)
+		UPDATE chat_messages
+		SET user_id = $1
+		WHERE session_id = $2 AND user_id IS NULL
 	`, userID, sessionUUID)
 	return err
+}
+
+// FindUnmergedSessions returns the UUIDs of anonymous sessions that belong to a
+// client and are not merged into an account yet. The app identifies itself by
+// the device ID it sent to /auth/anonymous, and gets a new session UUID each
+// time its token is renewed, so one device can have several.
+func (s *PostgresStore) FindUnmergedSessions(ctx context.Context, clientID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT uuid FROM anonymous_sessions
+		WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL
+		ORDER BY created_at
+	`, clientID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // GetAnonymousSession retrieves an anonymous session by UUID.

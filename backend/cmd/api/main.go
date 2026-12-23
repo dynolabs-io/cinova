@@ -70,15 +70,14 @@ func main() {
 
 	// Auth
 	jwtSvc := auth.NewJWTService(cfg.JWTSecret, cfg.JWTAccessTTLSec, cfg.JWTRefreshTTLSec)
-	authHandler := auth.NewHandler(pg, rdb, jwtSvc)
-
-	// Graph repository
 	movieRepo := graph.NewMovieRepository(neo)
+	authHandler := auth.NewHandler(pg, rdb, jwtSvc, movieRepo)
 
 	// Handlers
 	movieHandler := handlers.NewMovieHandler(movieRepo, rdb)
 	interactionHandler := handlers.NewInteractionHandler(movieRepo, pg, rdb)
 	recommendHandler := handlers.NewRecommendHandler(movieRepo, rdb)
+	homeHandler := handlers.NewHomeHandler(movieRepo, rdb)
 	personHandler := handlers.NewPersonHandler(movieRepo)
 	pushTokenHandler := handlers.NewPushTokenHandler(pg)
 	scoringHandler := handlers.NewScoringHandler(movieRepo)
@@ -183,6 +182,7 @@ func main() {
 		r.Get("/movie/{id}/providers", movieHandler.GetMovieProviders)
 		r.Get("/tv/{id}", movieHandler.GetTV)
 		r.Get("/person/{id}", personHandler.GetPerson)
+		r.Get("/award/{wikidata_id}/winners", movieHandler.GetAwardWinners)
 		r.Get("/video-info", videoInfoHandler.GetVideoInfo)
 		r.Get("/embed/{key}", videoInfoHandler.ServeEmbed)
 
@@ -191,6 +191,7 @@ func main() {
 			r.Use(authHandler.ExtractSession)
 			r.Get("/search", searchHandler.SearchHandler)
 			r.Get("/recommend", recommendHandler.GetRecommendations)
+			r.Get("/home", homeHandler.GetHome)
 
 			// User interaction routes
 			r.Route("/me", func(r chi.Router) {
@@ -204,6 +205,8 @@ func main() {
 				r.Put("/scoring-profile", scoringHandler.SetScoringProfile)
 				r.Post("/chat", chatHandler.Chat)
 				r.Post("/chat/stream", chatHandler.ChatStream)
+				r.Get("/chat/sessions", chatHandler.ListSessions)
+				r.Get("/chat/sessions/{conv_id}/messages", chatHandler.GetSessionMessages)
 				r.Post("/stt", sttHandler.Transcribe)
 			})
 		})

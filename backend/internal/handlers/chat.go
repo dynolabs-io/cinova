@@ -60,12 +60,13 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		userID = auth.UserIDFromCtx(r.Context())
 	}
 
-	convID := req.ConvID
-	if convID == "" {
-		convID = sessionID
+	convID, ok := conversationID(req.ConvID, userID, sessionID)
+	if !ok {
+		writeError(w, "invalid_request", "conv_id is too long", http.StatusBadRequest)
+		return
 	}
 
-	history, err := h.pg.GetChatHistory(r.Context(), convID, 10)
+	history, err := h.pg.GetChatHistory(r.Context(), models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, 10)
 	if err != nil {
 		log.Warn().Err(err).Str("conv_id", convID).Msg("chat: failed to load history")
 		history = []models.ChatMessage{}
@@ -167,12 +168,13 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		userID = auth.UserIDFromCtx(r.Context())
 	}
 
-	convID := req.ConvID
-	if convID == "" {
-		convID = sessionID
+	convID, validConv := conversationID(req.ConvID, userID, sessionID)
+	if !validConv {
+		writeError(w, "invalid_request", "conv_id is too long", http.StatusBadRequest)
+		return
 	}
 
-	history, err := h.pg.GetChatHistory(r.Context(), convID, 10)
+	history, err := h.pg.GetChatHistory(r.Context(), models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, 10)
 	if err != nil {
 		log.Warn().Err(err).Str("conv_id", convID).Msg("chat stream: failed to load history")
 		history = []models.ChatMessage{}
@@ -321,7 +323,7 @@ func (h *ChatHandler) chatViaLangflow(
 	}
 
 	// Persist conversation history.
-	h.svc.PersistMessages(ctx, userID, sessionID, message, out.Reply)
+	h.svc.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, message, out.Reply)
 
 	writeJSON(w, http.StatusOK, &models.ChatResponse{
 		Reply:       out.Reply,
@@ -385,7 +387,7 @@ func (h *ChatHandler) streamViaLangflow(
 			}
 
 			// Persist conversation history.
-			h.svc.PersistMessages(ctx, userID, sessionID, message, r.out.Reply)
+			h.svc.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, message, r.out.Reply)
 
 			sendSSE(map[string]string{"type": "delta", "text": r.out.Reply})
 			sendSSE(map[string]interface{}{

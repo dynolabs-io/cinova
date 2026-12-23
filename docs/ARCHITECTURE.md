@@ -175,7 +175,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/v1/auth/session` | None | Create anonymous session |
+| `POST` | `/api/v1/auth/anonymous` | None | Token for the device's anonymous session, created on first use ([ADR 0001](adr/0001-anonymous-session-follows-device.md)) |
 | `POST` | `/api/v1/auth/signup` | Anon JWT | Register + migrate anonymous session |
 | `POST` | `/api/v1/auth/login` | None | Email/password login |
 | `POST` | `/api/v1/auth/refresh` | Refresh token | Rotate refresh token |
@@ -191,6 +191,9 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `GET` | `/api/v1/movie/{id}?country=US` | Full movie detail + streaming |
 | `GET` | `/api/v1/tv/{id}?country=US` | Full TV-show detail + streaming |
 | `GET` | `/api/v1/person/{id}` | Director/actor detail + filmography |
+| `GET` | `/api/v1/discover/mosaic?country=US&page=1&genre=&theme=&mood=&provider=` | Discover grid, filters optional |
+| `GET` | `/api/v1/home?country=US` | Home feed: personalised rows when signed in, editorial rows otherwise |
+| `GET` | `/api/v1/award/{wikidata_id}/winners` | Films that won, or were nominated for, an award |
 
 ### User
 
@@ -202,6 +205,8 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
 | `PATCH` | `/api/v1/me/country` | Update country preference |
 | `POST` | `/api/v1/me/push-token` | Register push-notification token |
+| `GET` | `/api/v1/me/chat/sessions` | The caller's past AI conversations |
+| `GET` | `/api/v1/me/chat/sessions/{conv_id}/messages` | Messages of one conversation |
 
 ### Infrastructure
 

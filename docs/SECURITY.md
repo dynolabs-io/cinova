@@ -10,7 +10,7 @@ Cinova has two identity tiers; both are JWT-backed.
 
 | Tier | Created when | Persistence | What they can do |
 |---|---|---|---|
-| **Anonymous session** | App first launch (mobile auto-issues `POST /api/v1/auth/session`) | Local device storage; server-side `users` row with `email = NULL` | Save, rate, dismiss content. Recommendations personalise to their interaction history. |
+| **Anonymous session** | App first launch (mobile auto-issues `POST /api/v1/auth/anonymous`) | Local device storage; server-side `users` row with `email = NULL` | Save, rate, dismiss content. Recommendations personalise to their interaction history. |
 | **Registered user** | `POST /api/v1/auth/signup` with email + password (migrates the anonymous session in-place) | Same `users` row, now with `email` set | Everything above + cross-device sync via login. |
 
 Tokens:
@@ -18,7 +18,9 @@ Tokens:
 - **Access JWT** — short-lived (15 min), signed with `JWT_SECRET` (HS256).
 - **Refresh token** — long-lived (30 days), rotated on every `/auth/refresh` call. Revocable via `/auth/logout`.
 
-Anonymous-to-registered migration preserves the `user_id` so existing watchlist/ratings carry over.
+At signup and login the server moves the watchlist, ratings and chat history of every open anonymous session of the device to the account ([ADR 0001](adr/0001-anonymous-session-follows-device.md)).
+
+Chat messages are always read with their owner (`user_id`, or the session for anonymous callers). `conv_id` comes from the client and never grants access.
 
 ## Data classification
 

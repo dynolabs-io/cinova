@@ -260,6 +260,9 @@ func (r *MovieRepository) UpsertMovie(ctx context.Context, movie *models.Movie) 
 		    m.collection_name      = $collection_name,
 		    m.adult                = $adult,
 		    m.cinova_score         = $cinova_score,
+		    m.imdb_score           = coalesce($imdb_score, m.imdb_score),
+		    m.rt_score             = coalesce($rt_score, m.rt_score),
+		    m.metacritic_score     = coalesce($metacritic_score, m.metacritic_score),
 		    m.plot_summary         = CASE WHEN $plot_summary <> '' THEN $plot_summary ELSE coalesce(m.plot_summary, '') END,
 		    m.cinova_synopsis      = CASE WHEN $cinova_synopsis <> '' THEN $cinova_synopsis ELSE coalesce(m.cinova_synopsis, '') END,
 		    m.cinova_editorial     = CASE WHEN $cinova_editorial <> '' THEN $cinova_editorial ELSE coalesce(m.cinova_editorial, '') END
@@ -288,6 +291,9 @@ func (r *MovieRepository) UpsertMovie(ctx context.Context, movie *models.Movie) 
 		"collection_name":     movie.CollectionName,
 		"adult":               movie.Adult,
 		"cinova_score":        movie.CinovaScore,
+		"imdb_score":          optionalFloat(movie.IMDbScore),
+		"rt_score":            optionalFloat(movie.RTScore),
+		"metacritic_score":    optionalFloat(movie.MetacriticScore),
 		"plot_summary":        movie.PlotSummary,
 		"cinova_synopsis":     movie.CinovaSynopsis,
 		"cinova_editorial":    movie.CinovaEditorial,
@@ -552,6 +558,9 @@ func movieNodeToModel(v interface{}) *models.Movie {
 	m.CollectionName = strVal(props["collection_name"])
 	m.Adult = boolVal(props["adult"])
 	m.CinovaScore = float64Val(props["cinova_score"])
+	m.IMDbScore = floatPtr(props["imdb_score"])
+	m.RTScore = floatPtr(props["rt_score"])
+	m.MetacriticScore = floatPtr(props["metacritic_score"])
 	m.PlotSummary = strVal(props["plot_summary"])
 	m.CinovaSynopsis = strVal(props["cinova_synopsis"])
 	m.CinovaEditorial = strVal(props["cinova_editorial"])

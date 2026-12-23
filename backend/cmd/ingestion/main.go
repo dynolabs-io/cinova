@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -506,6 +507,9 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 
 		if enrichErr == nil && enrichData != nil {
 			movie.Awards = enrichData.Awards
+			movie.IMDbScore = displayScore(enrichData.IMDbScore, 10, 1)
+			movie.RTScore = displayScore(enrichData.RTScore, 100, 0)
+			movie.MetacriticScore = displayScore(enrichData.MetaScore, 100, 0)
 			params.AwardScore = scoring.ComputeAwardScore(enrichData.Awards)
 
 			// Blend available critic signals
@@ -550,6 +554,17 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 	movie.Providers = details.ProvidersForCountry(country)
 
 	return movie, nil
+}
+
+// displayScore converts a Wikidata score (0–1, negative when absent) to its usual
+// scale, for example 0.87 to IMDb's 8.7. It returns nil when there is no score.
+func displayScore(score, scale float64, decimals int) *float64 {
+	if score < 0 {
+		return nil
+	}
+	pow := math.Pow(10, float64(decimals))
+	v := math.Round(score*scale*pow) / pow
+	return &v
 }
 
 // fetchTVShow fetches full TMDB TV show details + providers + Wikidata enrichment,

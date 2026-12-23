@@ -49,15 +49,18 @@ type Handler struct {
 	pg     *store.PostgresStore
 	redis  *store.RedisStore
 	jwtSvc *JWTService
+	graph  GraphMerger
 }
 
 // NewHandler creates a new auth Handler.
-func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService) *Handler {
-	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc}
+func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService, graph GraphMerger) *Handler {
+	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc, graph: graph}
 }
 
 // AnonymousHandler handles POST /api/v1/auth/anonymous.
-// Generates a UUID session, stores it in Postgres, and returns a JWT.
+// Returns a JWT for the device's current anonymous session, or for a new one.
+// The app calls this each time its access token expires, so the session has to
+// stay the same or the watchlist and ratings would be lost with every renewal.
 func (h *Handler) AnonymousHandler(w http.ResponseWriter, r *http.Request) {
 	var req models.AnonymousRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err.Error() != "EOF" {
@@ -65,10 +68,9 @@ func (h *Handler) AnonymousHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionUUID := uuid.New().String()
-
-	if err := h.pg.CreateAnonymousSession(r.Context(), sessionUUID, req.DeviceID); err != nil {
-		log.Error().Err(err).Msg("create anonymous session")
+	sessionUUID, err := anonymousSessionFor(r.Context(), h.pg, req.DeviceID)
+	if err != nil {
+		log.Error().Err(err).Msg("anonymous session")
 		writeError(w, "internal_error", "failed to create session", http.StatusInternalServerError)
 		return
 	}
@@ -149,8 +151,8 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Merge anonymous session if provided
 	if req.SessionUUID != "" {
-		if err := h.pg.MergeAnonymousSession(r.Context(), req.SessionUUID, user.ID); err != nil {
-			log.Warn().Err(err).Str("session_uuid", req.SessionUUID).Msg("merge anonymous session failed (non-fatal)")
+		if err := mergeAnonymousSessions(r.Context(), h.pg, h.graph, req.SessionUUID, user.ID); err != nil {
+			log.Error().Err(err).Str("user_id", user.ID).Msg("merge anonymous session failed (non-fatal)")
 		}
 	}
 
@@ -197,8 +199,8 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Merge anonymous session if provided
 	if req.SessionUUID != "" {
-		if err := h.pg.MergeAnonymousSession(r.Context(), req.SessionUUID, user.ID); err != nil {
-			log.Warn().Err(err).Str("session_uuid", req.SessionUUID).Msg("merge anonymous session failed (non-fatal)")
+		if err := mergeAnonymousSessions(r.Context(), h.pg, h.graph, req.SessionUUID, user.ID); err != nil {
+			log.Error().Err(err).Str("user_id", user.ID).Msg("merge anonymous session failed (non-fatal)")
 		}
 	}
 

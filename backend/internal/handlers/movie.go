@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
+	"github.com/dynolabs-io/cinova/backend/internal/models"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 )
 
@@ -31,7 +34,7 @@ func NewMovieHandler(repo *graph.MovieRepository, redis *store.RedisStore) *Movi
 	return &MovieHandler{repo: repo, redis: redis}
 }
 
-// GetMovie handles GET /api/v1/movie/{id}
+// GetMovie handles GET /api/v1/movie/{id}?country=US
 func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 	id, err := strconv.Atoi(idStr)
@@ -48,6 +51,17 @@ func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeError(w, "internal_error", "failed to fetch movie", http.StatusInternalServerError)
+		return
+	}
+
+	country := r.URL.Query().Get("country")
+	if country == "" {
+		country = "US"
+	}
+	movie.Providers, err = h.repo.GetStreamingProviders(r.Context(), id, country)
+	if err != nil {
+		log.Error().Err(err).Int("id", id).Str("country", country).Msg("GetMovie providers")
+		writeError(w, "internal_error", "failed to fetch providers", http.StatusInternalServerError)
 		return
 	}
 
@@ -259,7 +273,46 @@ func (h *MovieHandler) GetReels(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
+// GetAwardWinners handles GET /api/v1/award/{wikidata_id}/winners
+func (h *MovieHandler) GetAwardWinners(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "wikidata_id")
+	winners, err := h.repo.GetAwardWinners(r.Context(), id)
+	if err != nil {
+		if isNotFound(err) {
+			writeError(w, "not_found", "award not found", http.StatusNotFound)
+			return
+		}
+		log.Error().Err(err).Str("wikidata_id", id).Msg("GetAwardWinners")
+		writeError(w, "internal_error", "failed to fetch award winners", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, winners)
+}
+
+// discoverFilterFromQuery reads the optional genre, theme, mood and provider filters.
+func discoverFilterFromQuery(q url.Values) models.DiscoverFilter {
+	return models.DiscoverFilter{
+		Genre:    strings.TrimSpace(q.Get("genre")),
+		Theme:    strings.TrimSpace(q.Get("theme")),
+		Mood:     strings.TrimSpace(q.Get("mood")),
+		Provider: strings.TrimSpace(q.Get("provider")),
+	}
+}
+
+// mosaicCacheKey keeps each filter combination in its own cache entry. The filter
+// values are escaped, so no value can produce the key of another combination.
+func mosaicCacheKey(country string, page, limit int, f models.DiscoverFilter) string {
+	key := fmt.Sprintf("cinova:mosaic:%s:%d:%d", country, page, limit)
+	if f.IsZero() {
+		return key
+	}
+	return key + ":" + url.Values{
+		"genre": {f.Genre}, "theme": {f.Theme}, "mood": {f.Mood}, "provider": {f.Provider},
+	}.Encode()
+}
+
 // GetDiscoverMosaic handles GET /api/v1/discover/mosaic?country=US&page=1&limit=20
+// with optional genre, theme, mood and provider filters.
 // Returns quality movies (score > 50) with both trailer keys for mixed tile rendering.
 func (h *MovieHandler) GetDiscoverMosaic(w http.ResponseWriter, r *http.Request) {
 	country := r.URL.Query().Get("country")
@@ -280,7 +333,9 @@ func (h *MovieHandler) GetDiscoverMosaic(w http.ResponseWriter, r *http.Request)
 	}
 	offset := (page - 1) * limit
 
-	cacheKey := fmt.Sprintf("cinova:mosaic:%s:%d:%d", country, page, limit)
+	filter := discoverFilterFromQuery(r.URL.Query())
+
+	cacheKey := mosaicCacheKey(country, page, limit, filter)
 
 	if cached, err := h.redis.Get(r.Context(), cacheKey); err == nil && cached != "" {
 		w.Header().Set("Content-Type", "application/json")
@@ -290,7 +345,7 @@ func (h *MovieHandler) GetDiscoverMosaic(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	movies, err := h.repo.GetDiscoverMosaic(r.Context(), country, limit, offset)
+	movies, err := h.repo.GetDiscoverMosaic(r.Context(), country, filter, limit, offset)
 	if err != nil {
 		log.Error().Err(err).Str("country", country).Msg("GetDiscoverMosaic")
 		writeError(w, "internal_error", "failed to fetch mosaic", http.StatusInternalServerError)

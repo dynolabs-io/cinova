@@ -342,14 +342,25 @@ func (r *MovieRepository) GetReels(ctx context.Context, country string, limit in
 // Includes both trailer_youtube_key and vertical_trailer_youtube_key so the
 // mobile client can render video tiles at their native aspect ratio.
 // Applies age bias and random jitter for feed freshness. Supports pagination.
-func (r *MovieRepository) GetDiscoverMosaic(ctx context.Context, country string, limit, offset int) ([]models.Movie, error) {
+// A filtered feed has no jitter: it can be shorter than a few pages, where a new
+// random order per page would repeat some films and never show others.
+func (r *MovieRepository) GetDiscoverMosaic(ctx context.Context, country string, filter models.DiscoverFilter, limit, offset int) ([]models.Movie, error) {
+	params := map[string]interface{}{"country": country, "limit": limit, "offset": offset}
+	conds := append([]string{
+		"m.poster_path IS NOT NULL AND m.poster_path <> ''",
+		"m.cinova_score > 50",
+	}, discoverConditions(filter, params)...)
+	jitter := " * (0.4 + rand() * 0.6)"
+	if !filter.IsZero() {
+		jitter = ""
+	}
+
 	records, err := r.driver.RunQuery(ctx, `
 		MATCH (m:Movie)-[:AVAILABLE_ON {country: $country}]->(:Provider)
-		WHERE m.poster_path IS NOT NULL AND m.poster_path <> ''
-		  AND m.cinova_score > 50
-		WITH DISTINCT m,
-		     m.cinova_score * exp(-0.15 * toFloat(date().year - toInteger(substring(coalesce(m.release_date, '2000-01-01'), 0, 4)))) * (0.4 + rand() * 0.6) AS effective_score
-		ORDER BY effective_score DESC
+		WHERE `+strings.Join(conds, "\n		  AND ")+`
+		WITH DISTINCT m
+		WITH m, `+ageDecayedScore+jitter+` AS effective_score
+		ORDER BY effective_score DESC, m.tmdb_id
 		SKIP $offset
 		LIMIT $limit
 		OPTIONAL MATCH (m)-[:IN_GENRE]->(g:Genre)
@@ -359,25 +370,14 @@ func (r *MovieRepository) GetDiscoverMosaic(ctx context.Context, country string,
 		       collect(DISTINCT {provider_id: prov.provider_id,
 		                          provider_name: prov.provider_name,
 		                          logo_path: prov.logo_path,
-		                          type: avail.type})                    AS providers
-	`, map[string]interface{}{"country": country, "limit": limit, "offset": offset})
+		                          type: avail.type})                    AS providers,
+		       effective_score
+		ORDER BY effective_score DESC, m.tmdb_id
+	`, params)
 	if err != nil {
 		return nil, fmt.Errorf("GetDiscoverMosaic query: %w", err)
 	}
-
-	movies := make([]models.Movie, 0, len(records))
-	for _, rec := range records {
-		node, _ := rec.Get("m")
-		m := movieNodeToModel(node)
-		if v, ok := rec.Get("genres"); ok {
-			m.Genres = toGenres(v)
-		}
-		if v, ok := rec.Get("providers"); ok {
-			m.Providers = toProviders(v)
-		}
-		movies = append(movies, *m)
-	}
-	return movies, nil
+	return moviesFromRecords(records), nil
 }
 
 // GetRecommendations returns personalised movie recommendations for a user or session.
