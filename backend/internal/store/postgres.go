@@ -379,14 +379,15 @@ func (s *PostgresStore) DeleteUser(ctx context.Context, userID string, sessions 
 		for _, stmt := range []string{
 			// Whoever saves something for this user now waits, and then finds no account
 			`SELECT 1 FROM users WHERE id = ANY($1) FOR UPDATE`,
+			// The tables in the order of migrate, which can run at the same time
+			`DELETE FROM refresh_tokens WHERE user_id = ANY($1) OR session_id = ANY($1)`,
+			`DELETE FROM anonymous_sessions WHERE uuid = ANY($1) OR user_id = ANY($1)`,
+			`DELETE FROM chat_messages WHERE user_id = ANY($1) OR session_id = ANY($1)`,
+			`DELETE FROM push_devices WHERE owner_id = ANY($1)`,
 			// Without the new number, the next copy would look as if data was lost
 			`WITH deleted AS (DELETE FROM user_copy_records WHERE owner_id = ANY($1) RETURNING taken_at)
 			 UPDATE user_copies c SET records = c.records - d.n
 			 FROM (SELECT taken_at, count(*) AS n FROM deleted GROUP BY taken_at) d WHERE c.taken_at = d.taken_at`,
-			`DELETE FROM chat_messages WHERE user_id = ANY($1) OR session_id = ANY($1)`,
-			`DELETE FROM push_devices WHERE owner_id = ANY($1)`,
-			`DELETE FROM refresh_tokens WHERE user_id = ANY($1) OR session_id = ANY($1)`,
-			`DELETE FROM anonymous_sessions WHERE uuid = ANY($1) OR user_id = ANY($1)`,
 			`DELETE FROM users WHERE id = ANY($1)`,
 		} {
 			if _, err := tx.Exec(ctx, stmt, owners); err != nil {

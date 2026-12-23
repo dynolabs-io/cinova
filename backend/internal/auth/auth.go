@@ -373,7 +373,10 @@ func (h *Handler) ExtractSession(next http.Handler) http.Handler {
 		// Another phone can still have a token of a deleted account. Without an answer from the
 		// database the token counts: it is valid for minutes only.
 		if !claims.Anonymous {
-			if found, err := h.pg.UserExists(r.Context(), claims.UserID); err != nil {
+			lookup, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			found, err := h.pg.UserExists(lookup, claims.UserID)
+			cancel()
+			if err != nil {
 				log.Error().Err(err).Msg("look up the account of a token")
 			} else if !found {
 				writeError(w, "unauthorized", "the account does not exist", http.StatusUnauthorized)
