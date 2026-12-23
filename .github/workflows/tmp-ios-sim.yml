@@ -135,6 +135,7 @@ jobs:
             failed="$failed backend"
           fi
 
+          find "$RUNNER_TEMP/maestro" "$HOME/.maestro/tests" -name '*.png' -exec cp {} "$RUNNER_TEMP/shots/" \; || true
           kill $LOG || true
           cp "$RUNNER_TEMP/backend/api.log" "$RUNNER_TEMP/api.log" || true
           if grep -E "Terminating app due to uncaught exception|SIGABRT|EXC_BAD_ACCESS|Unhandled JS Exception" "$RUNNER_TEMP/sim.log" | head -20 | grep .; then
@@ -147,6 +148,7 @@ jobs:
         with:
           name: walk-${{ matrix.os }}
           retention-days: 7
+          include-hidden-files: true
           path: |
             ${{ runner.temp }}/shots
             ${{ runner.temp }}/maestro

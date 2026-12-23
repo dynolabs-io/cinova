@@ -45,7 +45,7 @@ func main() {
 	for i, x := range films {
 		m := models.Movie{TMDBID: x.id, Title: x.title, ReleaseDate: x.date, PosterPath: x.poster, BackdropPath: x.back, CinovaScore: x.score,
 			Genres: x.genre, Providers: x.prov, TrailerYouTubeKey: x.trailer, Runtime: 140, VoteAverage: 8.4, VoteCount: 20000, Popularity: float64(100 - i),
-			Overview: "Test text for " + x.title + ". It is long enough to fill a few lines on the movie page, the way a real synopsis does.",
+			Overview:  "Test text for " + x.title + ". It is long enough to fill a few lines on the movie page, the way a real synopsis does.",
 			IMDbScore: f(8.3), RTScore: f(88), MetacriticScore: f(76), OriginalLanguage: "en", Certification: "R",
 			Cast:      []models.Person{{TMDBID: 1000 + int64(i), Name: "Test Actor", Role: "Lead", Order: 1}, {TMDBID: 500, Name: "Shared Actor", Role: "Friend", Order: 2}},
 			Directors: []models.Person{{TMDBID: 600, Name: "Test Director", Job: "Director"}}}
