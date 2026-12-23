@@ -41,7 +41,7 @@
 - **Axon** — the OpenOva-internal Claude API gateway. Cinova calls Claude only through Axon — never `api.anthropic.com` directly. See [PRINCIPLES.md](PRINCIPLES.md) rule 6.
 - **Langfuse** — LLM-call observability layer. Every Axon call from cinova produces a Langfuse trace.
 - **Langflow** — workflow-engine integration used for AI chat orchestration.
-- **NL → Cypher** — the natural-language search pipeline: user text → Axon (Claude) → Cypher query → Neo4j → ranked results.
+- **Search filter** — what the natural-language search works with: user text → Axon (Claude) fills in a small form → our code checks it → one fixed query with parameters → ranked results. If the model gives no usable form, the search looks for the text in titles.
 - **TMDB delta** — daily ingestion mode that pulls TMDB's `changes` endpoint since last run.
 - **TMDB bulk** — first-time / new-country ingestion mode that pulls full TMDB catalogue. Takes hours.
 - **Provider sync** — the 6-hour CronJob that refreshes streaming-provider availability per country.
