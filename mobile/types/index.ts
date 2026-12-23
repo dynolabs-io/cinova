@@ -25,12 +25,14 @@ export interface Movie {
   releaseDate: string;
   year: number;
   runtime: number | null;
+  /** Shows only, and only from getTV */
+  numberOfSeasons?: number;
   language: string;
   genres: Genre[];
   themes: Theme[];
   moods: Mood[];
   awards?: Award[];
-  keywords?: string[];
+  keywords?: Keyword[];
   cinovaScore: number | null;
   voteAverage: number;
   voteCount: number;
@@ -54,9 +56,11 @@ export interface Movie {
   aiDescription?: string;
 }
 
+/** What the server sends for one show */
 export interface TVShow {
   id: number;
   tmdbId: number;
+  mediaType: 'tv';
   name: string;
   originalName: string;
   overview: string;
@@ -65,24 +69,26 @@ export interface TVShow {
   posterPath: string | null;
   firstAirDate: string;
   year: number;
-  episodeRuntime: number[];
+  numberOfSeasons?: number;
   language: string;
   genres: Genre[];
   themes: Theme[];
   moods: Mood[];
-  awards?: Award[];
-  keywords?: string[];
+  keywords?: Keyword[];
   cinovaScore: number | null;
   voteAverage: number;
   voteCount: number;
   popularity: number;
   providers: WatchProvider[];
-  seasons: number;
+  cast: CastMember[];
   trailerYoutubeKey?: string;
   plotSummary?: string;
   cinovaSynopsis?: string;
-  /** @deprecated use cinovaSynopsis */
-  aiDescription?: string;
+}
+
+export interface Keyword {
+  id: number;
+  name: string;
 }
 
 export interface Genre {
@@ -269,7 +275,7 @@ export interface ChatHistoryMessage {
 
 /** What the user is looking at, used to pre-fill the AI assistant */
 export interface ChatContext {
-  source: 'movie' | 'reel';
+  source: MediaType | 'reel';
   tmdbId: number;
   title: string;
 }

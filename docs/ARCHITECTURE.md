@@ -66,7 +66,8 @@ cinova/
 │   │   ├── (tabs)/                 # Tab navigator routes
 │   │   ├── auth/                   # Login + signup
 │   │   ├── movie/                  # Movie detail
-│   │   └── person/                 # Person detail
+│   │   ├── person/                 # Person detail
+│   │   └── tv/                     # Show detail, uses the movie screen
 │   ├── components/                 # Shared UI components (+ `ui/` primitives)
 │   ├── services/                   # API + analytics clients
 │   ├── store/                      # Client state (auth, watchlist, etc.)
@@ -244,7 +245,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 3. Devices that opted in get one recommendation a week.
 4. Alerts go out through the Expo push service, at most three per device for streaming, or one summary when there are more. After 15 minutes the run reads the delivery receipts and removes devices that are gone. Alerts that were not sent or not delivered are retried for three days, so an alert can arrive twice in rare cases. Alerts that wait for one person are dropped when someone else signs in on the phone.
 
-Movies only: the app has no screen for TV shows. There are no "leaving soon" alerts, because TMDB does not say when a title leaves a service.
+Movies only: the run does not check the TV shows on a watchlist. There are no "leaving soon" alerts, because TMDB does not say when a title leaves a service.
 
 The app asks for permission after the first saved movie, never at launch.
 

@@ -1,7 +1,7 @@
 /**
  * ChatFAB — floating AI assistant button, rendered once above the whole app.
  *
- * Shown on the five tabs and on movie detail. Tap opens the assistant at 70% of
+ * Shown on the five tabs and on movie and show detail. Tap opens the assistant at 70% of
  * the screen, long press opens it full screen. The text box is pre-filled from
  * the screen the user is on.
  */
@@ -16,7 +16,7 @@ import { useAppStore } from '../../store/useAppStore';
 import { Colors, Layout } from '../../constants/theme';
 import type { ChatContext } from '../../types';
 
-const MOVIE_PATH = '/movie/';
+const TITLE_PAGE = /^\/(movie|tv)\/(.+)/;
 
 interface Opening {
   initialInput?: string;
@@ -25,11 +25,13 @@ interface Opening {
 
 /** What the assistant opens with on this screen, or null where the button is hidden. */
 function openingFor(pathname: string, context: ChatContext | null): Opening | null {
-  if (pathname.startsWith(MOVIE_PATH)) {
-    // One movie can open on top of another, so check that the title is this movie's
-    const isThisMovie =
-      context?.source === 'movie' && context.tmdbId === Number(pathname.slice(MOVIE_PATH.length));
-    return isThisMovie ? { initialInput: `Tell me about ${context.title}` } : {};
+  const page = TITLE_PAGE.exec(pathname);
+  if (page) {
+    // One title can open on top of another, so check that the context is this title's
+    const isThisTitle = context?.source === page[1] && context.tmdbId === Number(page[2]);
+    if (!isThisTitle) return {};
+    // The assistant gets this text and nothing else, and a film can have the show's name
+    return { initialInput: `Tell me about ${context.source === 'tv' ? 'the TV show ' : ''}${context.title}` };
   }
   switch (pathname) {
     case '/':
@@ -56,7 +58,7 @@ export default function ChatFAB() {
 
   const opening = openingFor(pathname, chatContext);
   const isLandscape = width > height; // full-screen trailer
-  const tabBarHeight = pathname.startsWith(MOVIE_PATH) ? 0 : Layout.tabBarHeight;
+  const tabBarHeight = TITLE_PAGE.test(pathname) ? 0 : Layout.tabBarHeight;
 
   return (
     <>

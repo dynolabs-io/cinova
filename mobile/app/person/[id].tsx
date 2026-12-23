@@ -23,6 +23,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { getPerson } from '../../services/api';
+import { titlePath } from '../../services/titlePath';
 import MovieCard from '../../components/ui/MovieCard';
 import {
   Colors,
@@ -175,9 +176,9 @@ export default function PersonDetailScreen() {
               <Text style={styles.sectionTitle}>Filmography</Text>
               {filmographySorted.map((entry, i) => (
                 <FilmographyRow
-                  key={`${entry.tmdbId}-${entry.role ?? entry.mediaType ?? i}`}
+                  key={`${entry.mediaType}-${entry.tmdbId}-${entry.role ?? i}`}
                   entry={entry}
-                  onPress={() => router.push(`/movie/${entry.tmdbId}`)}
+                  onPress={() => router.push(titlePath(entry.tmdbId, entry.mediaType))}
                 />
               ))}
             </View>
