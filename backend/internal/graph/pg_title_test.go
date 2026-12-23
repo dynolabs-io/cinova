@@ -172,7 +172,8 @@ func TestProvidersOfAFilm(t *testing.T) {
 		movies: []models.Movie{
 			{TMDBID: 949, Title: "Heat", Providers: slices.Concat(
 				offer(3, "Google", 7, "US", "buy"), offer(2, "Apple", 5, "US", "buy", "rent"),
-				offer(8, "Netflix", 2, "US", "rent", "buy", "flatrate"), offer(15, "Hulu", 0, "US", "flatrate"),
+				offer(8, "Netflix", 2, "US", "rent", "buy", "free", "flatrate"), offer(73, "Tubi", 4, "US", "buy", "rent", "free"),
+				offer(15, "Hulu", 0, "US", "flatrate"),
 				offer(8, "Netflix", 2, "TR", "buy"), offer(9, "BluTV", 1, "TR", "flatrate"))},
 			{TMDBID: 1, Title: "Nowhere"},
 		},
@@ -187,7 +188,8 @@ func TestProvidersOfAFilm(t *testing.T) {
 			country string
 			want    []models.Provider
 		}{
-			{949, "US", []models.Provider{shown(15, "Hulu", "US", "flatrate"), shown(8, "Netflix", "US", "flatrate"), shown(2, "Apple", "US", "rent"), shown(3, "Google", "US", "buy")}},
+			{949, "US", []models.Provider{shown(15, "Hulu", "US", "flatrate"), shown(8, "Netflix", "US", "flatrate"),
+				shown(73, "Tubi", "US", "free"), shown(2, "Apple", "US", "rent"), shown(3, "Google", "US", "buy")}},
 			{949, "TR", []models.Provider{shown(9, "BluTV", "TR", "flatrate"), shown(8, "Netflix", "TR", "buy")}},
 			{949, "FR", []models.Provider{}},
 			{949, "us", []models.Provider{}},
@@ -321,6 +323,13 @@ func TestTitlePagesInPostgres(t *testing.T) {
 	ctx := context.Background()
 	_, err := r.pool.Exec(ctx, `INSERT INTO title_awards (media_type, tmdb_id, award_id, is_nomination) VALUES ('tv', 5, 'Q1', false)`)
 	must(t, err)
+	// Without statistics PostgreSQL reads an index, which gives the right order also without ORDER BY
+	_, err = r.pool.Exec(ctx, `ANALYZE titles, title_awards`)
+	must(t, err)
+
+	m, err := r.GetMovie(ctx, 5)
+	must(t, err)
+	want(t, "awards without those of the show", m.Awards, []models.Award{award})
 
 	page, err := r.GetAwardWinners(ctx, "Q\x001\xff") // PostgreSQL refuses such a text
 	must(t, err)
