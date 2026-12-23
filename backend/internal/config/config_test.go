@@ -50,8 +50,8 @@ func TestLoadSecretsFromFiles(t *testing.T) {
 	dir := t.TempDir()
 	setEnv(t, map[string]string{
 		"JWT_SECRET": "", "JWT_SECRET_FILE": write(t, dir, "jwt", "from a file\n"),
-		"REDIS_PASSWORD_FILE": write(t, dir, "cache", "p@ss/w:rd\n"),
-		"TMDB_API_KEY_FILE":   write(t, dir, "tmdb", "key"),
+		"REDIS_PASSWORD_FILE":  write(t, dir, "cache", "p@ss/w:rd\n"),
+		"TMDB_API_KEY_FILE":    write(t, dir, "tmdb", "key"),
 		"YOUTUBE_API_KEY_FILE": write(t, dir, "youtube", ""), // not filled in yet
 	})
 	c, err := Load()
