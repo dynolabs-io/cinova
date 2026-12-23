@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -14,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/time/rate"
 
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/enrichment"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
@@ -38,6 +40,7 @@ const (
 
 func main() {
 	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, score-recompute, vertical-trailers, notify, copy-users, restore-users, or worker")
+	restart        := flag.Bool("restart", false, "full mode: load everything again instead of going on with an interrupted load")
 	copyTime       := flag.String("copy", "", "time of the copy to use in restore-users mode, for example 2026-12-23T01:00:00Z (default: the newest)")
 	mediaType      := flag.String("media-type", "all", "media type: movie, tvshow, or all")
 	country        := flag.String("country", "US", "ISO 3166-1 alpha-2 country code for streaming providers")
@@ -78,7 +81,7 @@ func main() {
 	}
 
 	tmdbClient   := tmdb.NewClient(cfg.TMDBAPIKey)
-	enrichClient := enrichment.NewClient(cfg.AxonURL, cfg.AxonAPIKey, cfg.EnrichmentModel)
+	enrichClient := enrichment.NewClient(cfg.AxonURL, cfg.AxonAPIKey, cfg.EnrichmentModel, axon.NewTransport(1, idleModel(ctx, cfg.RedisURL)))
 	movieRepo    := graph.NewMovieRepository(neo)
 	wikiClient   := wikidata.NewClient()
 
@@ -87,38 +90,39 @@ func main() {
 	// Rate limiter shared across all workers
 	limiter := rate.NewLimiter(rate.Limit(tmdbRatePerSec), tmdbRatePerSec)
 
+	var failed []error // a failure with movies does not keep TV shows from being done
 	switch *mode {
 	case "full":
 		// Phase 1: ingest ALL media first (movies then TV), no enrichment yet.
 		// This ensures TV shows are stored even if enrichment takes hours.
 		if *mediaType == "movie" || *mediaType == "all" {
-			runFullIngestion(ctx, tmdbClient, enrichClient, movieRepo, wikiClient, *country, *minVotes, *minPopularity, limiter)
+			stopOn(runFullIngestion(ctx, tmdbClient, enrichClient, movieRepo, wikiClient, *country, *minVotes, *minPopularity, limiter, *restart))
 		}
 		if *mediaType == "tvshow" || *mediaType == "all" {
-			runFullTVIngestion(ctx, tmdbClient, wikiClient, enrichClient, movieRepo, *country, *minVotes, *minPopularity, limiter)
+			stopOn(runFullTVIngestion(ctx, tmdbClient, wikiClient, enrichClient, movieRepo, *country, *minVotes, *minPopularity, limiter, *restart))
 		}
 		// Phase 2: enrich ALL stored media with Claude (themes, moods, synopsis, editorial).
 		// Ordered by popularity — most-watched titles enriched first.
 		log.Info().Msg("phase 2 — enriching all stored movies and TV shows")
 		if *mediaType == "movie" || *mediaType == "all" {
-			runEnrichOnly(ctx, enrichClient, movieRepo)
+			failed = append(failed, runEnrichOnly(ctx, enrichClient, movieRepo))
 		}
 		if *mediaType == "tvshow" || *mediaType == "all" {
-			runEnrichOnlyTV(ctx, enrichClient, movieRepo)
+			failed = append(failed, runEnrichOnlyTV(ctx, enrichClient, movieRepo))
 		}
 	case "delta":
 		if *mediaType == "movie" || *mediaType == "all" {
-			runDeltaIngestion(ctx, tmdbClient, enrichClient, movieRepo, wikiClient, *country, limiter)
+			failed = append(failed, runDeltaIngestion(ctx, tmdbClient, enrichClient, movieRepo, wikiClient, *country, limiter))
 		}
 		if *mediaType == "tvshow" || *mediaType == "all" {
-			runDeltaTVIngestion(ctx, tmdbClient, wikiClient, enrichClient, movieRepo, *country, limiter)
+			failed = append(failed, runDeltaTVIngestion(ctx, tmdbClient, wikiClient, enrichClient, movieRepo, *country, limiter))
 		}
 	case "enrich-only":
 		if *mediaType == "movie" || *mediaType == "all" {
-			runEnrichOnly(ctx, enrichClient, movieRepo)
+			failed = append(failed, runEnrichOnly(ctx, enrichClient, movieRepo))
 		}
 		if *mediaType == "tvshow" || *mediaType == "all" {
-			runEnrichOnlyTV(ctx, enrichClient, movieRepo)
+			failed = append(failed, runEnrichOnlyTV(ctx, enrichClient, movieRepo))
 		}
 	case "plot-recovery":
 		runPlotRecovery(ctx, wikiClient, movieRepo)
@@ -147,7 +151,30 @@ func main() {
 		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, score-recompute, vertical-trailers, notify, copy-users, restore-users, or worker")
 	}
 
+	stopOn(errors.Join(failed...))
 	log.Info().Msg("ingestion complete")
+}
+
+// stopOn ends the process when a mode failed, so that its job shows as failed.
+func stopOn(err error) {
+	if err != nil {
+		log.Fatal().Err(err).Msg("ingestion stopped")
+	}
+}
+
+// idleModel lets batch work wait while somebody uses the chat or the search. Without the
+// cache nobody can say, and the work goes on.
+func idleModel(ctx context.Context, redisURL string) func(context.Context) {
+	rdb, err := store.NewRedisStore(ctx, redisURL)
+	if err != nil {
+		log.Warn().Err(err).Msg("no cache: batch work does not wait for the chat")
+		return nil
+	}
+	return func(ctx context.Context) {
+		if err := rdb.WaitForIdleModel(ctx); err != nil {
+			log.Warn().Err(err).Msg("could not wait for the chat")
+		}
+	}
 }
 
 // openPostgres is for the modes that need Postgres. The process ends with the mode, which
@@ -174,7 +201,7 @@ func runNotify(ctx context.Context, pg *store.PostgresStore, cfg *config.Config,
 
 // ── Full Movie Ingestion ───────────────────────────────────────────────────────
 
-func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, wikiClient *wikidata.Client, country string, minVotes int, minPopularity float64, limiter *rate.Limiter) {
+func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, wikiClient *wikidata.Client, country string, minVotes int, minPopularity float64, limiter *rate.Limiter, restart bool) error {
 	log.Info().Float64("min_popularity", minPopularity).Msg("fetching bulk movie ID export from TMDB")
 
 	ids, err := tmdbClient.GetBulkMovieIDs(ctx, minPopularity)
@@ -197,14 +224,12 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 
-	for _, id := range ids {
-		select {
-		case <-ctx.Done():
-			log.Warn().Msg("context cancelled, stopping")
-			wg.Wait()
-			return
-		default:
-		}
+	err = loadAll(ctx, repo, "movie", ids, restart, func(step []int) int {
+		failedBefore := errors.Load()
+		for _, id := range step {
+			if ctx.Err() != nil {
+				break
+			}
 
 		sem <- struct{}{}
 		wg.Add(1)
@@ -254,9 +279,13 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient
 				runQualityCheck(ctx, repo, "phase1-ingest", n)
 			}
 		}(id)
+		}
+		wg.Wait()
+		return int(errors.Load() - failedBefore)
+	})
+	if err != nil {
+		return err
 	}
-
-	wg.Wait()
 
 	// Final quality check after phase 1
 	runQualityCheck(ctx, repo, "phase1-final", processed.Load())
@@ -278,12 +307,12 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient
 	} else {
 		log.Info().Msg("graph prestige scores updated")
 	}
-
+	return nil
 }
 
 // ── Full TV Ingestion ──────────────────────────────────────────────────────────
 
-func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikidata.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, country string, minVotes int, minPopularity float64, limiter *rate.Limiter) {
+func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikidata.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, country string, minVotes int, minPopularity float64, limiter *rate.Limiter, restart bool) error {
 	log.Info().Float64("min_popularity", minPopularity).Msg("fetching bulk TV show ID export from TMDB")
 
 	ids, err := tmdbClient.GetBulkTVShowIDs(ctx, minPopularity)
@@ -304,13 +333,12 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
 
-	for _, id := range ids {
-		select {
-		case <-ctx.Done():
-			wg.Wait()
-			return
-		default:
-		}
+	err = loadAll(ctx, repo, "tv", ids, restart, func(step []int) int {
+		failedBefore := errors.Load()
+		for _, id := range step {
+			if ctx.Err() != nil {
+				break
+			}
 
 		sem <- struct{}{}
 		wg.Add(1)
@@ -351,9 +379,13 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 					Msg("TV ingestion progress")
 			}
 		}(id)
+		}
+		wg.Wait()
+		return int(errors.Load() - failedBefore)
+	})
+	if err != nil {
+		return err
 	}
-
-	wg.Wait()
 
 	log.Info().
 		Int64("processed", processed.Load()).
@@ -361,12 +393,12 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 		Int64("errors", errors.Load()).
 		Str("elapsed", time.Since(start).Round(time.Second).String()).
 		Msg("phase 1 complete — all TV shows stored in Neo4j")
-
+	return nil
 }
 
 // ── Delta Movie Ingestion ──────────────────────────────────────────────────────
 
-func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, wikiClient *wikidata.Client, country string, limiter *rate.Limiter) {
+func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, wikiClient *wikidata.Client, country string, limiter *rate.Limiter) error {
 	log.Info().Msg("fetching trending movies (delta)")
 
 	allIDs := make([]int, 0, 500)
@@ -394,7 +426,7 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClien
 		select {
 		case <-ctx.Done():
 			wg.Wait()
-			return
+			return ctx.Err()
 		default:
 		}
 
@@ -439,12 +471,12 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, enrichClien
 		Str("elapsed", time.Since(start).Round(time.Second).String()).
 		Msg("delta movie ingest complete — starting enrichment")
 
-	runEnrichOnly(ctx, enrichClient, repo)
+	return runEnrichOnly(ctx, enrichClient, repo)
 }
 
 // ── Delta TV Ingestion ─────────────────────────────────────────────────────────
 
-func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikidata.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, country string, limiter *rate.Limiter) {
+func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikidata.Client, enrichClient *enrichment.Client, repo *graph.MovieRepository, country string, limiter *rate.Limiter) error {
 	log.Info().Msg("fetching trending TV shows (delta)")
 
 	allIDs := make([]int, 0, 500)
@@ -472,7 +504,7 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 		select {
 		case <-ctx.Done():
 			wg.Wait()
-			return
+			return ctx.Err()
 		default:
 		}
 
@@ -511,7 +543,7 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 		Str("elapsed", time.Since(start).Round(time.Second).String()).
 		Msg("delta TV ingest complete — starting enrichment")
 
-	runEnrichOnlyTV(ctx, enrichClient, repo)
+	return runEnrichOnlyTV(ctx, enrichClient, repo)
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -698,99 +730,32 @@ func runWikidataInfluences(ctx context.Context, repo *graph.MovieRepository, wik
 
 // ── Enrich-Only Mode ───────────────────────────────────────────────────────────
 
-const enrichOnlyBatch = 30 // movies per Neo4j query
+const enrichOnlyBatch = 30 // titles per Neo4j query
 
-// runEnrichOnly iterates all Movie nodes without cinova_synopsis and enriches them.
-// Designed to run after full ingestion completes — enriches in popularity order
-// so the most-watched films get synopses first.
-func runEnrichOnly(ctx context.Context, enrichClient *enrichment.Client, repo *graph.MovieRepository) {
-	log.Info().Msg("starting enrich-only pass for movies without synopsis")
-
-	var (
-		total      int
-		consecutive int // consecutive failures (potential infinite-loop guard)
-		start      = time.Now()
-	)
-
-	for {
-		movies, err := repo.GetMoviesWithoutSynopsis(ctx, enrichOnlyBatch)
+// runEnrichOnly enriches the movies without cinova_synopsis, the most popular first.
+func runEnrichOnly(ctx context.Context, enrichClient *enrichment.Client, repo *graph.MovieRepository) error {
+	err := enrichAll(ctx, "movie", func(skip int) (int, int, error) {
+		movies, err := repo.GetMoviesWithoutSynopsis(ctx, skip, enrichOnlyBatch)
 		if err != nil {
-			log.Error().Err(err).Msg("GetMoviesWithoutSynopsis failed")
-			return
+			return 0, 0, err
 		}
-		if len(movies) == 0 {
-			break
-		}
-
-		if err := enrichClient.ProcessMovieBatch(ctx, movies, repo); err != nil {
-			consecutive++
-			log.Warn().Err(err).Int("consecutive_failures", consecutive).Msg("enrich-only movie batch failed")
-			if consecutive >= 10 {
-				log.Error().Msg("10 consecutive enrichment failures — aborting enrich-only pass")
-				return
-			}
-		} else {
-			consecutive = 0
-			total += len(movies)
-			log.Info().Int("enriched_so_far", total).Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("enrich-only progress")
-			if total%qualityEvery == 0 {
-				runQualityCheck(ctx, repo, "phase2-enrich", int64(total))
-			}
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-	}
-
-	// Final quality check after enrichment
-	runQualityCheck(ctx, repo, "phase2-final", int64(total))
-	log.Info().Int("total", total).Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("movie enrich-only complete")
+		stored, err := enrichClient.ProcessMovieBatch(ctx, movies, repo)
+		return len(movies), stored, err
+	})
+	runQualityCheck(ctx, repo, "phase2-final", 0)
+	return err
 }
 
 // runEnrichOnlyTV is the TV show counterpart of runEnrichOnly.
-func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo *graph.MovieRepository) {
-	log.Info().Msg("starting enrich-only pass for TV shows without synopsis")
-
-	var (
-		total      int
-		consecutive int
-		start      = time.Now()
-	)
-
-	for {
-		shows, err := repo.GetTVShowsWithoutSynopsis(ctx, enrichOnlyBatch)
+func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo *graph.MovieRepository) error {
+	return enrichAll(ctx, "tv", func(skip int) (int, int, error) {
+		shows, err := repo.GetTVShowsWithoutSynopsis(ctx, skip, enrichOnlyBatch)
 		if err != nil {
-			log.Error().Err(err).Msg("GetTVShowsWithoutSynopsis failed")
-			return
+			return 0, 0, err
 		}
-		if len(shows) == 0 {
-			break
-		}
-
-		if err := enrichClient.ProcessTVBatch(ctx, shows, repo); err != nil {
-			consecutive++
-			log.Warn().Err(err).Int("consecutive_failures", consecutive).Msg("enrich-only TV batch failed")
-			if consecutive >= 10 {
-				log.Error().Msg("10 consecutive TV enrichment failures — aborting")
-				return
-			}
-		} else {
-			consecutive = 0
-			total += len(shows)
-			log.Info().Int("enriched_so_far", total).Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("TV enrich-only progress")
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-	}
-
-	log.Info().Int("total", total).Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("TV enrich-only complete")
+		stored, err := enrichClient.ProcessTVBatch(ctx, shows, repo)
+		return len(shows), stored, err
+	})
 }
 
 // runPlotRecovery fetches Wikipedia plot summaries for Movie nodes that have a

@@ -1262,16 +1262,18 @@ func (r *MovieRepository) UpdateNodeScore(ctx context.Context, label string, tmd
 }
 
 // GetMoviesWithoutSynopsis returns up to limit Movie nodes that lack a cinova_synopsis,
-// have a non-empty overview (so they can be enriched), ordered by popularity desc.
-func (r *MovieRepository) GetMoviesWithoutSynopsis(ctx context.Context, limit int) ([]models.Movie, error) {
+// have a non-empty overview (so they can be enriched), ordered by popularity desc. The
+// order is stable, so skip leaves out those that were tried already.
+func (r *MovieRepository) GetMoviesWithoutSynopsis(ctx context.Context, skip, limit int) ([]models.Movie, error) {
 	records, err := r.driver.RunQuery(ctx, `
 		MATCH (m:Movie)
 		WHERE (m.cinova_synopsis IS NULL OR m.cinova_synopsis = '')
 		  AND m.overview IS NOT NULL AND m.overview <> ''
 		RETURN m
-		ORDER BY m.popularity DESC
+		ORDER BY m.popularity DESC, m.tmdb_id
+		SKIP $skip
 		LIMIT $limit
-	`, map[string]interface{}{"limit": limit})
+	`, map[string]interface{}{"skip": skip, "limit": limit})
 	if err != nil {
 		return nil, fmt.Errorf("GetMoviesWithoutSynopsis: %w", err)
 	}
@@ -1625,16 +1627,18 @@ func (r *MovieRepository) UpdateMoviePlotSummary(ctx context.Context, tmdbID int
 	})
 }
 
-// GetTVShowsWithoutSynopsis returns up to limit TVShow nodes that lack a cinova_synopsis.
-func (r *MovieRepository) GetTVShowsWithoutSynopsis(ctx context.Context, limit int) ([]models.TVShow, error) {
+// GetTVShowsWithoutSynopsis returns up to limit TVShow nodes that lack a cinova_synopsis. The
+// order is stable, so skip leaves out those that were tried already.
+func (r *MovieRepository) GetTVShowsWithoutSynopsis(ctx context.Context, skip, limit int) ([]models.TVShow, error) {
 	records, err := r.driver.RunQuery(ctx, `
 		MATCH (s:TVShow)
 		WHERE (s.cinova_synopsis IS NULL OR s.cinova_synopsis = '')
 		  AND s.overview IS NOT NULL AND s.overview <> ''
 		RETURN s
-		ORDER BY s.popularity DESC
+		ORDER BY s.popularity DESC, s.tmdb_id
+		SKIP $skip
 		LIMIT $limit
-	`, map[string]interface{}{"limit": limit})
+	`, map[string]interface{}{"skip": skip, "limit": limit})
 	if err != nil {
 		return nil, fmt.Errorf("GetTVShowsWithoutSynopsis: %w", err)
 	}

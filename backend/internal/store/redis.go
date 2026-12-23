@@ -171,6 +171,35 @@ func (r *RedisStore) Set(ctx context.Context, key, value string, ttl time.Durati
 	return r.client.Set(ctx, key, value, ttl).Err()
 }
 
+// ---- Model in use ----
+
+const (
+	modelInUseKey = "cinova:model:in-use"
+
+	// modelInUseTTL covers a long chat answer and the time to read it and ask again.
+	modelInUseTTL = 2 * time.Minute
+)
+
+// MarkModelInUse tells the batch jobs that somebody is chatting or searching.
+func (r *RedisStore) MarkModelInUse(ctx context.Context) error {
+	return r.client.Set(ctx, modelInUseKey, "1", modelInUseTTL).Err()
+}
+
+// WaitForIdleModel returns once nobody has used the chat or the search for a while.
+func (r *RedisStore) WaitForIdleModel(ctx context.Context) error {
+	for {
+		ttl, err := r.client.PTTL(ctx, modelInUseKey).Result()
+		if err != nil || ttl <= 0 {
+			return err
+		}
+		select {
+		case <-time.After(ttl):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
 // ---- Helpers ----
 
 func searchCacheKey(query, country string) string {

@@ -26,7 +26,7 @@ go run ./cmd/api
 go run ./cmd/ingestion --mode=delta --country=US
 
 # Run a full bulk ingestion (first-time setup, takes several hours)
-go run ./cmd/ingestion --mode=bulk --country=US
+go run ./cmd/ingestion --mode=full --country=US
 ```
 
 Required env vars are documented in `backend/.env.example`. Secrets policy is in [SECURITY.md](SECURITY.md).
@@ -67,7 +67,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Neo4j |
+| `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres, Neo4j and Valkey |
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
@@ -119,6 +119,7 @@ All settings are environment variables (`backend/internal/config/config.go`). A 
 | `DATABASE_BINDING_DIR` | Instead of `DATABASE_URL`: a folder with the files `host`, `port`, `database`, `username`, `password`, `sslmode` and, if needed, `ca.crt` |
 | `REDIS_URL`, `REDIS_PASSWORD_FILE` | Address of the cache, and the file with its password |
 | `AXON_CHAT_MODEL`, `AXON_SEARCH_MODEL`, `AXON_ENRICHMENT_MODEL` | Model names, as the gateway in `AXON_URL` knows them. `AXON_MODEL` was never used and is gone |
+| `AXON_MAX_CALLS` | How many model calls one process runs at once, 4 by default. The gateway is shared: with more than one API pod the limit counts per pod. The ingestion program always runs one |
 | `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` | The namespace is `default` if not set |
 
 Files are read once, at the start. After a password changes, restart the service. The ingestion worker answers `/healthz` and `/readyz` on `PORT` (8080), like the API.
@@ -175,8 +176,8 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Mode | Command | When |
 |---|---|---|
 | Delta | `go run ./cmd/ingestion --mode=delta --country=<ISO>` | Daily CronJob — syncs recent TMDB changes |
-| Bulk | `go run ./cmd/ingestion --mode=bulk --country=<ISO>` | First-time setup; takes hours |
-| Enrichment | `--mode=enrich` | Nightly CronJob — themes/moods via Axon |
+| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. A run that was cut off goes on where it stopped if it began less than 6 days ago, `--restart` loads everything again. Stops with an error when more than half of 500 titles in a row fail |
+| Enrichment | `--mode=enrich-only` | Nightly CronJob — themes/moods via Axon. Tries each title once per run, one call at a time, and waits while somebody uses the chat or the search. Stops with an error after three failed batches in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
 | Copy of the user data | `--mode=copy-users` | Daily 01:00 UTC. Copies ratings, watchlists, dismissals and scoring profiles from Neo4j to Postgres (`user_copies`, `user_copy_records`). A copy is kept for 14 days, also after somebody's data was deleted. The job fails when the graph has less than half of the records of an earlier copy |

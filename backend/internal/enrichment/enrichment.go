@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -46,12 +47,12 @@ type Client struct {
 }
 
 // NewClient creates an enrichment Client.
-func NewClient(axonURL, axonAPIKey, model string) *Client {
+func NewClient(axonURL, axonAPIKey, model string, models http.RoundTripper) *Client {
 	return &Client{
 		axonURL:    axonURL,
 		axonAPIKey: axonAPIKey,
 		model:      model,
-		httpClient: &http.Client{Timeout: axonBatchTimeout},
+		httpClient: &http.Client{Timeout: axonBatchTimeout, Transport: models},
 	}
 }
 
@@ -120,32 +121,14 @@ type batchInput struct {
 	PlotSummary string   `json:"plot_summary,omitempty"`
 }
 
-// ProcessMovieBatch enriches a batch of movies with AI-extracted themes and moods,
-// then upserts Theme/Mood nodes and relationships into Neo4j.
-func (c *Client) ProcessMovieBatch(ctx context.Context, movies []models.Movie, repo *graph.MovieRepository) error {
-	for i := 0; i < len(movies); i += batchSize {
-		end := i + batchSize
-		if end > len(movies) {
-			end = len(movies)
-		}
-		sub := movies[i:end]
-
-		if err := c.enrichBatch(ctx, sub, repo, "movie"); err != nil {
-			log.Warn().Err(err).Int("offset", i).Msg("batch enrichment failed, continuing")
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-	}
-	return nil
+// ProcessMovieBatch enriches movies with AI-extracted themes, moods and texts and stores
+// them in the graph. It returns how many of them have a synopsis now.
+func (c *Client) ProcessMovieBatch(ctx context.Context, movies []models.Movie, repo *graph.MovieRepository) (int, error) {
+	return c.enrichAll(ctx, movies, repo, "movie")
 }
 
-// ProcessTVBatch enriches a batch of TV shows with AI-extracted themes and moods.
-func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo *graph.MovieRepository) error {
-	// Convert TVShow to Movie-like structs for unified enrichment
+// ProcessTVBatch is ProcessMovieBatch for TV shows.
+func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo *graph.MovieRepository) (int, error) {
 	movies := make([]models.Movie, 0, len(shows))
 	for _, s := range shows {
 		movies = append(movies, models.Movie{
@@ -157,34 +140,41 @@ func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo
 			PlotSummary: s.PlotSummary,
 		})
 	}
-	for i := 0; i < len(movies); i += batchSize {
-		end := i + batchSize
-		if end > len(movies) {
-			end = len(movies)
-		}
-		sub := movies[i:end]
-
-		if err := c.enrichBatch(ctx, sub, repo, "tvshow"); err != nil {
-			log.Warn().Err(err).Int("offset", i).Msg("tv batch enrichment failed, continuing")
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		default:
-		}
-	}
-	return nil
+	return c.enrichAll(ctx, movies, repo, "tvshow")
 }
 
-// enrichBatch sends one batch of up to batchSize items to Axon and upserts results.
-func (c *Client) enrichBatch(ctx context.Context, movies []models.Movie, repo *graph.MovieRepository, mediaType string) error {
+// enrichAll goes on after a failed batch: an answer that is no JSON says nothing about the next.
+func (c *Client) enrichAll(ctx context.Context, movies []models.Movie, repo graphWriter, mediaType string) (int, error) {
+	stored := 0
+	var errs []error
+	for i := 0; i < len(movies) && ctx.Err() == nil; i += batchSize {
+		n, err := c.enrichBatch(ctx, movies[i:min(i+batchSize, len(movies))], repo, mediaType)
+		stored += n
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return stored, errors.Join(append(errs, ctx.Err())...)
+}
+
+type graphWriter interface {
+	UpsertTheme(ctx context.Context, tmdbID int, name string, score float64, mediaType string) error
+	UpsertMood(ctx context.Context, tmdbID int, name string, score float64, mediaType string) error
+	UpdateMovieEnrichmentText(ctx context.Context, tmdbID int64, cinovaSynopsis, cinovaEditorial string) error
+	UpdateTVShowEnrichmentText(ctx context.Context, tmdbID int64, cinovaSynopsis, cinovaEditorial string) error
+}
+
+// enrichBatch sends one batch of up to batchSize items to Axon and upserts results. It
+// returns how many titles got a synopsis.
+func (c *Client) enrichBatch(ctx context.Context, movies []models.Movie, repo graphWriter, mediaType string) (int, error) {
 	// Build input — skip movies with no overview
 	inputs := make([]batchInput, 0, len(movies))
+	open := map[int64]bool{}
 	for _, m := range movies {
 		if m.Overview == "" {
 			continue
 		}
+		open[m.TMDBID] = true
 		kwNames := make([]string, 0, len(m.Keywords))
 		for _, kw := range m.Keywords {
 			kwNames = append(kwNames, kw.Name)
@@ -199,27 +189,32 @@ func (c *Client) enrichBatch(ctx context.Context, movies []models.Movie, repo *g
 		})
 	}
 	if len(inputs) == 0 {
-		return nil
+		return 0, nil
 	}
 
 	inputJSON, err := json.Marshal(inputs)
 	if err != nil {
-		return fmt.Errorf("marshal batch input: %w", err)
+		return 0, fmt.Errorf("marshal batch input: %w", err)
 	}
 
 	userContent := fmt.Sprintf("Enrich these %d items:\n%s", len(inputs), string(inputJSON))
 
 	results, err := c.callChatCompletions(ctx, enrichmentSystemPrompt, userContent, 12000)
 	if err != nil {
-		return fmt.Errorf("chat completions: %w", err)
+		return 0, fmt.Errorf("chat completions: %w", err)
 	}
 
 	items, err := parseEnrichResponse(results)
 	if err != nil {
-		return fmt.Errorf("parse enrichment response: %w (raw: %.200s)", err, results)
+		return 0, fmt.Errorf("parse enrichment response: %w (raw: %.200s)", err, results)
 	}
 
+	stored := 0
 	for _, item := range items {
+		if !open[item.TMDBID] {
+			continue // the model answered about a title we did not ask for, or twice
+		}
+		delete(open, item.TMDBID)
 		for _, t := range item.Themes {
 			if name := t.text(); name != "" {
 				if err := repo.UpsertTheme(ctx, int(item.TMDBID), name, t.Score, mediaType); err != nil {
@@ -235,20 +230,20 @@ func (c *Client) enrichBatch(ctx context.Context, movies []models.Movie, repo *g
 			}
 		}
 		if item.CinovaSynopsis != "" || item.CinovaEditorial != "" {
-			if mediaType == "movie" {
-				if err := repo.UpdateMovieEnrichmentText(ctx, item.TMDBID, item.CinovaSynopsis, item.CinovaEditorial); err != nil {
-					log.Warn().Err(err).Int64("tmdb_id", item.TMDBID).Msg("update movie enrichment text failed")
-				}
-			} else {
-				if err := repo.UpdateTVShowEnrichmentText(ctx, item.TMDBID, item.CinovaSynopsis, item.CinovaEditorial); err != nil {
-					log.Warn().Err(err).Int64("tmdb_id", item.TMDBID).Msg("update tvshow enrichment text failed")
-				}
+			update := repo.UpdateMovieEnrichmentText
+			if mediaType != "movie" {
+				update = repo.UpdateTVShowEnrichmentText
+			}
+			if err := update(ctx, item.TMDBID, item.CinovaSynopsis, item.CinovaEditorial); err != nil {
+				log.Warn().Err(err).Str("media_type", mediaType).Int64("tmdb_id", item.TMDBID).Msg("update enrichment text failed")
+			} else if item.CinovaSynopsis != "" {
+				stored++
 			}
 		}
 	}
 
 	log.Debug().Int("batch_size", len(inputs)).Int("enriched", len(items)).Msg("batch enriched")
-	return nil
+	return stored, nil
 }
 
 // parseEnrichResponse handles both {"results":[...]} and bare [...] array responses,

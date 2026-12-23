@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/auth"
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/chat"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
@@ -85,10 +86,15 @@ func main() {
 	videoInfoHandler := handlers.NewVideoInfoHandler(cfg.YouTubeAPIKey)
 
 	// Search
-	searchHandler := search.NewHandler(neo, rdb, cfg)
+	modelCalls := axon.NewTransport(cfg.AxonMaxCalls, func(ctx context.Context) {
+		if err := rdb.MarkModelInUse(ctx); err != nil {
+			log.Warn().Err(err).Msg("batch jobs cannot see that the model is in use")
+		}
+	})
+	searchHandler := search.NewHandler(neo, rdb, cfg, modelCalls)
 
 	// Chat service
-	chatSvc := chat.New(movieRepo, pg, cfg)
+	chatSvc := chat.New(movieRepo, pg, cfg, modelCalls)
 
 	// Langflow client (optional — preferred runtime when LANGFLOW_URL + LANGFLOW_FLOW_ID are set)
 	var langflowClient *langflow.Client

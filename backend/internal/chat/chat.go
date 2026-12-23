@@ -216,12 +216,12 @@ type Service struct {
 }
 
 // New creates a new chat Service.
-func New(repo *graph.MovieRepository, pg *store.PostgresStore, cfg *config.Config) *Service {
+func New(repo *graph.MovieRepository, pg *store.PostgresStore, cfg *config.Config, models http.RoundTripper) *Service {
 	return &Service{
 		repo:   repo,
 		pg:     pg,
 		cfg:    cfg,
-		client: &http.Client{Timeout: recommendTimeout},
+		client: &http.Client{Timeout: recommendTimeout, Transport: models},
 		tracer: langfuse.NewClient(cfg.LangfuseURL, cfg.LangfusePublicKey, cfg.LangfuseSecretKey),
 	}
 }
@@ -837,7 +837,7 @@ func (s *Service) streamAxonToSSE(
 	}
 
 	// No global timeout on streaming client — context controls it
-	streamClient := &http.Client{}
+	streamClient := &http.Client{Transport: s.client.Transport}
 	resp, err := streamClient.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("axon stream http: %w", err)

@@ -32,6 +32,8 @@ type Config struct {
 	AxonURL    string
 	AxonAPIKey string
 
+	// AxonMaxCalls is how many model calls one process runs at once
+	AxonMaxCalls int
 	// Models, by the names that the gateway in AxonURL knows
 	ChatModel       string
 	SearchModel     string
@@ -73,6 +75,7 @@ func Load() (*Config, error) {
 		TMDBAPIKey:        e.get("TMDB_API_KEY"), // optional at startup; required only for ingestion
 		AxonURL:           e.required("AXON_URL"),
 		AxonAPIKey:        e.get("AXON_API_KEY"),
+		AxonMaxCalls:      getEnvInt("AXON_MAX_CALLS", 4),
 		ChatModel:         getEnv("AXON_CHAT_MODEL", "claude-haiku-4-5-20251001"),
 		SearchModel:       getEnv("AXON_SEARCH_MODEL", "claude-sonnet-4-6"),
 		EnrichmentModel:   getEnv("AXON_ENRICHMENT_MODEL", "claude-sonnet-4-6"),
