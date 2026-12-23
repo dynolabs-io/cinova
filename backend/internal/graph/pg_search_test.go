@@ -138,6 +138,7 @@ func TestSearch(t *testing.T) {
 			"from a year":              {SearchFilter{MinYear: 2001}, []string{expanse, oceans}},
 			"until a year":             {SearchFilter{MaxYear: 1995}, []string{heat, istanbul}},
 			"rating":                   {SearchFilter{MinRating: 7.5}, []string{heat, expanse}},
+			"exactly that rating":      {SearchFilter{MinRating: 7.9}, []string{heat, expanse}},
 			"runtime":                  {SearchFilter{MaxRuntime: 117}, []string{oceans, alien}},
 			"very long":                {SearchFilter{MaxRuntime: 1 << 40}, []string{heat, oceans, alien}},
 			"everything together": {SearchFilter{
@@ -156,6 +157,23 @@ func TestSearch(t *testing.T) {
 		got, err = r.SearchTitles(ctx, SearchFilter{}, "US", 2)
 		must(t, err)
 		want(t, "the best two", namesOf(got), []string{heat, expanse})
+	})
+}
+
+func TestFirstAndLastDayOfAYear(t *testing.T) {
+	d := testData{movies: []models.Movie{
+		{TMDBID: 1, Title: "the day before", ReleaseDate: "1979-12-31", CinovaScore: 40}, {TMDBID: 2, Title: "first day", ReleaseDate: "1980-01-01", CinovaScore: 30},
+		{TMDBID: 3, Title: "last day", ReleaseDate: "1980-12-31", CinovaScore: 20}, {TMDBID: 4, Title: "the day after", ReleaseDate: "1981-01-01", CinovaScore: 10},
+	}}
+	forBoth(t, d, func(t *testing.T, ctx context.Context, r searchRepo) {
+		found, err := r.SearchTitles(ctx, SearchFilter{MinYear: 1980, MaxYear: 1980}, "US", 20)
+		must(t, err)
+		want(t, "search", namesOf(found), []string{"first day", "last day"})
+		candidates, err := r.GetChatCandidates(ctx, ChatFilters{MinYear: 1980, MaxYear: 1980}, "US")
+		must(t, err)
+		films := filmsOf(candidates)
+		slices.Sort(films) // Neo4j returns them in any order
+		want(t, "chat", films, []string{"first day", "last day"})
 	})
 }
 
