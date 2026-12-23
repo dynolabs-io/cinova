@@ -195,9 +195,9 @@ func (h *InteractionHandler) GetWatchlist(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	ownerID, ownerType := ownerInfo(r)
+	ownerID, _ := ownerInfo(r)
 
-	movies, err := h.repo.GetWatchlist(r.Context(), ownerID, ownerType)
+	movies, err := h.repo.GetWatchlist(r.Context(), ownerID)
 	if err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Msg("GetWatchlist")
 		writeError(w, "internal_error", "failed to fetch watchlist", http.StatusInternalServerError)

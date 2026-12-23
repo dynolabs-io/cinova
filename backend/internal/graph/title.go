@@ -13,18 +13,18 @@ import (
 // The lists on the page of the title t. titleTags and titlePeople still need the kind or the role.
 const (
 	titleTags = `(
-		SELECT jsonb_agg(jsonb_build_object('name', g.name, 'score', x.score) ORDER BY x.score DESC, g.name)
-		FROM title_tags x JOIN tags g ON g.id = x.tag_id
-		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND g.kind = `
+		SELECT jsonb_agg(jsonb_build_object('name', n.name, 'score', x.score) ORDER BY x.score DESC, n.name)
+		FROM ` + tagsOfTitle + `
+		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND n.kind = `
 	titleThemes = titleTags + `'theme')`
 	titleMoods  = titleTags + `'mood')`
 
 	titlePeople = `(
-		SELECT jsonb_agg(jsonb_build_object('tmdb_id', p.tmdb_id, 'name', p.name, 'profile_path', p.profile_path,
+		SELECT jsonb_agg(jsonb_build_object('tmdb_id', n.tmdb_id, 'name', n.name, 'profile_path', n.profile_path,
 		                                    'role', x.character, 'order', x.billing,
 		                                    'job', CASE x.role WHEN 'director' THEN 'Director' ELSE '' END)
-		                 ORDER BY x.billing, p.tmdb_id)
-		FROM title_people x JOIN people p ON p.tmdb_id = x.person_id
+		                 ORDER BY x.billing, n.tmdb_id)
+		FROM ` + peopleOfTitle + `
 		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND x.role = `
 	titleCast      = titlePeople + `'cast')`
 	titleDirectors = titlePeople + `'director')`
@@ -76,19 +76,15 @@ func (r *Repository) GetTVShow(ctx context.Context, tmdbID int) (*models.TVShow,
 // GetStreamingProviders returns where a title can be seen in a country. A provider that offers it
 // in several ways is there once, with the best of them.
 func (r *Repository) GetStreamingProviders(ctx context.Context, tmdbID int, mediaType string, country string) ([]models.Provider, error) {
-	rows, err := r.pool.Query(ctx, `
+	rows, _ := r.pool.Query(ctx, `
 		SELECT DISTINCT ON (p.display_priority, p.provider_id)
 		       p.provider_id, p.name, p.logo_path, x.type, x.country
 		FROM title_providers x JOIN providers p ON p.provider_id = x.provider_id
 		WHERE x.media_type = $1 AND x.tmdb_id = $2 AND x.country = $3
 		ORDER BY p.display_priority, p.provider_id, array_position(ARRAY['flatrate', 'free', 'rent', 'buy'], x.type)`,
 		mediaType, tmdbID, clean(country))
-	if err != nil {
-		return nil, fmt.Errorf("GetStreamingProviders query: %w", err)
-	}
-	providers, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (p models.Provider, err error) {
-		err = row.Scan(&p.ProviderID, &p.ProviderName, &p.LogoPath, &p.Type, &p.Country)
-		return p, err
+	providers, err := collect(rows, func(p *models.Provider) []any {
+		return []any{&p.ProviderID, &p.ProviderName, &p.LogoPath, &p.Type, &p.Country}
 	})
 	if err != nil {
 		return nil, fmt.Errorf("GetStreamingProviders query: %w", err)
@@ -132,17 +128,13 @@ func (r *Repository) GetAwardWinners(ctx context.Context, wikidataID string) (*m
 		return nil, fmt.Errorf("GetAwardWinners query: %w", err)
 	}
 
-	rows, err := r.pool.Query(ctx, `
+	rows, _ := r.pool.Query(ctx, `
 		SELECT `+movieColumns+`, x.year, x.recipient_name, x.is_nomination
 		FROM title_awards x JOIN titles t ON t.media_type = x.media_type AND t.tmdb_id = x.tmdb_id
 		WHERE x.award_id = $1 AND x.media_type = 'movie'
 		ORDER BY x.year DESC, t.title, t.tmdb_id`, wikidataID)
-	if err != nil {
-		return nil, fmt.Errorf("GetAwardWinners films: %w", err)
-	}
-	winners, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (w models.AwardWinner, err error) {
-		err = row.Scan(append(movieFields(&w.Movie), &w.AwardYear, &w.RecipientName, &w.IsNomination)...)
-		return w, err
+	winners, err := collect(rows, func(w *models.AwardWinner) []any {
+		return append(movieFields(&w.Movie), &w.AwardYear, &w.RecipientName, &w.IsNomination)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("GetAwardWinners films: %w", err)

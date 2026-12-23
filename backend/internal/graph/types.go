@@ -29,7 +29,6 @@ type ChatFilters struct {
 	MinYear    int
 	MaxYear    int
 	MinScore   float64
-	ExcludeIDs []int64
 }
 
 // UserChatContext holds personalisation data injected into the chat prompt.

@@ -223,9 +223,8 @@ func TestChatCandidates(t *testing.T) {
 		want   []string
 	}{
 		"nothing asked, films only":  {ChatFilters{}, []string{heat, oceans, alien, istanbul, undated}},
-		"empty lists":                {ChatFilters{Genres: []string{}, Themes: []string{}, Moods: []string{}, Providers: []string{}, Directors: []string{}, Actors: []string{}, ExcludeIDs: []int64{}}, []string{heat, oceans, alien, istanbul, undated}},
+		"empty lists":                {ChatFilters{Genres: []string{}, Themes: []string{}, Moods: []string{}, Providers: []string{}, Directors: []string{}, Actors: []string{}}, []string{heat, oceans, alien, istanbul, undated}},
 		"score":                      {ChatFilters{MinScore: 80}, []string{heat, oceans}},
-		"without some":               {ChatFilters{ExcludeIDs: []int64{1, 4}}, []string{oceans, alien, istanbul}},
 		"any of the genres":          {ChatFilters{Genres: []string{"Crime", "Science Fiction"}}, []string{heat, oceans, alien}},
 		"genre in its own letters":   {ChatFilters{Genres: []string{"crime", "Crim"}}, []string{}},
 		"any of the themes":          {ChatFilters{Themes: []string{"HEIS", "rogue"}}, []string{heat, alien}},
@@ -254,7 +253,7 @@ func TestChatCandidates(t *testing.T) {
 		"year of two digits":         {ChatFilters{MaxYear: 95}, []string{heat, oceans, alien, istanbul, undated}},
 		"everything together": {ChatFilters{
 			Genres: []string{"Crime"}, Themes: []string{"heist"}, Moods: []string{"tense"}, Providers: []string{"netflix"}, Directors: []string{"mann"},
-			Actors: []string{"pacino"}, Language: "en", MaxRuntime: 180, MinYear: 1990, MaxYear: 1999, MinScore: 50, ExcludeIDs: []int64{2},
+			Actors: []string{"pacino"}, Language: "en", MaxRuntime: 180, MinYear: 1990, MaxYear: 1999, MinScore: 50,
 		}, []string{heat}},
 	} {
 		got, err := r.GetChatCandidates(ctx, tc.filter, "US")
@@ -311,7 +310,7 @@ func TestHostileTexts(t *testing.T) {
 		candidates, err := r.GetChatCandidates(ctx, ChatFilters{Providers: []string{"netflix"}}, s)
 		must(t, err)
 		want(t, "chat in the country "+s, filmsOf(candidates), []string{})
-		uc, err := r.GetUserChatContext(ctx, "x"+s[1:], "User")
+		uc, err := r.GetUserChatContext(ctx, "x"+s[1:])
 		must(t, err)
 		want(t, "themes of nobody", len(uc.TopThemes)+len(uc.SavedTitles), 0)
 	}
@@ -388,19 +387,19 @@ func TestUserChatContext(t *testing.T) {
 		},
 	}
 	r, ctx := postgresWith(t, d), context.Background()
-	contextOf := func(ownerID, ownerType string) *UserChatContext {
+	contextOf := func(ownerID string) *UserChatContext {
 		t.Helper()
-		uc, err := r.GetUserChatContext(ctx, ownerID, ownerType)
+		uc, err := r.GetUserChatContext(ctx, ownerID)
 		must(t, err)
 		return uc
 	}
-	want(t, "account", *contextOf("ann", "User"), UserChatContext{
+	want(t, "account", *contextOf("ann"), UserChatContext{
 		TopThemes:   []string{"six", "five", "four", "three", "two"},
 		SavedTitles: []string{"film 7", "film 9", "film 5", "film 4", "film 6"},
 	})
-	want(t, "session", *contextOf("phone", "Session"), UserChatContext{TopThemes: []string{"twice", "once"}, SavedTitles: []string{"film 8"}})
+	want(t, "session", *contextOf("phone"), UserChatContext{TopThemes: []string{"twice", "once"}, SavedTitles: []string{"film 8"}})
 	for _, id := range []string{"idle", "nobody", ""} {
-		uc := contextOf(id, "User")
+		uc := contextOf(id)
 		want(t, "without an action: "+id, len(uc.TopThemes)+len(uc.SavedTitles), 0)
 	}
 
@@ -409,7 +408,7 @@ func TestUserChatContext(t *testing.T) {
 		{ownerType: "User", ownerID: "ann", kind: "SAVED", mediaType: "movie", tmdbID: 2, at: testsBegan},
 		{ownerType: "User", ownerID: "ann", kind: "SAVED", mediaType: "movie", tmdbID: 1, at: testsBegan},
 	}})
-	uc, err := r.GetUserChatContext(ctx, "ann", "User")
+	uc, err := r.GetUserChatContext(ctx, "ann")
 	must(t, err)
 	want(t, "ties", *uc, UserChatContext{TopThemes: []string{"C", "a", "b"}, SavedTitles: []string{"film 1", "film 2"}})
 }
@@ -420,7 +419,7 @@ func TestFailedSearchIsAnError(t *testing.T) {
 	cancel()
 	_, search := r.SearchTitles(ctx, SearchFilter{}, "US", 20)
 	_, chat := r.GetChatCandidates(ctx, ChatFilters{}, "US")
-	_, user := r.GetUserChatContext(ctx, "ann", "User")
+	_, user := r.GetUserChatContext(ctx, "ann")
 	for _, err := range []error{search, chat, user} {
 		want(t, fmt.Sprint(err), errors.Is(err, context.Canceled), true)
 	}

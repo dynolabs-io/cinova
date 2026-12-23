@@ -20,6 +20,16 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool}
 }
 
+// What a title is linked to by x. The other table is always n.
+const (
+	genresOfTitle    = `title_genres x JOIN genres n ON n.id = x.genre_id`
+	tagsOfTitle      = `title_tags x JOIN tags n ON n.id = x.tag_id`
+	themesOfTitle    = tagsOfTitle + ` AND n.kind = 'theme'`
+	moodsOfTitle     = tagsOfTitle + ` AND n.kind = 'mood'`
+	peopleOfTitle    = `title_people x JOIN people n ON n.tmdb_id = x.person_id`
+	providersOfTitle = `title_providers x JOIN providers n ON n.provider_id = x.provider_id AND x.country = $1`
+)
+
 // The pieces that several queries share. In all of them t is a row of titles, and $1 is the
 // country where one is needed.
 const (
@@ -41,17 +51,20 @@ const (
 
 	// titleGenres is a []models.Genre.
 	titleGenres = `(
-		SELECT jsonb_agg(jsonb_build_object('id', g.id, 'name', g.name) ORDER BY g.name, g.id)
-		FROM title_genres x JOIN genres g ON g.id = x.genre_id
+		SELECT jsonb_agg(jsonb_build_object('id', n.id, 'name', n.name) ORDER BY n.name, n.id)
+		FROM ` + genresOfTitle + `
 		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id)`
 
+	// providerList begins a query that makes one []models.Provider of its rows.
+	providerList = `
+		SELECT jsonb_agg(jsonb_build_object('provider_id', n.provider_id, 'provider_name', n.name,
+		                                    'logo_path', n.logo_path, 'type', x.type)
+		                 ORDER BY n.display_priority, n.provider_id, x.type)`
+
 	// titleProviders is a []models.Provider: those in the country $1.
-	titleProviders = `(
-		SELECT jsonb_agg(jsonb_build_object('provider_id', p.provider_id, 'provider_name', p.name,
-		                                    'logo_path', p.logo_path, 'type', x.type)
-		                 ORDER BY p.display_priority, p.provider_id, x.type)
-		FROM title_providers x JOIN providers p USING (provider_id)
-		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND x.country = $1)`
+	titleProviders = `(` + providerList + `
+		FROM ` + providersOfTitle + `
+		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id)`
 
 	// A list query first chooses its page and then reads the details of these titles only:
 	//
@@ -104,16 +117,18 @@ func pageFields(m *models.Movie) []any {
 	return append(movieFields(m), &m.Genres, &m.Providers)
 }
 
+// collect reads all rows of a query, also its error. fields tells where the columns of a row go.
+func collect[T any](rows pgx.Rows, fields func(*T) []any) ([]T, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (v T, err error) {
+		err = row.Scan(fields(&v)...)
+		return v, err
+	})
+}
+
 // queryMovies runs a list query that ends in pageTail.
 func (r *Repository) queryMovies(ctx context.Context, sql string, args ...any) ([]models.Movie, error) {
-	rows, err := r.pool.Query(ctx, sql, args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (m models.Movie, err error) {
-		err = row.Scan(pageFields(&m)...)
-		return m, err
-	})
+	rows, _ := r.pool.Query(ctx, sql, args...)
+	return collect(rows, pageFields)
 }
 
 // checkMediaType returns an error for everything but "movie" and "tv". A statement that selects

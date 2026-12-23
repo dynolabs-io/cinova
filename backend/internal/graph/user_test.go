@@ -115,18 +115,18 @@ func TestWatchlist(t *testing.T) {
 	expected := []models.Movie{wantFilm, {TMDBID: 1, MediaType: "tv", Title: bareShow.Name}, wantShow, wantBare}
 
 	r, ctx := postgresWith(t, d), context.Background()
-	watchlist := func(owner, ownerType string) []models.Movie {
+	watchlist := func(owner string) []models.Movie {
 		t.Helper()
-		got, err := r.GetWatchlist(ctx, owner, ownerType)
+		got, err := r.GetWatchlist(ctx, owner)
 		must(t, err)
 		return got
 	}
-	want(t, "watchlist", asJSON(t, watchlist("ann", "User")), asJSON(t, expected))
-	want(t, "watchlist of a session", titles(watchlist("phone", "Session")), []string{"Undated"})
-	want(t, "empty watchlist", watchlist("idle", "User"), []models.Movie{})
+	want(t, "watchlist", asJSON(t, watchlist("ann")), asJSON(t, expected))
+	want(t, "watchlist of a session", titles(watchlist("phone")), []string{"Undated"})
+	want(t, "empty watchlist", watchlist("idle"), []models.Movie{})
 
 	must(t, r.SaveTitle(ctx, "ann", "User", 1, "movie"))
-	want(t, "saved again", titles(watchlist("ann", "User")), []string{"Ronin", "Heat", "Undated", "The Expanse"})
+	want(t, "saved again", titles(watchlist("ann")), []string{"Ronin", "Heat", "Undated", "The Expanse"})
 }
 
 func TestSavedMovies(t *testing.T) {
@@ -141,9 +141,9 @@ func TestSavedMovies(t *testing.T) {
 		{ownerType: "Session", ownerID: "phone", kind: "SAVED", mediaType: "movie", tmdbID: 949},
 	}
 	r, ctx := postgresWith(t, d), context.Background()
-	saved := func(ownerType string, owners ...string) []string {
+	saved := func(owners ...string) []string {
 		t.Helper()
-		byOwner, err := r.GetSavedMovies(ctx, ownerType, owners)
+		byOwner, err := r.GetSavedMovies(ctx, owners)
 		must(t, err)
 		out := []string{}
 		for owner, movies := range byOwner {
@@ -154,9 +154,9 @@ func TestSavedMovies(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	want(t, "accounts", saved("User", "ann", "bob", "nobody"), []string{"ann 1 Ronin 6s\n", "ann 949 Heat 7s\n", "bob 1 Ronin 4s\n"})
-	want(t, "session", saved("Session", "phone"), []string{"phone 949 Heat 1s\n"})
-	want(t, "no owners", saved("User"), []string{})
+	want(t, "accounts and sessions", saved("ann", "bob", "nobody", "phone", "ann"),
+		[]string{"ann 1 Ronin 6s\n", "ann 949 Heat 7s\n", "bob 1 Ronin 4s\n", "phone 949 Heat 1s\n"})
+	want(t, "no owners", saved(), []string{})
 }
 
 func TestScoringProfile(t *testing.T) {

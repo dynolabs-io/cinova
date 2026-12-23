@@ -9,7 +9,6 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/dynolabs-io/cinova/backend/internal/auth"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 )
@@ -42,17 +41,7 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	// Determine owner for personalization
-	var subjectID string
-	var ownerType string
-	if auth.IsAnonymousFromCtx(r.Context()) {
-		subjectID = auth.SessionIDFromCtx(r.Context())
-		ownerType = "Session"
-	} else {
-		subjectID = auth.UserIDFromCtx(r.Context())
-		ownerType = "User"
-	}
-
+	subjectID, _ := ownerInfo(r)
 	cacheKey := fmt.Sprintf("cinova:rec:%s:%s", subjectID, country)
 
 	// Try cache first
@@ -64,7 +53,7 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	movies, err := h.repo.GetRecommendations(r.Context(), subjectID, ownerType, country, limit)
+	movies, err := h.repo.GetRecommendations(r.Context(), subjectID, country, limit)
 	if err != nil {
 		log.Error().Err(err).Str("subject", subjectID).Msg("GetRecommendations")
 		writeError(w, "internal_error", "failed to fetch recommendations", http.StatusInternalServerError)

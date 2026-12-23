@@ -469,14 +469,8 @@ func (r *Repository) AddDirectorInfluence(ctx context.Context, weight float64) e
 // readTitles runs a query, repeated. fields tells where the columns of a row go.
 func readTitles[T any](ctx context.Context, r *Repository, fields func(*T) []any, sql string, args ...any) (titles []T, err error) {
 	err = r.repeated(ctx, func() error {
-		rows, err := r.pool.Query(ctx, sql, args...)
-		if err != nil {
-			return err
-		}
-		titles, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (title T, err error) {
-			err = row.Scan(fields(&title)...)
-			return title, err
-		})
+		rows, _ := r.pool.Query(ctx, sql, args...)
+		titles, err = collect(rows, fields)
 		return err
 	})
 	return titles, err
@@ -582,22 +576,18 @@ type sampledTitle struct {
 // sampleTitles reads titles for a quality report. rest is what follows FROM titles t.
 func (r *Repository) sampleTitles(ctx context.Context, rest string, args ...any) ([]sampledTitle, error) {
 	hasTag := func(kind string) string {
-		return `EXISTS (SELECT 1 FROM title_tags x JOIN tags g ON g.id = x.tag_id
-			WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND g.kind = '` + kind + `')`
+		return `EXISTS (SELECT 1 FROM ` + tagsOfTitle + `
+			WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND n.kind = '` + kind + `')`
 	}
-	rows, err := r.pool.Query(ctx, `
+	rows, _ := r.pool.Query(ctx, `
 		SELECT t.title, t.overview, t.wikidata_id, t.plot_summary, t.cinova_synopsis, t.cinova_editorial, t.cinova_score,
 		       `+hasTag("theme")+`, `+hasTag("mood")+`,
 		       EXISTS (SELECT 1 FROM title_providers x
 		               WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND x.country = 'US')
 		FROM titles t `+rest, args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (s sampledTitle, err error) {
-		err = row.Scan(&s.title, &s.overview, &s.wikidataID, &s.plot, &s.synopsis, &s.editorial, &s.score,
-			&s.hasThemes, &s.hasMoods, &s.hasProviders)
-		return s, err
+	return collect(rows, func(s *sampledTitle) []any {
+		return []any{&s.title, &s.overview, &s.wikidataID, &s.plot, &s.synopsis, &s.editorial, &s.score,
+			&s.hasThemes, &s.hasMoods, &s.hasProviders}
 	})
 }
 

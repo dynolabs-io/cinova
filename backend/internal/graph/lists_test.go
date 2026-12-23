@@ -223,18 +223,18 @@ func TestLists(t *testing.T) {
 	})
 	t.Run("GetRecommendations", func(t *testing.T) {
 		for _, tc := range []struct {
-			ownerID, ownerType, country string
-			limit                       int
-			want                        []string
+			ownerID, country string
+			limit            int
+			want             []string
 		}{
-			{"ann", "User", "US", all, []string{"Drive", "No poster", "Collateral"}},
-			{"ann", "User", "US", 2, []string{"Drive", "No poster"}},
-			{"ann", "User", "TR", all, []string{"Eşkıya"}},
-			{"bob", "User", "US", all, nil}, // saved one and disliked one
-			{"phone", "Session", "US", all, []string{"The Searchers"}},
-			{"nobody", "Session", "US", all, nil},
+			{"ann", "US", all, []string{"Drive", "No poster", "Collateral"}},
+			{"ann", "US", 2, []string{"Drive", "No poster"}},
+			{"ann", "TR", all, []string{"Eşkıya"}},
+			{"bob", "US", all, nil}, // saved one and disliked one
+			{"phone", "US", all, []string{"The Searchers"}},
+			{"nobody", "US", all, nil},
 		} {
-			got, err := r.GetRecommendations(ctx, tc.ownerID, tc.ownerType, tc.country, tc.limit)
+			got, err := r.GetRecommendations(ctx, tc.ownerID, tc.country, tc.limit)
 			must(t, err)
 			films(t, tc.ownerID+" in "+tc.country, got, tc.country, tc.want...)
 		}
@@ -387,7 +387,7 @@ func TestTiesInLists(t *testing.T) {
 	movies, err = r.GetTrending(ctx, "US", 5)
 	must(t, err)
 	want(t, "trending", titles(movies), []string{"1", "2", "3", "4", "5"})
-	movies, err = r.GetRecommendations(ctx, "eve", "User", "US", 4)
+	movies, err = r.GetRecommendations(ctx, "eve", "US", 4)
 	must(t, err)
 	want(t, "recommendations", titles(movies), []string{"1", "2", "3", "4"})
 	seeds, err := r.GetHomeSeeds(ctx, "eve", 2)
@@ -447,7 +447,7 @@ func TestTextsThatPostgresRefusesInLists(t *testing.T) {
 		"GetPopular":  func(c string) (int, error) { got, err := r.GetPopular(ctx, c, 20, 0); return len(got), err },
 		"GetReels":    func(c string) (int, error) { got, err := r.GetReels(ctx, c, 20); return len(got), err },
 		"GetRecommendations": func(c string) (int, error) {
-			got, err := r.GetRecommendations(ctx, "ann", "User", c, 20)
+			got, err := r.GetRecommendations(ctx, "ann", c, 20)
 			return len(got), err
 		},
 		"GetNewReleases": func(c string) (int, error) {
@@ -476,7 +476,7 @@ func TestErrorsOfLists(t *testing.T) {
 		"GetPopular":         func() error { _, err := r.GetPopular(ctx, "US", 1, 0); return err },
 		"GetReels":           func() error { _, err := r.GetReels(ctx, "US", 1); return err },
 		"GetDiscoverMosaic":  func() error { _, err := r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{}, 1, 0); return err },
-		"GetRecommendations": func() error { _, err := r.GetRecommendations(ctx, "ann", "User", "US", 1); return err },
+		"GetRecommendations": func() error { _, err := r.GetRecommendations(ctx, "ann", "US", 1); return err },
 		"GetNewReleases":     func() error { _, err := r.GetNewReleases(ctx, "US", "", "", 1); return err },
 		"GetAwardedMovies":   func() error { _, err := r.GetAwardedMovies(ctx, "US", 1); return err },
 		"GetHomeSeeds":       func() error { _, err := r.GetHomeSeeds(ctx, "ann", 1); return err },

@@ -24,14 +24,6 @@ func (c *conditions) add(piece string, value any) {
 	c.sql += "\n AND " + strings.ReplaceAll(piece, "?", "$"+strconv.Itoa(len(c.args)))
 }
 
-// What a title is linked to, for linked.
-const (
-	genresOfTitle    = `title_genres x JOIN genres g ON g.id = x.genre_id`
-	tagsOfTitle      = `title_tags x JOIN tags g ON g.id = x.tag_id`
-	peopleOfTitle    = `title_people x JOIN people p ON p.tmdb_id = x.person_id`
-	providersOfTitle = `title_providers x JOIN providers p ON p.provider_id = x.provider_id`
-)
-
 // linked is the condition that the title has such a link. It is an IN and not an EXISTS about t,
 // so that PostgreSQL searches the names once and not once per title.
 func linked(links, where string) string {
@@ -61,7 +53,7 @@ func (r *Repository) bestTitles(ctx context.Context, c conditions) ([]models.Mov
 	sql := `
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id,
-		           row_number() OVER (ORDER BY t.cinova_score DESC, t.popularity DESC, t.tmdb_id, t.media_type) AS place
+		           row_number() OVER (ORDER BY ` + byScore + `, t.media_type) AS place
 		    FROM titles t WHERE true` + c.sql + `
 		    ORDER BY place LIMIT $2
 		)` + pageTail
@@ -88,19 +80,19 @@ func (r *Repository) SearchTitles(ctx context.Context, f SearchFilter, country s
 		c.add(linked(`title_search x`, `strpos(x.title_fold, ?) > 0`), title)
 	}
 	for _, names := range f.Genres {
-		c.add(linked(genresOfTitle, containsAny(`g.name_lower`)), lowerAll(cleanAll(names)))
+		c.add(linked(genresOfTitle, containsAny(`n.name_lower`)), lowerAll(cleanAll(names)))
 	}
 	for _, person := range people {
-		c.add(linked(peopleOfTitle, `strpos(p.name_fold, ?) > 0`), person)
+		c.add(linked(peopleOfTitle, `strpos(n.name_fold, ?) > 0`), person)
 	}
 	if len(f.Providers) > 0 {
-		c.add(linked(providersOfTitle, `x.country = $1 AND `+containsAny(`p.name_key`)), providerKeys(cleanAll(f.Providers)))
+		c.add(linked(providersOfTitle, containsAny(`n.name_key`)), providerKeys(cleanAll(f.Providers)))
 	}
 	if len(f.Topics) > 0 {
 		c.add(`(t.media_type, t.tmdb_id) IN (
 			SELECT x.media_type, x.tmdb_id FROM title_search x WHERE `+containsAny(`x.topic_text`)+`
 			UNION ALL
-			SELECT x.media_type, x.tmdb_id FROM `+tagsOfTitle+` WHERE `+containsAny(`g.topic_text`)+`)`,
+			SELECT x.media_type, x.tmdb_id FROM `+tagsOfTitle+` WHERE `+containsAny(`n.topic_text`)+`)`,
 			mapNonEmpty(cleanAll(f.Topics), topicKey))
 	}
 	if f.MinYear > 0 {
@@ -136,26 +128,23 @@ func (r *Repository) SearchTitles(ctx context.Context, f SearchFilter, country s
 func (r *Repository) GetChatCandidates(ctx context.Context, f ChatFilters, country string) ([]models.MovieSummary, error) {
 	c := conditions{args: []any{clean(country), 20}}
 	c.add(`t.media_type = 'movie' AND t.cinova_score >= ?`, f.MinScore)
-	if len(f.ExcludeIDs) > 0 {
-		c.add(`t.tmdb_id <> ALL(?)`, f.ExcludeIDs)
-	}
 	if len(f.Genres) > 0 {
-		c.add(linked(genresOfTitle, `g.name = ANY(?)`), cleanAll(f.Genres))
+		c.add(linked(genresOfTitle, `n.name = ANY(?)`), cleanAll(f.Genres))
 	}
 	if len(f.Themes) > 0 {
-		c.add(linked(tagsOfTitle, `g.kind = 'theme' AND `+containsAny(`g.name_lower`)), lowerAll(cleanAll(f.Themes)))
+		c.add(linked(themesOfTitle, containsAny(`n.name_lower`)), lowerAll(cleanAll(f.Themes)))
 	}
 	if len(f.Moods) > 0 {
-		c.add(linked(tagsOfTitle, `g.kind = 'mood' AND `+containsAny(`g.name_lower`)), lowerAll(cleanAll(f.Moods)))
+		c.add(linked(moodsOfTitle, containsAny(`n.name_lower`)), lowerAll(cleanAll(f.Moods)))
 	}
 	if len(f.Providers) > 0 {
-		c.add(linked(providersOfTitle, `x.country = $1 AND `+containsAny(`p.name_key`)), providerKeys(cleanAll(f.Providers)))
+		c.add(linked(providersOfTitle, containsAny(`n.name_key`)), providerKeys(cleanAll(f.Providers)))
 	}
 	if len(f.Directors) > 0 {
-		c.add(linked(peopleOfTitle, `x.role = 'director' AND `+containsAny(`p.name_fold`)), foldAll(cleanAll(f.Directors)))
+		c.add(linked(peopleOfTitle, `x.role = 'director' AND `+containsAny(`n.name_fold`)), foldAll(cleanAll(f.Directors)))
 	}
 	if len(f.Actors) > 0 {
-		c.add(linked(peopleOfTitle, `x.role = 'cast' AND `+containsAny(`p.name_fold`)), foldAll(cleanAll(f.Actors)))
+		c.add(linked(peopleOfTitle, `x.role = 'cast' AND `+containsAny(`n.name_fold`)), foldAll(cleanAll(f.Actors)))
 	}
 	if f.Language != "" { // a film without a language is in none
 		c.add(`t.original_language <> '' AND lower(t.original_language) = ?`, strings.ToLower(clean(f.Language)))
@@ -194,9 +183,8 @@ func yearOf(date string) string {
 }
 
 // GetUserChatContext returns the five most frequent themes of the films that someone rated or
-// saved, and the last five saved films. A film that is rated and saved counts twice. The type
-// of the owner is not needed: accounts and sessions never share an ID.
-func (r *Repository) GetUserChatContext(ctx context.Context, ownerID, _ string) (*UserChatContext, error) {
+// saved, and the last five saved films. A film that is rated and saved counts twice.
+func (r *Repository) GetUserChatContext(ctx context.Context, ownerID string) (*UserChatContext, error) {
 	uc := &UserChatContext{}
 	err := r.pool.QueryRow(ctx, `
 		SELECT ARRAY(

@@ -105,8 +105,6 @@ func postgresWith(t *testing.T, d testData) *Repository {
 	s, err := store.NewPostgresStore(ctx, u.String())
 	must(t, err)
 	t.Cleanup(s.Close)
-	_, err = s.Pool().Exec(ctx, store.CatalogSchema)
-	must(t, err)
 	loadPostgres(t, s.Pool(), d)
 	return NewRepository(s.Pool())
 }

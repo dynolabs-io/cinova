@@ -278,13 +278,7 @@ func (s *Service) Chat(
 	}
 
 	// ── Fetch personalisation context ─────────────────────────────────────
-	ownerType := "Session"
-	ownerID := sessionID
-	if userID != "" {
-		ownerType = "User"
-		ownerID = userID
-	}
-	userCtx, _ := s.repo.GetUserChatContext(ctx, ownerID, ownerType)
+	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// ── Pass 1b: build graph filters ──────────────────────────────────────
 	minScore := intent.MinScore
@@ -617,11 +611,7 @@ func (s *Service) StreamChat(
 	}
 
 	// Personalisation context
-	ownerType, ownerID := "Session", sessionID
-	if userID != "" {
-		ownerType, ownerID = "User", userID
-	}
-	userCtx, _ := s.repo.GetUserChatContext(ctx, ownerID, ownerType)
+	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// Build filters
 	minScore := intent.MinScore
@@ -1006,6 +996,16 @@ func (s *Service) streamAxonToSSE(
 	return replyText, afterSep, nil
 }
 
+// userContext returns what is known about the taste of the account or, without one, the session.
+func (s *Service) userContext(ctx context.Context, userID, sessionID string) *graph.UserChatContext {
+	ownerID := userID
+	if ownerID == "" {
+		ownerID = sessionID
+	}
+	userCtx, _ := s.repo.GetUserChatContext(ctx, ownerID)
+	return userCtx
+}
+
 // fetchCandidates runs a tiered fallback to always return ≥3 candidates:
 //  1. Full filters (genres + providers + score)
 //  2. Provider kept, content filters relaxed (if < 3)
@@ -1023,9 +1023,8 @@ func (s *Service) fetchCandidates(ctx context.Context, filters graph.ChatFilters
 	if len(candidates) < 3 && len(filters.Providers) > 0 {
 		log.Info().Int("n", len(candidates)).Msg("chat: relaxing content filters, keeping provider")
 		providerOnly := graph.ChatFilters{
-			Providers:  filters.Providers,
-			MinScore:   defaultMinScore,
-			ExcludeIDs: filters.ExcludeIDs,
+			Providers: filters.Providers,
+			MinScore:  defaultMinScore,
 		}
 		if more, err2 := s.repo.GetChatCandidates(ctx, providerOnly, country); err2 == nil && len(more) > len(candidates) {
 			candidates = more
@@ -1037,7 +1036,7 @@ func (s *Service) fetchCandidates(ctx context.Context, filters graph.ChatFilters
 	hasPersonFilter := len(filters.Directors) > 0 || len(filters.Actors) > 0
 	if len(candidates) < 3 && !(hasPersonFilter && len(candidates) > 0) {
 		log.Info().Int("n", len(candidates)).Msg("chat: dropping all filters")
-		bare := graph.ChatFilters{MinScore: defaultMinScore, ExcludeIDs: filters.ExcludeIDs}
+		bare := graph.ChatFilters{MinScore: defaultMinScore}
 		if more, err2 := s.repo.GetChatCandidates(ctx, bare, country); err2 == nil && len(more) > len(candidates) {
 			if len(filters.Providers) > 0 {
 				providerDropped = true

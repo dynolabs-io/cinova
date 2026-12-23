@@ -98,14 +98,14 @@ type fakeGraph struct {
 	err     error
 }
 
-func (f *fakeGraph) GetSavedMovies(_ context.Context, ownerType string, ids []string) (map[string][]models.SavedMovie, error) {
+func (f *fakeGraph) GetSavedMovies(_ context.Context, ids []string) (map[string][]models.SavedMovie, error) {
 	out := map[string][]models.SavedMovie{}
 	for _, id := range ids {
-		out[id] = f.saved[ownerType+":"+id]
+		out[id] = f.saved[id]
 	}
 	return out, nil
 }
-func (f *fakeGraph) GetRecommendations(context.Context, string, string, string, int) ([]models.Movie, error) {
+func (f *fakeGraph) GetRecommendations(context.Context, string, string, int) ([]models.Movie, error) {
 	return f.recs, nil
 }
 func (f *fakeGraph) UpsertProvider(_ context.Context, id int, mediaType string, _ []models.Provider, country string) error {
@@ -192,7 +192,7 @@ func mustRun(t *testing.T, at time.Time, s *fakeStore, g *fakeGraph, p *fakeTMDB
 
 func TestNowStreamingAlert(t *testing.T) {
 	s := newStore(phone("us", "ann", "US"), phone("gb", "ann", "GB"))
-	g := &fakeGraph{saved: map[string][]models.SavedMovie{"User:ann": {heat(today.Add(-10 * day))}}}
+	g := &fakeGraph{saved: map[string][]models.SavedMovie{"ann": {heat(today.Add(-10 * day))}}}
 	p := &fakeTMDB{offers: map[int]map[string][]tmdb.TMDBProvider{949: {"US": {flatrate(15, "Hulu")}}}}
 	send := &fakeSender{}
 
@@ -227,7 +227,7 @@ func TestNowStreamingAlert(t *testing.T) {
 
 func TestNoAlertsAfterALongPause(t *testing.T) {
 	s := newStore(phone("us", "ann", "US"))
-	g := &fakeGraph{saved: map[string][]models.SavedMovie{"User:ann": {heat(today.Add(-10 * day))}}}
+	g := &fakeGraph{saved: map[string][]models.SavedMovie{"ann": {heat(today.Add(-10 * day))}}}
 	p := &fakeTMDB{offers: map[int]map[string][]tmdb.TMDBProvider{949: {"US": {flatrate(15, "Hulu")}}}}
 	send := &fakeSender{}
 	mustRun(t, today, s, g, p, send)
@@ -249,8 +249,8 @@ func TestNoAlertsAfterALongPause(t *testing.T) {
 func TestNoAlertForMovieSavedAfterLastCheck(t *testing.T) {
 	s := newStore(phone("a", "ann", "US"), phone("b", "bob", "US"))
 	g := &fakeGraph{saved: map[string][]models.SavedMovie{
-		"User:ann": {heat(today.Add(-day))},
-		"User:bob": {heat(today.Add(2 * time.Hour))}, // Netflix was already on the page
+		"ann": {heat(today.Add(-day))},
+		"bob": {heat(today.Add(2 * time.Hour))}, // Netflix was already on the page
 	}}
 	p := &fakeTMDB{offers: map[int]map[string][]tmdb.TMDBProvider{949: {}}}
 	send := &fakeSender{}
@@ -302,7 +302,7 @@ func TestLastSeenSurvivesGap(t *testing.T) {
 
 func TestFailuresAreRetried(t *testing.T) {
 	s := newStore(phone("a", "ann", "US"))
-	g := &fakeGraph{saved: map[string][]models.SavedMovie{"User:ann": {heat(today.Add(-day))}}}
+	g := &fakeGraph{saved: map[string][]models.SavedMovie{"ann": {heat(today.Add(-day))}}}
 	p := &fakeTMDB{offers: map[int]map[string][]tmdb.TMDBProvider{949: {}}}
 	send := &fakeSender{}
 	mustRun(t, today, s, g, p, send)
@@ -330,7 +330,7 @@ func TestWeeklyRecommendation(t *testing.T) {
 	d.Streaming, d.Recommendations = false, true
 	s := newStore(d, phone("b", "ann", "US"))
 	g := &fakeGraph{
-		saved: map[string][]models.SavedMovie{"User:ann": {heat(today)}},
+		saved: map[string][]models.SavedMovie{"ann": {heat(today)}},
 		recs:  []models.Movie{{TMDBID: 949, Title: "Heat"}, {TMDBID: 1, Title: "Ronin"}, {TMDBID: 2, Title: "Thief"}},
 	}
 	p := &fakeTMDB{offers: map[int]map[string][]tmdb.TMDBProvider{949: {}}}

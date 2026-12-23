@@ -50,14 +50,6 @@ func (r *Repository) GetPopular(ctx context.Context, country string, limit, offs
 // jitter gives a list that is sorted by agedScore another order each time.
 const jitter = ` * (0.4 + random() * 0.6)`
 
-// The names n that a title is linked to by x, those of providers in the country $1.
-const (
-	genreLinks    = `title_genres x JOIN genres n ON n.id = x.genre_id`
-	themeLinks    = `title_tags x JOIN tags n ON n.id = x.tag_id AND n.kind = 'theme'`
-	moodLinks     = `title_tags x JOIN tags n ON n.id = x.tag_id AND n.kind = 'mood'`
-	providerLinks = `title_providers x JOIN providers n ON n.provider_id = x.provider_id AND x.country = $1`
-)
-
 // GetReels returns films for the full-screen vertical feed: those with a vertical trailer that
 // can be embedded. The country only decides which providers a film shows. It is no filter
 // (docs/PRINCIPLES.md, rule 2).
@@ -79,20 +71,17 @@ func (r *Repository) GetReels(ctx context.Context, country string, limit int) ([
 // A filtered feed has a fixed order: it can be shorter than a few pages, where a new random
 // order per page would repeat some films and never show others.
 func (r *Repository) GetDiscoverMosaic(ctx context.Context, country string, filter models.DiscoverFilter, limit, offset int) ([]models.Movie, error) {
-	args := []any{clean(country), limit, offset}
-	conditions := ""
+	c := conditions{args: []any{clean(country), limit, offset}}
 	add := func(value, links string) {
 		if value != "" {
-			args = append(args, strings.ToLower(clean(value)))
-			conditions += fmt.Sprintf(` AND EXISTS (
-				SELECT 1 FROM %s
-				WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND n.name_lower = $%d)`, links, len(args))
+			c.add(`EXISTS (SELECT 1 FROM `+links+`
+				WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND n.name_lower = ?)`, strings.ToLower(clean(value)))
 		}
 	}
-	add(filter.Genre, genreLinks)
-	add(filter.Theme, themeLinks)
-	add(filter.Mood, moodLinks)
-	add(filter.Provider, providerLinks)
+	add(filter.Genre, genresOfTitle)
+	add(filter.Theme, themesOfTitle)
+	add(filter.Mood, moodsOfTitle)
+	add(filter.Provider, providersOfTitle)
 	rank := agedScore
 	if filter.IsZero() {
 		rank += jitter
@@ -102,9 +91,9 @@ func (r *Repository) GetDiscoverMosaic(ctx context.Context, country string, filt
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY `+rank+` DESC, t.tmdb_id) AS place
 		    FROM titles t
-		    WHERE t.media_type = 'movie' AND t.poster_path <> '' AND t.cinova_score > 50 AND `+available+conditions+`
+		    WHERE t.media_type = 'movie' AND t.poster_path <> '' AND t.cinova_score > 50 AND `+available+c.sql+`
 		    ORDER BY place LIMIT $2 OFFSET $3
-		)`+pageTail, args...)
+		)`+pageTail, c.args...)
 	if err != nil {
 		return nil, fmt.Errorf("GetDiscoverMosaic: %w", err)
 	}
@@ -113,8 +102,8 @@ func (r *Repository) GetDiscoverMosaic(ctx context.Context, country string, filt
 
 // GetRecommendations returns the best films with a genre of a film that the owner liked, without
 // those that the owner rated or dismissed. It is empty for somebody who liked nothing. The owner
-// is an account or an anonymous session: no two of them have the same ID, so the type is not needed.
-func (r *Repository) GetRecommendations(ctx context.Context, ownerID, _, country string, limit int) ([]models.Movie, error) {
+// is an account or an anonymous session: no two of them have the same ID.
+func (r *Repository) GetRecommendations(ctx context.Context, ownerID, country string, limit int) ([]models.Movie, error) {
 	movies, err := r.queryMovies(ctx, `
 		WITH liked_genres AS MATERIALIZED (
 		    SELECT DISTINCT x.genre_id
@@ -168,10 +157,7 @@ func (r *Repository) GetAwardedMovies(ctx context.Context, country string, limit
 			FROM title_awards x JOIN awards n ON n.wikidata_id = x.award_id
 			WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND NOT x.is_nomination)`+pageJoin,
 		clean(country), limit)
-	movies, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (m AwardedMovie, err error) {
-		err = row.Scan(append(pageFields(&m.Movie), &m.Awards)...)
-		return m, err
-	})
+	movies, err := collect(rows, func(m *AwardedMovie) []any { return append(pageFields(&m.Movie), &m.Awards) })
 	if err != nil {
 		return nil, fmt.Errorf("GetAwardedMovies: %w", err)
 	}
@@ -227,10 +213,7 @@ func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID,
 			FROM title_genres s JOIN title_genres o USING (media_type, genre_id) JOIN genres n ON n.id = genre_id
 			WHERE s.tmdb_id = $2 AND o.media_type = t.media_type AND o.tmdb_id = t.tmdb_id
 		), '{}')`+pageJoin, clean(country), seedID, userID, limit)
-	movies, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (m SimilarMovie, err error) {
-		err = row.Scan(append(pageFields(&m.Movie), &m.Shared)...)
-		return m, err
-	})
+	movies, err := collect(rows, func(m *SimilarMovie) []any { return append(pageFields(&m.Movie), &m.Shared) })
 	if err != nil {
 		return nil, fmt.Errorf("GetSimilarMovies: %w", err)
 	}
@@ -242,9 +225,9 @@ func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID,
 // films that are available in the country.
 func (r *Repository) GetTopNames(ctx context.Context, dimension, userID, country string, limit int) ([]string, error) {
 	links, ok := map[string]string{
-		"provider": providerLinks + ` AND x.type = 'flatrate'`,
-		"theme":    themeLinks,
-		"mood":     moodLinks,
+		"provider": providersOfTitle + ` AND x.type = 'flatrate'`,
+		"theme":    themesOfTitle,
+		"mood":     moodsOfTitle,
 	}[dimension]
 	if !ok {
 		return nil, fmt.Errorf("GetTopNames: unknown dimension %q", dimension)

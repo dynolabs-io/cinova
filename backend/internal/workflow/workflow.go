@@ -112,10 +112,6 @@ func ChatWorkflow(ctx workflow.Context, input ChatInput) (*ChatOutput, error) {
 	progress = "generating_recommendations"
 
 	// ── Activity 3: Generate Recommendations ─────────────────────────────
-	ownerType, ownerID := "Session", input.SessionID
-	if input.UserID != "" {
-		ownerType, ownerID = "User", input.UserID
-	}
 	recAO := workflow.ActivityOptions{
 		StartToCloseTimeout: 90 * time.Second,
 		RetryPolicy: &temporal.RetryPolicy{
@@ -135,8 +131,6 @@ func ChatWorkflow(ctx workflow.Context, input ChatInput) (*ChatOutput, error) {
 			UserID:             input.UserID,
 			SessionID:          input.SessionID,
 			ConvID:             input.ConvID,
-			UserOwnerType:      ownerType,
-			UserOwnerID:        ownerID,
 			Candidates:         fetchOut.Candidates,
 			Country:            input.Country,
 			RequestedProviders: filters.Providers,

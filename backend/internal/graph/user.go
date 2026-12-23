@@ -95,37 +95,30 @@ func (r *Repository) UnsaveTitle(ctx context.Context, ownerID string, ownerType 
 
 // GetWatchlist returns the films and shows on the watchlist of an owner, the last saved first.
 // They come with their providers in all countries.
-func (r *Repository) GetWatchlist(ctx context.Context, ownerID string, _ string) ([]models.Movie, error) {
-	rows, err := r.pool.Query(ctx, `
-		SELECT `+movieColumns+`, `+titleGenres+`, (
-			SELECT jsonb_agg(jsonb_build_object('provider_id', p.provider_id, 'provider_name', p.name,
-			                                    'logo_path', p.logo_path, 'type', x.type)
-			                 ORDER BY p.display_priority, p.provider_id, x.type)
+func (r *Repository) GetWatchlist(ctx context.Context, ownerID string) ([]models.Movie, error) {
+	rows, _ := r.pool.Query(ctx, `
+		SELECT `+movieColumns+`, `+titleGenres+`, (`+providerList+`
 			FROM (SELECT DISTINCT a.provider_id, a.type FROM title_providers a
 			      WHERE a.media_type = t.media_type AND a.tmdb_id = t.tmdb_id) x
-			JOIN providers p USING (provider_id))
+			JOIN providers n USING (provider_id))
 		FROM user_titles u JOIN titles t USING (media_type, tmdb_id)
 		WHERE u.owner_id = $1 AND u.kind = 'SAVED'
 		ORDER BY u.acted_at DESC, t.media_type, t.tmdb_id`, ownerID)
+	movies, err := collect(rows, pageFields)
 	if err != nil {
 		return nil, fmt.Errorf("GetWatchlist: %w", err)
 	}
-	movies, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (m models.Movie, err error) {
-		err = row.Scan(pageFields(&m)...)
-		if m.MediaType == "tv" {
+	for i := range movies {
+		if m := &movies[i]; m.MediaType == "tv" {
 			// The app has never got these fields of a show here
 			m.WikidataID, m.OriginalLanguage, m.TrailerYouTubeKey, m.PlotSummary, m.CinovaEditorial = "", "", "", "", ""
 		}
-		return m, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("GetWatchlist: %w", err)
 	}
 	return movies, nil
 }
 
 // GetSavedMovies returns the movies on the watchlists of several owners, by owner ID.
-func (r *Repository) GetSavedMovies(ctx context.Context, _ string, ownerIDs []string) (map[string][]models.SavedMovie, error) {
+func (r *Repository) GetSavedMovies(ctx context.Context, ownerIDs []string) (map[string][]models.SavedMovie, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT u.owner_id, t.tmdb_id, t.title, u.acted_at
 		FROM user_titles u JOIN titles t USING (media_type, tmdb_id)
