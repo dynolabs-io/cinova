@@ -18,12 +18,12 @@ const recCacheTTL = 30 * time.Minute
 
 // RecommendHandler handles personalized recommendation requests.
 type RecommendHandler struct {
-	repo  *graph.PostgresRepository
+	repo  *graph.Repository
 	redis *store.RedisStore
 }
 
 // NewRecommendHandler creates a new RecommendHandler.
-func NewRecommendHandler(repo *graph.PostgresRepository, redis *store.RedisStore) *RecommendHandler {
+func NewRecommendHandler(repo *graph.Repository, redis *store.RedisStore) *RecommendHandler {
 	return &RecommendHandler{repo: repo, redis: redis}
 }
 

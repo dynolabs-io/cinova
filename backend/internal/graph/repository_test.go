@@ -67,7 +67,7 @@ func unset(title any) []string {
 }
 
 // lines returns the rows of a query with one text column.
-func lines(t *testing.T, r *PostgresRepository, sql string) []string {
+func lines(t *testing.T, r *Repository, sql string) []string {
 	t.Helper()
 	rows, err := r.pool.Query(context.Background(), sql)
 	must(t, err)

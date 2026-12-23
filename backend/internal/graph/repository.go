@@ -10,14 +10,14 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
-// PostgresRepository reads and writes the films, the shows and what people did with them.
-type PostgresRepository struct {
+// Repository reads and writes the films, the shows and what people did with them.
+type Repository struct {
 	pool *pgxpool.Pool
 }
 
-// NewPostgresRepository creates a PostgresRepository on the pool of the store.
-func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
-	return &PostgresRepository{pool: pool}
+// NewRepository creates a Repository on the pool of the store.
+func NewRepository(pool *pgxpool.Pool) *Repository {
+	return &Repository{pool: pool}
 }
 
 // The pieces that several queries share. In all of them t is a row of titles, and $1 is the
@@ -105,7 +105,7 @@ func pageFields(m *models.Movie) []any {
 }
 
 // queryMovies runs a list query that ends in pageTail.
-func (r *PostgresRepository) queryMovies(ctx context.Context, sql string, args ...any) ([]models.Movie, error) {
+func (r *Repository) queryMovies(ctx context.Context, sql string, args ...any) ([]models.Movie, error) {
 	rows, err := r.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err

@@ -113,7 +113,7 @@ func isDatabaseError(err error, codes ...string) bool {
 // the others begin, and all of them must wait for it. Only then it goes on.
 func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 	s, ctx := testStore(t)
-	repo := graph.NewPostgresRepository(s.pool)
+	repo := graph.NewRepository(s.pool)
 	film := newFilms(t, s, ctx, 3)
 
 	type step func(p person) error
@@ -214,7 +214,7 @@ func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 // is gone after a deletion.
 func TestNothingConfirmedIsLost(t *testing.T) {
 	s, ctx := testStore(t)
-	repo := graph.NewPostgresRepository(s.pool)
+	repo := graph.NewRepository(s.pool)
 	const films = 12 // for each of the two owners
 	film := newFilms(t, s, ctx, 2*films)
 	for round := range 60 {
@@ -284,7 +284,7 @@ func TestStartDoesNotWaitForAJobThatWritesTitles(t *testing.T) {
 func TestNothingIsMergedIntoAnAccountThatDoesNotExist(t *testing.T) {
 	s, ctx := testStore(t)
 	p := newPerson(t, s, ctx, newFilms(t, s, ctx, 3))
-	must(t, graph.NewPostgresRepository(s.pool).SaveTitle(ctx, p.session, "Session", p.film, "movie"))
+	must(t, graph.NewRepository(s.pool).SaveTitle(ctx, p.session, "Session", p.film, "movie"))
 	if err := s.MergeAnonymousSessions(ctx, []string{p.session}, uuid.NewString()); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("error: %v", err)
 	}

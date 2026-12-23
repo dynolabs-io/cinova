@@ -23,7 +23,7 @@ var repeatFor = 30 * time.Second
 // repeated does the work of a job again while the database is away for a moment. That is "at least
 // once": an answer can get lost after the work was done, so do must be something that can be
 // repeated. It is not for methods that answer a person: there a quick error is better.
-func (r *PostgresRepository) repeated(ctx context.Context, do func() error) error {
+func (r *Repository) repeated(ctx context.Context, do func() error) error {
 	start := time.Now()
 	for pause := 100 * time.Millisecond; ; pause = min(2*pause, 4*time.Second) {
 		err := do()
@@ -56,7 +56,7 @@ func passes(err error) bool {
 }
 
 // exec runs one statement, repeated.
-func (r *PostgresRepository) exec(ctx context.Context, sql string, args ...any) error {
+func (r *Repository) exec(ctx context.Context, sql string, args ...any) error {
 	return r.repeated(ctx, func() error {
 		_, err := r.pool.Exec(ctx, sql, args...)
 		return err
@@ -64,7 +64,7 @@ func (r *PostgresRepository) exec(ctx context.Context, sql string, args ...any) 
 }
 
 // send runs the statements of a batch in one transaction, repeated.
-func (r *PostgresRepository) send(ctx context.Context, statements *pgx.Batch) error {
+func (r *Repository) send(ctx context.Context, statements *pgx.Batch) error {
 	return r.repeated(ctx, func() error {
 		// pgx notes in a batch what it has prepared, and that is gone with the connection
 		var b pgx.Batch
@@ -76,14 +76,14 @@ func (r *PostgresRepository) send(ctx context.Context, statements *pgx.Batch) er
 }
 
 // inTx does something in one transaction, repeated.
-func (r *PostgresRepository) inTx(ctx context.Context, do func(tx pgx.Tx) error) error {
+func (r *Repository) inTx(ctx context.Context, do func(tx pgx.Tx) error) error {
 	return r.repeated(ctx, func() error { return pgx.BeginFunc(ctx, r.pool, do) })
 }
 
 // UpsertMovie stores a film as TMDB describes it now, all of it or nothing. What TMDB and
 // Wikidata leave out does not erase what is known: lists, critic scores, the plot and our own
 // texts. Its points for the influence of the directors stay too.
-func (r *PostgresRepository) UpsertMovie(ctx context.Context, m *models.Movie) error {
+func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 	var b pgx.Batch
 	b.Queue(`
 		INSERT INTO titles AS t (media_type, tmdb_id, imdb_id, wikidata_id, title, original_title,
@@ -136,7 +136,7 @@ func (r *PostgresRepository) UpsertMovie(ctx context.Context, m *models.Movie) e
 }
 
 // UpsertTVShow is UpsertMovie for a show. Its trailer stays too when TMDB has none.
-func (r *PostgresRepository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
+func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 	var b pgx.Batch
 	b.Queue(`
 		INSERT INTO titles AS t (media_type, tmdb_id, wikidata_id, title, original_title,
@@ -322,7 +322,7 @@ func countries(offers []models.Provider) []string {
 
 // UpsertProvider replaces the providers of a title in one country, whatever country the
 // providers themselves name. It does nothing for a title that is not loaded.
-func (r *PostgresRepository) UpsertProvider(ctx context.Context, tmdbID int, mediaType string, providers []models.Provider, country string) error {
+func (r *Repository) UpsertProvider(ctx context.Context, tmdbID int, mediaType string, providers []models.Provider, country string) error {
 	err := checkMediaType(mediaType)
 	if err == nil {
 		err = r.inTx(ctx, func(tx pgx.Tx) error {
@@ -347,7 +347,7 @@ func (r *PostgresRepository) UpsertProvider(ctx context.Context, tmdbID int, med
 }
 
 // UpsertTheme gives a title a theme. It does nothing for a title that is not loaded.
-func (r *PostgresRepository) UpsertTheme(ctx context.Context, tmdbID int, name string, score float64, mediaType string) error {
+func (r *Repository) UpsertTheme(ctx context.Context, tmdbID int, name string, score float64, mediaType string) error {
 	if err := r.upsertTag(ctx, "theme", tmdbID, name, score, mediaType); err != nil {
 		return fmt.Errorf("UpsertTheme: %w", err)
 	}
@@ -355,14 +355,14 @@ func (r *PostgresRepository) UpsertTheme(ctx context.Context, tmdbID int, name s
 }
 
 // UpsertMood gives a title a mood. It does nothing for a title that is not loaded.
-func (r *PostgresRepository) UpsertMood(ctx context.Context, tmdbID int, name string, score float64, mediaType string) error {
+func (r *Repository) UpsertMood(ctx context.Context, tmdbID int, name string, score float64, mediaType string) error {
 	if err := r.upsertTag(ctx, "mood", tmdbID, name, score, mediaType); err != nil {
 		return fmt.Errorf("UpsertMood: %w", err)
 	}
 	return nil
 }
 
-func (r *PostgresRepository) upsertTag(ctx context.Context, kind string, tmdbID int, name string, score float64, mediaType string) error {
+func (r *Repository) upsertTag(ctx context.Context, kind string, tmdbID int, name string, score float64, mediaType string) error {
 	if err := checkMediaType(mediaType); err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (r *PostgresRepository) upsertTag(ctx context.Context, kind string, tmdbID 
 }
 
 // UpsertMovieAward stores an award that a film won or was nominated for.
-func (r *PostgresRepository) UpsertMovieAward(ctx context.Context, tmdbID int64, award models.Award) error {
+func (r *Repository) UpsertMovieAward(ctx context.Context, tmdbID int64, award models.Award) error {
 	var b pgx.Batch
 	b.Queue(`
 		INSERT INTO awards AS a (wikidata_id, award_name, ceremony_name) VALUES ($1, $2, $3)
@@ -401,16 +401,16 @@ func (r *PostgresRepository) UpsertMovieAward(ctx context.Context, tmdbID int64,
 }
 
 // UpdateMovieEnrichmentText stores our own texts about a film.
-func (r *PostgresRepository) UpdateMovieEnrichmentText(ctx context.Context, tmdbID int64, cinovaSynopsis, cinovaEditorial string) error {
+func (r *Repository) UpdateMovieEnrichmentText(ctx context.Context, tmdbID int64, cinovaSynopsis, cinovaEditorial string) error {
 	return r.updateEnrichmentText(ctx, "movie", tmdbID, cinovaSynopsis, cinovaEditorial)
 }
 
 // UpdateTVShowEnrichmentText stores our own texts about a show.
-func (r *PostgresRepository) UpdateTVShowEnrichmentText(ctx context.Context, tmdbID int64, cinovaSynopsis, cinovaEditorial string) error {
+func (r *Repository) UpdateTVShowEnrichmentText(ctx context.Context, tmdbID int64, cinovaSynopsis, cinovaEditorial string) error {
 	return r.updateEnrichmentText(ctx, "tv", tmdbID, cinovaSynopsis, cinovaEditorial)
 }
 
-func (r *PostgresRepository) updateEnrichmentText(ctx context.Context, mediaType string, tmdbID int64, synopsis, editorial string) error {
+func (r *Repository) updateEnrichmentText(ctx context.Context, mediaType string, tmdbID int64, synopsis, editorial string) error {
 	err := r.exec(ctx, `
 		UPDATE titles SET cinova_synopsis = $3, cinova_editorial = $4 WHERE media_type = $1 AND tmdb_id = $2`,
 		cleanValues(mediaType, tmdbID, synopsis, editorial)...)
@@ -422,7 +422,7 @@ func (r *PostgresRepository) updateEnrichmentText(ctx context.Context, mediaType
 
 // UpsertInfluenceRelationship stores that somebody influenced a director. Both are known by
 // name only.
-func (r *PostgresRepository) UpsertInfluenceRelationship(ctx context.Context, directorName, influencerName string) error {
+func (r *Repository) UpsertInfluenceRelationship(ctx context.Context, directorName, influencerName string) error {
 	err := r.exec(ctx, `
 		INSERT INTO influences (influencer_name, director_name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
 		cleanValues(influencerName, directorName)...)
@@ -435,7 +435,7 @@ func (r *PostgresRepository) UpsertInfluenceRelationship(ctx context.Context, di
 // AddDirectorInfluence adds to the score of every film and show what its most influential
 // director is worth: weight x 100 points for the director who influenced the most people, and
 // a share of that for the others (ADR 0004). It can run again at any time.
-func (r *PostgresRepository) AddDirectorInfluence(ctx context.Context, weight float64) error {
+func (r *Repository) AddDirectorInfluence(ctx context.Context, weight float64) error {
 	err := r.inTx(ctx, func(tx pgx.Tx) error {
 		// Who else writes titles waits for these seconds. Two statements that change many titles
 		// in different orders would end in a deadlock. Reading goes on.
@@ -467,7 +467,7 @@ func (r *PostgresRepository) AddDirectorInfluence(ctx context.Context, weight fl
 }
 
 // readTitles runs a query, repeated. fields tells where the columns of a row go.
-func readTitles[T any](ctx context.Context, r *PostgresRepository, fields func(*T) []any, sql string, args ...any) (titles []T, err error) {
+func readTitles[T any](ctx context.Context, r *Repository, fields func(*T) []any, sql string, args ...any) (titles []T, err error) {
 	err = r.repeated(ctx, func() error {
 		rows, err := r.pool.Query(ctx, sql, args...)
 		if err != nil {
@@ -493,7 +493,7 @@ const withoutSynopsis = `
 // GetMoviesWithoutSynopsis returns the most popular films without a synopsis: those that were
 // never tried, or if triedBefore is set, those that were last tried before it. The keywords are
 // for the prompt.
-func (r *PostgresRepository) GetMoviesWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.Movie, error) {
+func (r *Repository) GetMoviesWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.Movie, error) {
 	movies, err := readTitles(ctx, r, func(m *models.Movie) []any { return append(movieFields(m), &m.Keywords) },
 		`SELECT `+movieColumns+`, t.keywords FROM titles t `+withoutSynopsis, "movie", timeOrNull(triedBefore), limit)
 	if err != nil {
@@ -503,7 +503,7 @@ func (r *PostgresRepository) GetMoviesWithoutSynopsis(ctx context.Context, tried
 }
 
 // GetTVShowsWithoutSynopsis is GetMoviesWithoutSynopsis for shows.
-func (r *PostgresRepository) GetTVShowsWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.TVShow, error) {
+func (r *Repository) GetTVShowsWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.TVShow, error) {
 	shows, err := readTitles(ctx, r, func(s *models.TVShow) []any { return append(showFields(s), &s.Keywords) },
 		`SELECT `+showColumns+`, t.keywords FROM titles t `+withoutSynopsis, "tv", timeOrNull(triedBefore), limit)
 	if err != nil {
@@ -514,7 +514,7 @@ func (r *PostgresRepository) GetTVShowsWithoutSynopsis(ctx context.Context, trie
 
 // MarkEnrichmentTried remembers which of the titles got no synopsis. With a zero time they
 // count as never tried.
-func (r *PostgresRepository) MarkEnrichmentTried(ctx context.Context, mediaType string, tmdbIDs []int64, at time.Time) error {
+func (r *Repository) MarkEnrichmentTried(ctx context.Context, mediaType string, tmdbIDs []int64, at time.Time) error {
 	err := checkMediaType(mediaType)
 	if err == nil {
 		// Two jobs at once must lock the titles in the same order
@@ -539,7 +539,7 @@ func timeOrNull(t time.Time) *time.Time {
 
 // LoadPosition returns the last ID that a full load has done and when it began, or 0 if there
 // is none since the given time. load names what is loaded, with all its settings.
-func (r *PostgresRepository) LoadPosition(ctx context.Context, load string, since time.Time) (lastID int, startedAt time.Time, err error) {
+func (r *Repository) LoadPosition(ctx context.Context, load string, since time.Time) (lastID int, startedAt time.Time, err error) {
 	err = r.repeated(ctx, func() error {
 		return r.pool.QueryRow(ctx, `SELECT last_id, started_at FROM full_loads WHERE load = $1 AND started_at >= $2`, load, since).
 			Scan(&lastID, &startedAt)
@@ -554,7 +554,7 @@ func (r *PostgresRepository) LoadPosition(ctx context.Context, load string, sinc
 }
 
 // SaveLoadPosition stores that the load which began at startedAt has done all IDs up to lastID.
-func (r *PostgresRepository) SaveLoadPosition(ctx context.Context, load string, startedAt time.Time, lastID int) error {
+func (r *Repository) SaveLoadPosition(ctx context.Context, load string, startedAt time.Time, lastID int) error {
 	err := r.exec(ctx, `
 		INSERT INTO full_loads (load, last_id, started_at) VALUES ($1, $2, $3)
 		ON CONFLICT (load) DO UPDATE SET last_id = excluded.last_id, started_at = excluded.started_at`, load, lastID, startedAt)
@@ -565,7 +565,7 @@ func (r *PostgresRepository) SaveLoadPosition(ctx context.Context, load string, 
 }
 
 // ForgetLoads removes the positions of complete loads, so that the next ones start again.
-func (r *PostgresRepository) ForgetLoads(ctx context.Context, loads []string) error {
+func (r *Repository) ForgetLoads(ctx context.Context, loads []string) error {
 	if err := r.exec(ctx, `DELETE FROM full_loads WHERE load = ANY($1)`, orEmpty(loads)); err != nil {
 		return fmt.Errorf("ForgetLoads: %w", err)
 	}
@@ -580,7 +580,7 @@ type sampledTitle struct {
 }
 
 // sampleTitles reads titles for a quality report. rest is what follows FROM titles t.
-func (r *PostgresRepository) sampleTitles(ctx context.Context, rest string, args ...any) ([]sampledTitle, error) {
+func (r *Repository) sampleTitles(ctx context.Context, rest string, args ...any) ([]sampledTitle, error) {
 	hasTag := func(kind string) string {
 		return `EXISTS (SELECT 1 FROM title_tags x JOIN tags g ON g.id = x.tag_id
 			WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND g.kind = '` + kind + `')`
@@ -620,7 +620,7 @@ func (p passRate) rate() float64 {
 }
 
 // SampleQuality looks at the n films with the highest TMDB numbers and counts what they lack.
-func (r *PostgresRepository) SampleQuality(ctx context.Context, n int) (*QualityReport, error) {
+func (r *Repository) SampleQuality(ctx context.Context, n int) (*QualityReport, error) {
 	sample, err := r.sampleTitles(ctx, `WHERE t.media_type = 'movie' ORDER BY t.tmdb_id DESC LIMIT $1`, n)
 	if err != nil {
 		return nil, fmt.Errorf("SampleQuality: %w", err)
@@ -645,7 +645,7 @@ func (r *PostgresRepository) SampleQuality(ctx context.Context, n int) (*Quality
 
 // AssessEnrichedMovies looks at up to n random films with a synopsis: at what they lack, and at
 // the length of our texts.
-func (r *PostgresRepository) AssessEnrichedMovies(ctx context.Context, n int) (*AssessmentReport, error) {
+func (r *Repository) AssessEnrichedMovies(ctx context.Context, n int) (*AssessmentReport, error) {
 	rep, err := r.assessEnriched(ctx, "movie", n)
 	if err != nil {
 		return nil, fmt.Errorf("AssessEnrichedMovies: %w", err)
@@ -654,7 +654,7 @@ func (r *PostgresRepository) AssessEnrichedMovies(ctx context.Context, n int) (*
 }
 
 // AssessEnrichedTVShows is AssessEnrichedMovies for shows.
-func (r *PostgresRepository) AssessEnrichedTVShows(ctx context.Context, n int) (*AssessmentReport, error) {
+func (r *Repository) AssessEnrichedTVShows(ctx context.Context, n int) (*AssessmentReport, error) {
 	rep, err := r.assessEnriched(ctx, "tv", n)
 	if err != nil {
 		return nil, fmt.Errorf("AssessEnrichedTVShows: %w", err)
@@ -662,7 +662,7 @@ func (r *PostgresRepository) AssessEnrichedTVShows(ctx context.Context, n int) (
 	return rep, nil
 }
 
-func (r *PostgresRepository) assessEnriched(ctx context.Context, mediaType string, n int) (*AssessmentReport, error) {
+func (r *Repository) assessEnriched(ctx context.Context, mediaType string, n int) (*AssessmentReport, error) {
 	rep := &AssessmentReport{}
 	err := r.pool.QueryRow(ctx, `SELECT count(*) FROM titles WHERE media_type = $1 AND cinova_synopsis <> ''`, mediaType).Scan(&rep.TotalEnriched)
 	if err != nil {
@@ -701,7 +701,7 @@ func (r *PostgresRepository) assessEnriched(ctx context.Context, mediaType strin
 
 // GetMoviesWithoutVerticalTrailer returns the most popular films that have a trailer and for
 // which nobody has looked for a vertical one.
-func (r *PostgresRepository) GetMoviesWithoutVerticalTrailer(ctx context.Context, limit int) ([]models.Movie, error) {
+func (r *Repository) GetMoviesWithoutVerticalTrailer(ctx context.Context, limit int) ([]models.Movie, error) {
 	movies, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t
 		WHERE t.media_type = 'movie' AND t.trailer_youtube_key <> '' AND t.vertical_trailer_youtube_key = ''
 		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $1`, limit)
@@ -712,7 +712,7 @@ func (r *PostgresRepository) GetMoviesWithoutVerticalTrailer(ctx context.Context
 }
 
 // SetVerticalTrailerKey stores the vertical trailer of a film, or NOT_FOUND.
-func (r *PostgresRepository) SetVerticalTrailerKey(ctx context.Context, tmdbID int, verticalKey string) error {
+func (r *Repository) SetVerticalTrailerKey(ctx context.Context, tmdbID int, verticalKey string) error {
 	err := r.exec(ctx, `UPDATE titles SET vertical_trailer_youtube_key = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
 		cleanValues(tmdbID, verticalKey)...)
 	if err != nil {
@@ -722,7 +722,7 @@ func (r *PostgresRepository) SetVerticalTrailerKey(ctx context.Context, tmdbID i
 }
 
 // GetMoviesWithoutPlot returns the most popular films that Wikidata knows and that have no plot.
-func (r *PostgresRepository) GetMoviesWithoutPlot(ctx context.Context, limit int) ([]models.Movie, error) {
+func (r *Repository) GetMoviesWithoutPlot(ctx context.Context, limit int) ([]models.Movie, error) {
 	movies, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t
 		WHERE t.media_type = 'movie' AND t.wikidata_id <> '' AND t.plot_summary = ''
 		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $1`, limit)
@@ -733,7 +733,7 @@ func (r *PostgresRepository) GetMoviesWithoutPlot(ctx context.Context, limit int
 }
 
 // UpdateMoviePlotSummary stores the plot of a film.
-func (r *PostgresRepository) UpdateMoviePlotSummary(ctx context.Context, tmdbID int64, plotSummary string) error {
+func (r *Repository) UpdateMoviePlotSummary(ctx context.Context, tmdbID int64, plotSummary string) error {
 	err := r.exec(ctx, `UPDATE titles SET plot_summary = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
 		cleanValues(tmdbID, plotSummary)...)
 	if err != nil {

@@ -18,7 +18,7 @@ const (
 )
 
 // GetTrending returns the films that are available in a country, the best score first.
-func (r *PostgresRepository) GetTrending(ctx context.Context, country string, limit int) ([]models.Movie, error) {
+func (r *Repository) GetTrending(ctx context.Context, country string, limit int) ([]models.Movie, error) {
 	movies, err := r.queryMovies(ctx, `
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY `+byScore+`) AS place
@@ -33,7 +33,7 @@ func (r *PostgresRepository) GetTrending(ctx context.Context, country string, li
 }
 
 // GetPopular returns the films that are available in a country, the most popular first.
-func (r *PostgresRepository) GetPopular(ctx context.Context, country string, limit, offset int) ([]models.Movie, error) {
+func (r *Repository) GetPopular(ctx context.Context, country string, limit, offset int) ([]models.Movie, error) {
 	movies, err := r.queryMovies(ctx, `
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY `+byPopularity+`) AS place
@@ -61,7 +61,7 @@ const (
 // GetReels returns films for the full-screen vertical feed: those with a vertical trailer that
 // can be embedded. The country only decides which providers a film shows. It is no filter
 // (docs/PRINCIPLES.md, rule 2).
-func (r *PostgresRepository) GetReels(ctx context.Context, country string, limit int) ([]models.Movie, error) {
+func (r *Repository) GetReels(ctx context.Context, country string, limit int) ([]models.Movie, error) {
 	movies, err := r.queryMovies(ctx, `
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY `+agedScore+jitter+` DESC) AS place
@@ -78,7 +78,7 @@ func (r *PostgresRepository) GetReels(ctx context.Context, country string, limit
 // GetDiscoverMosaic returns good films that are available in a country, for the Discover grid.
 // A filtered feed has a fixed order: it can be shorter than a few pages, where a new random
 // order per page would repeat some films and never show others.
-func (r *PostgresRepository) GetDiscoverMosaic(ctx context.Context, country string, filter models.DiscoverFilter, limit, offset int) ([]models.Movie, error) {
+func (r *Repository) GetDiscoverMosaic(ctx context.Context, country string, filter models.DiscoverFilter, limit, offset int) ([]models.Movie, error) {
 	args := []any{clean(country), limit, offset}
 	conditions := ""
 	add := func(value, links string) {
@@ -114,7 +114,7 @@ func (r *PostgresRepository) GetDiscoverMosaic(ctx context.Context, country stri
 // GetRecommendations returns the best films with a genre of a film that the owner liked, without
 // those that the owner rated or dismissed. It is empty for somebody who liked nothing. The owner
 // is an account or an anonymous session: no two of them have the same ID, so the type is not needed.
-func (r *PostgresRepository) GetRecommendations(ctx context.Context, ownerID, _, country string, limit int) ([]models.Movie, error) {
+func (r *Repository) GetRecommendations(ctx context.Context, ownerID, _, country string, limit int) ([]models.Movie, error) {
 	movies, err := r.queryMovies(ctx, `
 		WITH liked_genres AS MATERIALIZED (
 		    SELECT DISTINCT x.genre_id
@@ -139,7 +139,7 @@ func (r *PostgresRepository) GetRecommendations(ctx context.Context, ownerID, _,
 
 // GetNewReleases returns films released between since and until (YYYY-MM-DD, inclusive), newest
 // first. They need not be available in the country yet.
-func (r *PostgresRepository) GetNewReleases(ctx context.Context, country, since, until string, limit int) ([]models.Movie, error) {
+func (r *Repository) GetNewReleases(ctx context.Context, country, since, until string, limit int) ([]models.Movie, error) {
 	movies, err := r.queryMovies(ctx, `
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY t.released DESC, t.tmdb_id) AS place
@@ -154,7 +154,7 @@ func (r *PostgresRepository) GetNewReleases(ctx context.Context, country, since,
 }
 
 // GetAwardedMovies returns films that won awards, best first with the usual age bias.
-func (r *PostgresRepository) GetAwardedMovies(ctx context.Context, country string, limit int) ([]AwardedMovie, error) {
+func (r *Repository) GetAwardedMovies(ctx context.Context, country string, limit int) ([]AwardedMovie, error) {
 	rows, _ := r.pool.Query(ctx, `
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY `+agedScore+` DESC, t.tmdb_id) AS place
@@ -179,7 +179,7 @@ func (r *PostgresRepository) GetAwardedMovies(ctx context.Context, country strin
 }
 
 // GetHomeSeeds returns the films a user most recently liked or saved.
-func (r *PostgresRepository) GetHomeSeeds(ctx context.Context, userID string, limit int) ([]HomeSeed, error) {
+func (r *Repository) GetHomeSeeds(ctx context.Context, userID string, limit int) ([]HomeSeed, error) {
 	rows, _ := r.pool.Query(ctx, `
 		SELECT t.tmdb_id, t.title, bool_or(u.kind = 'RATED')
 		FROM user_titles u JOIN titles t USING (media_type, tmdb_id)
@@ -196,7 +196,7 @@ func (r *PostgresRepository) GetHomeSeeds(ctx context.Context, userID string, li
 
 // GetSimilarMovies returns films that share themes, moods and genres with a seed film.
 // Films the user already rated, saved or dismissed are left out.
-func (r *PostgresRepository) GetSimilarMovies(ctx context.Context, seedID int64, userID, country string, limit int) ([]SimilarMovie, error) {
+func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID, country string, limit int) ([]SimilarMovie, error) {
 	rows, _ := r.pool.Query(ctx, `
 		WITH same_genres AS (
 		    SELECT o.tmdb_id, count(*) AS n
@@ -240,7 +240,7 @@ func (r *PostgresRepository) GetSimilarMovies(ctx context.Context, seedID int64,
 // GetTopNames returns the most common names on a taste dimension: "provider", "theme" or "mood".
 // With a user ID it counts the films that user liked or saved. Without one it counts all good
 // films that are available in the country.
-func (r *PostgresRepository) GetTopNames(ctx context.Context, dimension, userID, country string, limit int) ([]string, error) {
+func (r *Repository) GetTopNames(ctx context.Context, dimension, userID, country string, limit int) ([]string, error) {
 	links, ok := map[string]string{
 		"provider": providerLinks + ` AND x.type = 'flatrate'`,
 		"theme":    themeLinks,
@@ -273,7 +273,7 @@ func (r *PostgresRepository) GetTopNames(ctx context.Context, dimension, userID,
 }
 
 // GetDismissedIDs returns the TMDB IDs of the films a user dismissed.
-func (r *PostgresRepository) GetDismissedIDs(ctx context.Context, userID string) (map[int64]bool, error) {
+func (r *Repository) GetDismissedIDs(ctx context.Context, userID string) (map[int64]bool, error) {
 	rows, _ := r.pool.Query(ctx, `
 		SELECT tmdb_id FROM user_titles WHERE owner_id = $1 AND kind = 'DISMISSED' AND media_type = 'movie'`, userID)
 	list, err := pgx.CollectRows(rows, pgx.RowTo[int64])

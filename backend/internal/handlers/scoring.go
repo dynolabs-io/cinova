@@ -15,11 +15,11 @@ import (
 
 // ScoringHandler handles GET/PUT /api/v1/me/scoring-profile.
 type ScoringHandler struct {
-	repo *graph.PostgresRepository
+	repo *graph.Repository
 }
 
 // NewScoringHandler creates a ScoringHandler.
-func NewScoringHandler(repo *graph.PostgresRepository) *ScoringHandler {
+func NewScoringHandler(repo *graph.Repository) *ScoringHandler {
 	return &ScoringHandler{repo: repo}
 }
 

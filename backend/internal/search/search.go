@@ -56,7 +56,7 @@ type Handler struct {
 }
 
 // NewHandler creates a new search Handler.
-func NewHandler(titles *graph.PostgresRepository, redis *store.RedisStore, cfg *config.Config, models http.RoundTripper) *Handler {
+func NewHandler(titles *graph.Repository, redis *store.RedisStore, cfg *config.Config, models http.RoundTripper) *Handler {
 	return &Handler{
 		titles: titles,
 		redis:  redis,

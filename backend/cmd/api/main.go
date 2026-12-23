@@ -62,7 +62,7 @@ func main() {
 	authHandler := auth.NewHandler(pg, rdb, jwtSvc)
 
 	// Handlers
-	repo := graph.NewPostgresRepository(pg.Pool())
+	repo := graph.NewRepository(pg.Pool())
 	movieHandler := handlers.NewMovieHandler(repo, rdb)
 	interactionHandler := handlers.NewInteractionHandler(repo, pg, rdb)
 	recommendHandler := handlers.NewRecommendHandler(repo, rdb)

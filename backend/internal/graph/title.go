@@ -40,7 +40,7 @@ const (
 )
 
 // GetMovie returns a film with everything but its providers, which depend on the country.
-func (r *PostgresRepository) GetMovie(ctx context.Context, tmdbID int) (*models.Movie, error) {
+func (r *Repository) GetMovie(ctx context.Context, tmdbID int) (*models.Movie, error) {
 	var m models.Movie
 	err := r.pool.QueryRow(ctx, `
 		SELECT `+movieColumns+`, t.keywords, `+titleGenres+`, `+titleThemes+`, `+titleMoods+`,
@@ -57,7 +57,7 @@ func (r *PostgresRepository) GetMovie(ctx context.Context, tmdbID int) (*models.
 }
 
 // GetTVShow returns a show with everything but its providers.
-func (r *PostgresRepository) GetTVShow(ctx context.Context, tmdbID int) (*models.TVShow, error) {
+func (r *Repository) GetTVShow(ctx context.Context, tmdbID int) (*models.TVShow, error) {
 	var s models.TVShow
 	err := r.pool.QueryRow(ctx, `
 		SELECT `+showColumns+`, t.keywords, `+titleGenres+`, `+titleThemes+`, `+titleMoods+`,
@@ -75,7 +75,7 @@ func (r *PostgresRepository) GetTVShow(ctx context.Context, tmdbID int) (*models
 
 // GetStreamingProviders returns where a title can be seen in a country. A provider that offers it
 // in several ways is there once, with the best of them.
-func (r *PostgresRepository) GetStreamingProviders(ctx context.Context, tmdbID int, mediaType string, country string) ([]models.Provider, error) {
+func (r *Repository) GetStreamingProviders(ctx context.Context, tmdbID int, mediaType string, country string) ([]models.Provider, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT DISTINCT ON (p.display_priority, p.provider_id)
 		       p.provider_id, p.name, p.logo_path, x.type, x.country
@@ -97,7 +97,7 @@ func (r *PostgresRepository) GetStreamingProviders(ctx context.Context, tmdbID i
 }
 
 // GetPerson returns a person with the films they acted in or directed, the newest first.
-func (r *PostgresRepository) GetPerson(ctx context.Context, tmdbID int) (*personWithFilmography, error) {
+func (r *Repository) GetPerson(ctx context.Context, tmdbID int) (*personWithFilmography, error) {
 	var p personWithFilmography
 	err := r.pool.QueryRow(ctx, `
 		SELECT p.tmdb_id, p.name, p.profile_path, COALESCE((
@@ -120,7 +120,7 @@ func (r *PostgresRepository) GetPerson(ctx context.Context, tmdbID int) (*person
 
 // GetAwardWinners returns every film that won, or was nominated for, an award.
 // Newest award year first, films without a year last.
-func (r *PostgresRepository) GetAwardWinners(ctx context.Context, wikidataID string) (*models.AwardWinners, error) {
+func (r *Repository) GetAwardWinners(ctx context.Context, wikidataID string) (*models.AwardWinners, error) {
 	wikidataID = clean(wikidataID)
 	var result models.AwardWinners
 	err := r.pool.QueryRow(ctx, `SELECT wikidata_id, award_name, ceremony_name FROM awards WHERE wikidata_id = $1`, wikidataID).

@@ -123,7 +123,7 @@ func enrichAll(ctx context.Context, mediaType string, batch func(triedBefore tim
 
 // forgetTries makes titles new again when the run failed and the model gave no answer for them.
 // The tries go from the most popular title down, so those would otherwise wait the longest.
-func forgetTries(ctx context.Context, repo *graph.PostgresRepository, mediaType string, ids []int64, runErr error) error {
+func forgetTries(ctx context.Context, repo *graph.Repository, mediaType string, ids []int64, runErr error) error {
 	if len(ids) == 0 || !errors.As(runErr, &finalError{}) {
 		return runErr
 	}

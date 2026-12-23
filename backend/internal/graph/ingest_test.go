@@ -27,7 +27,7 @@ import (
 
 // stored returns what a database holds: a line for the fields of each title and one for each
 // genre, person, provider and so on that belongs to it.
-func stored(t *testing.T, r *PostgresRepository) []string {
+func stored(t *testing.T, r *Repository) []string {
 	t.Helper()
 	ctx := context.Background()
 	films, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t WHERE t.media_type = 'movie'`)
@@ -107,7 +107,7 @@ func asStored(films []models.Movie, shows []models.TVShow) []string {
 }
 
 // wantStored compares line by line: a whole database in one message cannot be read.
-func wantStored(t *testing.T, what string, r *PostgresRepository, films []models.Movie, shows []models.TVShow) {
+func wantStored(t *testing.T, what string, r *Repository, films []models.Movie, shows []models.TVShow) {
 	t.Helper()
 	wantLines(t, what, stored(t, r), asStored(films, shows))
 }
@@ -128,7 +128,7 @@ func wantLines(t *testing.T, what string, got, expected []string) {
 }
 
 // allRows returns the rows of all tables of titles, with every column.
-func allRows(t *testing.T, r *PostgresRepository) []string {
+func allRows(t *testing.T, r *Repository) []string {
 	t.Helper()
 	out := lines(t, r, `SELECT 'tag ' || (to_jsonb(x) - 'tag_id' || (to_jsonb(g) - 'id'))::text FROM title_tags x JOIN tags g ON g.id = x.tag_id ORDER BY 1`)
 	for _, table := range []string{"titles", "title_search", "genres", "title_genres", "people", "title_people", "awards", "title_awards",
@@ -259,7 +259,7 @@ func TestListsAreReplaced(t *testing.T) {
 }
 
 // storeAll writes titles with all methods that write something of a title.
-func storeAll(t *testing.T, r *PostgresRepository, d testData) {
+func storeAll(t *testing.T, r *Repository, d testData) {
 	t.Helper()
 	ctx := context.Background()
 	tags := func(mediaType string, id int64, themes []models.Theme, moods []models.Mood) {
@@ -568,7 +568,7 @@ func (o *outage) begin() {
 func (o *outage) end() { o.down.Store(false) }
 
 // connect returns a repository with the database of r and a pool of its own.
-func (o *outage) connect(t *testing.T, r *PostgresRepository) *PostgresRepository {
+func (o *outage) connect(t *testing.T, r *Repository) *Repository {
 	t.Helper()
 	cfg := r.pool.Config()
 	cfg.MinConns = 0
@@ -588,7 +588,7 @@ func (o *outage) connect(t *testing.T, r *PostgresRepository) *PostgresRepositor
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
 	must(t, err)
 	t.Cleanup(pool.Close)
-	return NewPostgresRepository(pool)
+	return NewRepository(pool)
 }
 
 func TestALoadGoesOnAfterAnOutage(t *testing.T) {
@@ -952,7 +952,7 @@ func TestQualityReports(t *testing.T) {
 }
 
 // scores returns the score of each title by its media type and number.
-func scores(t *testing.T, r *PostgresRepository) map[string]float64 {
+func scores(t *testing.T, r *Repository) map[string]float64 {
 	t.Helper()
 	out := map[string]float64{}
 	for _, line := range stored(t, r) {

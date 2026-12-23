@@ -79,7 +79,7 @@ func want(t *testing.T, what string, got, expected any) {
 
 // postgresWith fills a schema of its own in the database with the URL TEST_DATABASE_URL, so the
 // tests of other packages can use that database too. The tests are skipped without it.
-func postgresWith(t *testing.T, d testData) *PostgresRepository {
+func postgresWith(t *testing.T, d testData) *Repository {
 	t.Helper()
 	address := os.Getenv("TEST_DATABASE_URL")
 	if address == "" {
@@ -108,7 +108,7 @@ func postgresWith(t *testing.T, d testData) *PostgresRepository {
 	_, err = s.Pool().Exec(ctx, store.CatalogSchema)
 	must(t, err)
 	loadPostgres(t, s.Pool(), d)
-	return NewPostgresRepository(s.Pool())
+	return NewRepository(s.Pool())
 }
 
 // loadPostgres copies the data into empty tables.

@@ -57,7 +57,7 @@ func cleanAll(ss []string) []string {
 
 // bestTitles returns the titles that meet the conditions, best score first. The first two
 // arguments are the country and the limit.
-func (r *PostgresRepository) bestTitles(ctx context.Context, c conditions) ([]models.Movie, error) {
+func (r *Repository) bestTitles(ctx context.Context, c conditions) ([]models.Movie, error) {
 	sql := `
 		WITH page AS (
 		    SELECT t.media_type, t.tmdb_id,
@@ -71,7 +71,7 @@ func (r *PostgresRepository) bestTitles(ctx context.Context, c conditions) ([]mo
 }
 
 // SearchTitles returns the films and shows that match the filter, best score first.
-func (r *PostgresRepository) SearchTitles(ctx context.Context, f SearchFilter, country string, limit int) ([]models.SearchResult, error) {
+func (r *Repository) SearchTitles(ctx context.Context, f SearchFilter, country string, limit int) ([]models.SearchResult, error) {
 	title, people := fold(clean(f.Title)), foldAll(cleanAll(f.People))
 	if (f.Title != "" && title == "") || len(people) < len(f.People) {
 		return []models.SearchResult{}, nil // asked for something without a letter: not the same as no filter
@@ -133,7 +133,7 @@ func (r *PostgresRepository) SearchTitles(ctx context.Context, f SearchFilter, c
 
 // GetChatCandidates returns up to 20 films that match what the model read from the
 // conversation, best score first.
-func (r *PostgresRepository) GetChatCandidates(ctx context.Context, f ChatFilters, country string) ([]models.MovieSummary, error) {
+func (r *Repository) GetChatCandidates(ctx context.Context, f ChatFilters, country string) ([]models.MovieSummary, error) {
 	c := conditions{args: []any{clean(country), 20}}
 	c.add(`t.media_type = 'movie' AND t.cinova_score >= ?`, f.MinScore)
 	if len(f.ExcludeIDs) > 0 {
@@ -196,7 +196,7 @@ func yearOf(date string) string {
 // GetUserChatContext returns the five most frequent themes of the films that someone rated or
 // saved, and the last five saved films. A film that is rated and saved counts twice. The type
 // of the owner is not needed: accounts and sessions never share an ID.
-func (r *PostgresRepository) GetUserChatContext(ctx context.Context, ownerID, _ string) (*UserChatContext, error) {
+func (r *Repository) GetUserChatContext(ctx context.Context, ownerID, _ string) (*UserChatContext, error) {
 	uc := &UserChatContext{}
 	err := r.pool.QueryRow(ctx, `
 		SELECT ARRAY(

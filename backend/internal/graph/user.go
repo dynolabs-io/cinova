@@ -25,7 +25,7 @@ var ErrNobodyActs = errors.New("the account does not exist, or the session was m
 
 // act runs the statement of an action. It reads who acts from the table "owner"; $2 is the media
 // type and $3 the TMDB number.
-func (r *PostgresRepository) act(ctx context.Context, ownerID, ownerType string, tmdbID int, mediaType, statement string, more ...any) error {
+func (r *Repository) act(ctx context.Context, ownerID, ownerType string, tmdbID int, mediaType, statement string, more ...any) error {
 	if err := checkMediaType(mediaType); err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func (r *PostgresRepository) act(ctx context.Context, ownerID, ownerType string,
 
 // storeAction stores what an owner did with a title, in place of an earlier action of this kind.
 // It stores nothing for a title that is not there. The score is nil unless it is a rating.
-func (r *PostgresRepository) storeAction(ctx context.Context, kind, ownerID, ownerType string, tmdbID int, mediaType string, score any) error {
+func (r *Repository) storeAction(ctx context.Context, kind, ownerID, ownerType string, tmdbID int, mediaType string, score any) error {
 	// What a person does now always counts, also when the stored time is ahead of the clock: the
 	// database can move to a machine that is behind. The time does not go back, or a merge could
 	// prefer something older
@@ -68,22 +68,22 @@ func (r *PostgresRepository) storeAction(ctx context.Context, kind, ownerID, own
 
 // RateTitle stores a rating of an owner: 1 for a like, -1 for a dislike. ownerType is "User" or
 // "Session".
-func (r *PostgresRepository) RateTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string, score float64) error {
+func (r *Repository) RateTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string, score float64) error {
 	return r.storeAction(ctx, "RATED", ownerID, ownerType, tmdbID, mediaType, score)
 }
 
 // SaveTitle puts a title on the watchlist of an owner.
-func (r *PostgresRepository) SaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
+func (r *Repository) SaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
 	return r.storeAction(ctx, "SAVED", ownerID, ownerType, tmdbID, mediaType, nil)
 }
 
 // DismissTitle keeps a title out of the recommendations of an owner.
-func (r *PostgresRepository) DismissTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
+func (r *Repository) DismissTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
 	return r.storeAction(ctx, "DISMISSED", ownerID, ownerType, tmdbID, mediaType, nil)
 }
 
 // UnsaveTitle takes a title off the watchlist of an owner.
-func (r *PostgresRepository) UnsaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
+func (r *Repository) UnsaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
 	err := r.act(ctx, ownerID, ownerType, tmdbID, mediaType, `
 		DELETE FROM user_titles u USING owner
 		WHERE u.owner_id = owner.id AND u.kind = 'SAVED' AND u.media_type = $2 AND u.tmdb_id = $3`)
@@ -95,7 +95,7 @@ func (r *PostgresRepository) UnsaveTitle(ctx context.Context, ownerID string, ow
 
 // GetWatchlist returns the films and shows on the watchlist of an owner, the last saved first.
 // They come with their providers in all countries.
-func (r *PostgresRepository) GetWatchlist(ctx context.Context, ownerID string, _ string) ([]models.Movie, error) {
+func (r *Repository) GetWatchlist(ctx context.Context, ownerID string, _ string) ([]models.Movie, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT `+movieColumns+`, `+titleGenres+`, (
 			SELECT jsonb_agg(jsonb_build_object('provider_id', p.provider_id, 'provider_name', p.name,
@@ -125,7 +125,7 @@ func (r *PostgresRepository) GetWatchlist(ctx context.Context, ownerID string, _
 }
 
 // GetSavedMovies returns the movies on the watchlists of several owners, by owner ID.
-func (r *PostgresRepository) GetSavedMovies(ctx context.Context, _ string, ownerIDs []string) (map[string][]models.SavedMovie, error) {
+func (r *Repository) GetSavedMovies(ctx context.Context, _ string, ownerIDs []string) (map[string][]models.SavedMovie, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT u.owner_id, t.tmdb_id, t.title, u.acted_at
 		FROM user_titles u JOIN titles t USING (media_type, tmdb_id)
@@ -148,7 +148,7 @@ func (r *PostgresRepository) GetSavedMovies(ctx context.Context, _ string, owner
 
 // UpsertScoringProfile stores the scoring profile of an account. It is an error when the account
 // does not exist.
-func (r *PostgresRepository) UpsertScoringProfile(ctx context.Context, userID string, profile models.ScoringProfile) error {
+func (r *Repository) UpsertScoringProfile(ctx context.Context, userID string, profile models.ScoringProfile) error {
 	_, err := r.pool.Exec(ctx, `
 		INSERT INTO scoring_profiles (user_id, preset, audience, critic, award, prestige, commercial)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -163,7 +163,7 @@ func (r *PostgresRepository) UpsertScoringProfile(ctx context.Context, userID st
 }
 
 // GetScoringProfile returns the scoring profile of an account, or the default if it has none.
-func (r *PostgresRepository) GetScoringProfile(ctx context.Context, userID string) (models.ScoringProfile, error) {
+func (r *Repository) GetScoringProfile(ctx context.Context, userID string) (models.ScoringProfile, error) {
 	var p models.ScoringProfile
 	err := r.pool.QueryRow(ctx, `
 		SELECT preset, audience, critic, award, prestige, commercial FROM scoring_profiles WHERE user_id = $1`,

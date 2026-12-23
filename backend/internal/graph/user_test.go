@@ -19,7 +19,7 @@ import (
 var userTitles = testData{movies: []models.Movie{fullMovie, bareMovie}, shows: []models.TVShow{fullShow, bareShow}}
 
 // storedActions returns a line for each stored action, with its time in seconds at the end.
-func storedActions(t *testing.T, r *PostgresRepository) []string {
+func storedActions(t *testing.T, r *Repository) []string {
 	t.Helper()
 	out := lines(t, r, `
 		SELECT concat_ws(' ', owner_id, kind, media_type, tmdb_id, score, '@' || extract(epoch FROM acted_at)::bigint) FROM user_titles`)
@@ -177,7 +177,7 @@ func TestScoringProfile(t *testing.T) {
 }
 
 // mergeSessions merges sessions into an account as auth does.
-func mergeSessions(t *testing.T, ctx context.Context, r *PostgresRepository, sessions []string, user string) {
+func mergeSessions(t *testing.T, ctx context.Context, r *Repository, sessions []string, user string) {
 	t.Helper()
 	s, err := store.NewPostgresStore(ctx, r.pool.Config().ConnString())
 	must(t, err)
