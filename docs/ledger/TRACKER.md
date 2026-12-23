@@ -7,9 +7,9 @@
 
 ## 2026-12-23 — Current state (34 open issues)
 
-Checked against the code, not against labels. Branch `fix/open-items-mobile-reels-discover`, **local only**: `hatiyildiz` has READ on this repo, so nothing is pushed.
+Checked against the code, not against labels. Everything is in [PR #114](https://github.com/dynolabs-io/cinova/pull/114), not merged. Merging starts the backend image build and `ios.yml`, which revokes Apple distribution certificates older than an hour on the shared team.
 
-What is proven: Go build, vet and unit tests pass, and the new SQL and Cypher pass on a temporary Postgres 16 and Neo4j 5.26 with a handful of test films. What is not: the mobile code has never been type-checked or run (no Node on the build host, CI needs a push), and nothing has run with production data.
+What is proven: Go build, vet and unit tests pass, and the new SQL and Cypher pass on a temporary Postgres 16 and Neo4j 5.26 with a handful of test films. The mobile code passes type check and lint in CI. What is not: nothing has run on a phone or with production data.
 
 ### Code written, needs CI + backend (#107) + device walk
 

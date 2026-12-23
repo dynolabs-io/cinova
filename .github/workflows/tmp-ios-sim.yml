@@ -1,0 +1,111 @@
+# TEMPORARY, for PR #114 only. Remove before merging.
+#
+# Builds the app for the iOS Simulator and runs the Maestro flows, so that the
+# app is seen running before ios.yml does the real build. Uses no secrets and
+# does not touch the Apple account. Steps are taken from ios.yml.
+name: tmp iOS simulator walk
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.maestro/**'
+      - '.github/workflows/tmp-ios-sim.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmp-ios-sim-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  walk:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: mobile/package-lock.json
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install dependencies and generate the iOS project
+        run: |
+          npm install --legacy-peer-deps
+          npx expo prebuild --platform ios --no-install --clean
+          cd ios && pod install
+
+      - name: Check native settings
+        run: |
+          plist=$(ls ios/*/Info.plist | grep -v Pods | head -1)
+          plutil -p "$plist" | grep -A12 -E "SupportedInterfaceOrientations|QueriesSchemes|UIBackgroundModes|Microphone|InitialOrientation"
+
+      - name: Create simulator
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          read -r TYPE RUNTIME < <(xcrun simctl list -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)
+          rt = sorted((r for r in d['runtimes'] if r.get('isAvailable') and 'iOS' in r['name']), key=lambda r: [int(x) for x in r['version'].split('.')])[-1]
+          types = [t['identifier'] for t in rt.get('supportedDeviceTypes', d['devicetypes']) if 'iPhone-1' in t['identifier']]
+          print(types[-1], rt['identifier'])
+          ")
+          echo "$TYPE on $RUNTIME"
+          UDID=$(xcrun simctl create walk "$TYPE" "$RUNTIME")
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+
+      - name: Build app
+        run: |
+          set -euo pipefail
+          cd ios
+          SCHEME=$(basename "$(ls -d *.xcworkspace | head -1)" .xcworkspace)
+          echo "SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          xcodebuild build -quiet \
+            -workspace "$SCHEME.xcworkspace" -scheme "$SCHEME" -configuration Release \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/sim-build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+            2>&1 | grep -vE "warning:|note:" | tail -80
+          ls "$RUNNER_TEMP/sim-build/Build/Products/Release-iphonesimulator" | grep "\.app$"
+
+      - name: Install app and Maestro
+        run: |
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl install "$SIM_UDID" "$RUNNER_TEMP/sim-build/Build/Products/Release-iphonesimulator/$SCHEME.app"
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Walk
+        working-directory: ${{ github.workspace }}
+        env:
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: '600000'
+        run: |
+          xcrun simctl spawn "$SIM_UDID" log stream --predicate "process == \"$SCHEME\"" > "$RUNNER_TEMP/sim.log" 2>&1 &
+          LOG=$!
+          result=0
+          maestro --device "$SIM_UDID" test .maestro/00-all.yaml || result=$?
+          kill $LOG || true
+          mkdir -p "$RUNNER_TEMP/shots" && find . -maxdepth 2 -name "*.png" -not -path "./mobile/*" -exec cp {} "$RUNNER_TEMP/shots/" \;
+          if grep -E "Terminating app due to uncaught exception|SIGABRT|EXC_BAD_ACCESS|Unhandled JS Exception" "$RUNNER_TEMP/sim.log" | head -20 | grep .; then
+            echo "::error::the app crashed"; exit 1
+          fi
+          exit $result
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/shots
+            ${{ runner.temp }}/sim.log
