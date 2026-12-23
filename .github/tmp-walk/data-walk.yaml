@@ -1,0 +1,39 @@
+appId: io.dynolabs.cinova
+---
+# TEMPORARY, for PR #114 only. Walk with the real backend and ten test films.
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- extendedWaitUntil:
+    visible: "New releases"
+    timeout: 60000
+- takeScreenshot: data-01-home
+- scrollUntilVisible:
+    element: "See all: Now on Netflix"
+    direction: DOWN
+    speed: 20
+- takeScreenshot: data-02-home-rows
+- tapOn: "See all: Now on Netflix"
+- extendedWaitUntil:
+    visible: "Clear filter"
+    timeout: 15000
+- takeScreenshot: data-03-discover-filtered
+- tapOn: "Reels, tab.*"
+- extendedWaitUntil:
+    visible: "More info about .*"
+    timeout: 20000
+- waitForAnimationToEnd:
+    timeout: 8000
+- takeScreenshot: data-04-reels
+- tapOn:
+    text: "More info about .*"
+    index: 0
+- extendedWaitUntil:
+    visible: "Cinova Score"
+    timeout: 20000
+- takeScreenshot: data-05-movie
+- scrollUntilVisible:
+    element: "Where to Watch"
+    direction: DOWN
+    speed: 20
+- takeScreenshot: data-06-movie-providers
