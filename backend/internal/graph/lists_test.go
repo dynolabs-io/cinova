@@ -393,6 +393,56 @@ func TestTiesInLists(t *testing.T) {
 	seeds, err := r.GetHomeSeeds(ctx, "eve", 2)
 	must(t, err)
 	want(t, "seeds", seeds, []HomeSeed{{1, "1", false}, {2, "2", false}})
+	similar, err = r.GetSimilarMovies(ctx, 9, "nobody", "US", 5)
+	must(t, err)
+	got = nil
+	for _, m := range similar {
+		got = append(got, m.Title)
+	}
+	want(t, "similar", got, []string{"1", "2", "3", "4", "5"})
+}
+
+// When nearly every match falls away, the few that are left are found, however low they rank.
+func TestSimilarMoviesWhenFewAreLeft(t *testing.T) {
+	d := testData{movies: []models.Movie{{TMDBID: 99, Title: "No genres, no tags", ReleaseDate: "2020-05-05", CinovaScore: 90,
+		PosterPath: "/poster.jpg", Providers: []models.Provider{inUS, inTR}}}}
+	for id := int64(1); id <= 40; id++ { // 2 and 3 are equal, 4 and 5, and so on
+		m := models.Movie{TMDBID: id, Title: fmt.Sprint(id), ReleaseDate: "2020-05-05", CinovaScore: float64(90 - id/2),
+			PosterPath: "/poster.jpg", Genres: []models.Genre{crime}, Providers: []models.Provider{inUS}}
+		if id == 30 || id == 38 {
+			m.Providers = append(m.Providers, inTR)
+		}
+		d.movies = append(d.movies, m)
+		for _, owner := range []string{"all", "most"} {
+			if owner == "all" || id < 38 {
+				d.actions = append(d.actions, userAction{ownerType: "User", ownerID: owner, kind: "DISMISSED", mediaType: "movie", tmdbID: id})
+			}
+		}
+	}
+	r, ctx := postgresWith(t, d), context.Background()
+	for _, tc := range []struct {
+		what, user, country string
+		seed                int64
+		want                []string
+	}{
+		{"all are left", "nobody", "US", 40, []string{"1", "2", "3", "4", "5"}},
+		{"two in the country", "nobody", "TR", 40, []string{"30", "38"}},
+		{"none in the country", "nobody", "DE", 40, []string{}},
+		{"most dismissed", "most", "US", 40, []string{"38", "39"}},
+		{"all dismissed", "all", "US", 40, []string{}},
+		{"seed without genres and tags", "nobody", "US", 99, []string{}},
+	} {
+		got, err := r.GetSimilarMovies(ctx, tc.seed, tc.user, tc.country, 5)
+		must(t, err)
+		if got == nil {
+			t.Errorf("%s: nil, which is null in the answer", tc.what)
+		}
+		names := []string{}
+		for _, m := range got {
+			names = append(names, m.Title)
+		}
+		want(t, tc.what, names, tc.want)
+	}
 }
 
 // The chance changes the order of similar ranks, but a film far below stays there.
