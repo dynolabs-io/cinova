@@ -3,7 +3,52 @@
 > **WHAT**: Live snapshot of open work bucketed by area + status. Cron-refreshable; current snapshot is hand-rolled until that automation lands.
 > **AUTHORITY**: 🟢 LIVE STATE. Refresh when issue board state materially changes (≥ 5 issue label changes) OR on any session-ending commit.
 > **POINTER**: Per-surface verification state in [TRUST.md](TRUST.md). What's shipped vs design in [../STATUS.md](../STATUS.md).
-> **AS-OF**: 2026-05-21 (post-dynolabs-io migration)
+> **AS-OF**: 2026-12-23. The section directly below is current. Everything after it is history.
+
+## 2026-12-23 — Current state (34 open issues)
+
+Checked against the code, not against labels. Branch `fix/open-items-mobile-reels-discover`, **local only**: `hatiyildiz` has READ on this repo, so nothing is pushed.
+
+What is proven: Go build, vet and unit tests pass. What is not: the mobile code has never been type-checked or run (no Node on the build host, CI needs a push), and the new Cypher and SQL have not run against a database.
+
+### Code written, needs CI + backend (#107) + device walk
+
+| # | Title | Note |
+|---|---|---|
+| 81 | IMDb / RT / Metacritic scores | Films show scores only after they are ingested again |
+| 83 | Rating dialog on reels | Was marked UAT passed, but reels still sent a fixed 8. The real dialog is new |
+| 88 | Personalised home feed | No AI-chat row. Reasons come from the stored synopsis or the row |
+| 89, 90, 92 | Reels: text above tab bar, 44px provider badges with name fallback, More info button | Video playback code not touched |
+| 91 | Watch on provider opens the app | Provider URL schemes are community-documented. Check each on a real iPhone |
+| 93 | Floating AI assistant + chat history | |
+| 94 | Inline autoplay trailer | Replaces the TrailerPlayer modal, so #80 is walked here |
+| 95 | Clickable awards | |
+| 96 | Discover filters | Genre, theme, mood and provider reach the API |
+
+### Marked `status/uat`, but not built
+
+| # | Title | What exists | What it needs |
+|---|---|---|---|
+| 48 | Sign in / sign up | Email sign-in. Session merge and token renewal fixed 2026-12-23 | Apple and Google buttons only say "Coming soon": needs developer credentials for both |
+| 49 | Push notifications | Token endpoint and a registration function that nothing calls | Sender, tap handling, preferences, APNs key in Expo. "Leaving soon" has no data source |
+| 50 | AdMob ads | Stub with placeholder ad unit IDs, used nowhere | AdMob account and IDs |
+| 51 | Rewarded ads | Nothing | AdMob account and IDs |
+| 52 | RevenueCat subscription | Stub that always returns false | RevenueCat account, store products |
+| 53 | Affiliate links | Nothing | Affiliate programme IDs |
+
+### Code present, walk still missing
+
+#46, #47, #67, #79, #82 (also needs `GROQ_API_KEY`), #84, #85, #87, #97
+
+### Blocked outside this repo
+
+| # | Title | Blocker |
+|---|---|---|
+| 103 | Flip repo back to private | **Overdue since 2026-07-20.** Repo admin only |
+| 106 | Build on the founder's iPhone | TestFlight builds expire after 90 days, so builds 14 and 18 are gone. Needs a new build. The last two `ios.yml` runs (2026-06-02) failed and their logs have expired |
+| 107 | Re-enable backend | Parked. `/healthz` returns 503 |
+| 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy says the app does not use the microphone, but voice input (#82) does |
+| 45 | Chromecast | Parked, needs a Chromecast |
 
 ## Recent session activity (2026-05-21)
 

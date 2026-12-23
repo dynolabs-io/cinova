@@ -2,7 +2,7 @@
 
 > **WHAT**: Snapshot of what's actually shipped today vs the target shape in [ARCHITECTURE.md](ARCHITECTURE.md). Refreshed on every code-complete PR. Live work + open backlog live in [ledger/TRACKER.md](ledger/TRACKER.md).
 > **AUTHORITY**: 📐 PERMANENT-refreshable. Each section dated; when reality drifts from this doc, fix the doc.
-> **AS-OF**: 2026-05-23
+> **AS-OF**: 2026-05-23, except the rows marked 2026-12-23
 
 ## Pillars at a glance
 
@@ -24,11 +24,11 @@
 | Mobile search (NL) | 🟢 Shipped — Axon NL→Cypher translation. |
 | Mobile AI chat | 🟡 Shipped with known quality gaps — see #84 (country hardcoded), #82 (voice input pending). |
 | Mobile watchlist | 🟢 Shipped — save / rate / dismiss persisted server-side. |
-| Push notifications | 🟡 Backend token registration shipped; client-side notification delivery pending #49. |
+| Push notifications | 🔴 2026-12-23: token endpoint only. The app never registers and nothing sends (#49). |
 | Streaming deep links | 🟡 Shipped with bugs — provider icons + open-in-app regressions (#90, #91, #46). |
-| Monetisation (AdMob + RevenueCat) | 🟡 Backend integration shipped; in-app placements pending #50, #51, #52. |
-| Affiliate deep links | 🟡 Pending #53. |
-| Google Cast / Chromecast | 🔴 In design — #45 `status/in-progress`. |
+| Monetisation (AdMob + RevenueCat) | 🔴 2026-12-23: unused stubs, no SDKs installed (#50, #51, #52). |
+| Affiliate deep links | 🔴 2026-12-23: not started (#53). |
+| Google Cast / Chromecast | 🔴 Parked — #45. |
 | App Store / Play Store submission | 🔴 In progress — #54, #55, #57. EAS workflow shipped (#73). |
 
 ## Backend modules — coverage vs design
