@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"slices"
@@ -279,7 +280,20 @@ func TestMergeKeepsTheLatestOfEverything(t *testing.T) {
 	})
 }
 
-// Everything below is different in Neo4j: it creates an owner who is not there.
+func TestMergeOfTwoActionsAtTheSameMomentKeepsTheOneOfTheAccount(t *testing.T) {
+	d := userTitles
+	d.actions = []userAction{
+		{ownerType: "User", ownerID: "ann", kind: "RATED", mediaType: "movie", tmdbID: 949, score: 1, at: testsBegan},
+		{ownerType: "Session", ownerID: "phone", kind: "RATED", mediaType: "movie", tmdbID: 949, score: -1, at: testsBegan},
+	}
+	forBoth(t, d, func(t *testing.T, ctx context.Context, r userRepo) {
+		mergeSessions(t, ctx, r, []string{"phone"}, "ann")
+		want(t, "rating", withoutTimes(storedActions(t, r)), []string{"ann RATED movie 949 1"})
+	})
+}
+
+// Everything below is different in Neo4j: it creates an owner who is not there, and its times can
+// go back.
 
 func TestActionsThatCannotBeStoredFail(t *testing.T) {
 	d := userTitles
@@ -288,16 +302,19 @@ func TestActionsThatCannotBeStoredFail(t *testing.T) {
 	r, ctx := postgresWith(t, d), context.Background()
 	_, err := r.pool.Exec(ctx, `UPDATE anonymous_sessions SET merged_at = now(), user_id = 'ann' WHERE uuid = 'merged'`)
 	must(t, err)
-	for _, tc := range []struct{ ownerType, id, mediaType string }{
-		{"User", "nobody", "movie"}, {"User", "phone", "movie"}, {"Session", "nobody", "movie"}, {"Session", "ann", "movie"}, {"Session", "merged", "movie"},
-		{"", "ann", "movie"}, {"User", "ann", ""}, {"User", "ann", "tvshow"}, {"Session", "phone", "Movie"},
+	for _, tc := range []struct {
+		ownerType, id, mediaType string
+		nobody                   bool // the handlers must be able to tell this from other errors
+	}{
+		{"User", "nobody", "movie", true}, {"User", "phone", "movie", true}, {"Session", "nobody", "movie", true}, {"Session", "ann", "movie", true}, {"Session", "merged", "movie", true},
+		{"", "ann", "movie", false}, {"User", "ann", "", false}, {"User", "ann", "tvshow", false}, {"Session", "phone", "Movie", false},
 	} {
 		for action, err := range map[string]error{
 			"rate": r.RateTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType, 1), "save": r.SaveTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType),
 			"dismiss": r.DismissTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType), "unsave": r.UnsaveTitle(ctx, tc.id, tc.ownerType, 949, tc.mediaType),
 		} {
-			if err == nil {
-				t.Errorf("%s by %v: no error", action, tc)
+			if err == nil || errors.Is(err, ErrNobodyActs) != tc.nobody {
+				t.Errorf("%s by %v: %v", action, tc, err)
 			}
 		}
 	}
@@ -316,14 +333,10 @@ func TestActionsThatCannotBeStoredFail(t *testing.T) {
 	}
 }
 
-func TestAnEarlierActionDoesNotReplaceALaterOne(t *testing.T) {
-	d := userTitles
-	d.actions = []userAction{
-		{ownerType: "User", ownerID: "ann", kind: "RATED", mediaType: "movie", tmdbID: 949, score: -1, at: testsBegan.Add(time.Hour)},
-		{ownerType: "User", ownerID: "ann", kind: "RATED", mediaType: "tv", tmdbID: 949, score: -1, at: testsBegan},
-	}
-	r, ctx := postgresWith(t, d), context.Background()
-	must(t, r.RateTitle(ctx, "ann", "User", 949, "movie", 1))
-	must(t, r.RateTitle(ctx, "ann", "User", 949, "tv", 1))
-	want(t, "ratings", withoutTimes(storedActions(t, r)), []string{"ann RATED movie 949 -1", "ann RATED tv 949 1"})
+func TestANewActionCountsAlsoWhenTheStoredTimeIsAhead(t *testing.T) {
+	d, ahead := userTitles, testsBegan.Add(time.Hour)
+	d.actions = []userAction{{ownerType: "User", ownerID: "ann", kind: "RATED", mediaType: "movie", tmdbID: 949, score: 1, at: ahead}}
+	r := postgresWith(t, d)
+	must(t, r.RateTitle(context.Background(), "ann", "User", 949, "movie", -1))
+	want(t, "rating", storedActions(t, r), []string{fmt.Sprintf("ann RATED movie 949 -1 @%d", ahead.Unix())})
 }

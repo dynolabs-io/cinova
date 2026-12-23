@@ -19,9 +19,12 @@ var actingOwner = map[string]string{
 	"Session": `SELECT uuid AS id FROM anonymous_sessions WHERE uuid = $1 AND merged_at IS NULL FOR SHARE`,
 }
 
+// ErrNobodyActs is the error of an action whose account was deleted, or whose session was deleted
+// or merged into an account. The person must not see an action as done that is not stored.
+var ErrNobodyActs = errors.New("the account does not exist, or the session was merged into one")
+
 // act runs the statement of an action. It reads who acts from the table "owner"; $2 is the media
-// type and $3 the TMDB number. It is an error when nobody is there to act: the person must not
-// see an action as done that is not stored.
+// type and $3 the TMDB number.
 func (r *PostgresRepository) act(ctx context.Context, ownerID, ownerType string, tmdbID int, mediaType, statement string, more ...any) error {
 	if err := checkMediaType(mediaType); err != nil {
 		return err
@@ -39,7 +42,7 @@ func (r *PostgresRepository) act(ctx context.Context, ownerID, ownerType string,
 		return err
 	}
 	if !found {
-		return errors.New("the account does not exist, or the session was merged into one")
+		return ErrNobodyActs
 	}
 	return nil
 }
@@ -47,16 +50,16 @@ func (r *PostgresRepository) act(ctx context.Context, ownerID, ownerType string,
 // storeAction stores what an owner did with a title, in place of an earlier action of this kind.
 // It stores nothing for a title that is not there. The score is nil unless it is a rating.
 func (r *PostgresRepository) storeAction(ctx context.Context, kind, ownerID, ownerType string, tmdbID int, mediaType string, score any) error {
-	// The last condition is for two actions at the same moment: the later one stays, also when
-	// the earlier one had to wait
+	// What a person does now always counts, also when the stored time is ahead of the clock: the
+	// database can move to a machine that is behind. The time does not go back, or a merge could
+	// prefer something older
 	err := r.act(ctx, ownerID, ownerType, tmdbID, mediaType, `
 		INSERT INTO user_titles (owner_id, kind, media_type, tmdb_id, score, acted_at)
 		SELECT owner.id, $4::text, t.media_type, t.tmdb_id, $5::float8, now()
 		FROM owner, titles t
 		WHERE t.media_type = $2 AND t.tmdb_id = $3
 		ON CONFLICT (owner_id, kind, media_type, tmdb_id) DO UPDATE
-		SET score = excluded.score, acted_at = excluded.acted_at
-		WHERE user_titles.acted_at <= excluded.acted_at`, kind, score)
+		SET score = excluded.score, acted_at = greatest(user_titles.acted_at, excluded.acted_at)`, kind, score)
 	if err != nil {
 		return fmt.Errorf("store action %s: %w", kind, err)
 	}
