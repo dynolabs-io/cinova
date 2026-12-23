@@ -33,7 +33,7 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | Push token | Medium | PostgreSQL `push_devices` | One per device, removed on logout. Sent to the Expo push service with the movie title. |
 | Search history | Low | Valkey (1h TTL) + Langfuse traces | Used to improve NL search quality. |
 | AI chat history | Medium | PostgreSQL (chat sessions table) + Langfuse traces | Linked to `user_id`. Deleting an account does **not** reach Langfuse, Temporal (its history holds the chat request until its retention ends) or Langflow: leave `LANGFUSE_URL`, `TEMPORAL_ADDRESS` and `LANGFLOW_URL` empty wherever real people use the app. |
-| TMDB IDs, movie/TV metadata | Public | PostgreSQL + Neo4j | Sourced from TMDB API; not user data. |
+| TMDB IDs, movie/TV metadata | Public | PostgreSQL | Sourced from TMDB API; not user data. |
 
 ## Secrets policy
 
@@ -44,7 +44,6 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | `TMDB_API_KEY` | `openova-private` Sealed Secret → K8s Secret `cinova-tmdb` | TMDB dashboard; rotate every 12 months or on suspected compromise. |
 | `JWT_SECRET` | `openova-private` Sealed Secret → K8s Secret `cinova-jwt` | Rotate on incident; rotation invalidates all in-flight access tokens (acceptable — clients hold refresh tokens). |
 | Postgres credentials | `openova-private` Sealed Secret → K8s Secret `cinova-postgres` | Rotate every 6 months. |
-| Neo4j credentials | `openova-private` Sealed Secret → K8s Secret `cinova-neo4j` | Rotate every 6 months. |
 | Valkey password | `openova-private` Sealed Secret → K8s Secret `cinova-valkey` | Rotate every 6 months. |
 | `AXON_TOKEN` | `openova-private` Sealed Secret → K8s Secret `cinova-axon` | Tied to Axon gateway's token lifecycle; rotate on rotation of Axon. |
 | `OPENOVA_PRIVATE_PAT` | GitHub repo secret on `dynolabs-io/cinova` | Rotate every 90 days; tied to the cinova-bot machine user. |

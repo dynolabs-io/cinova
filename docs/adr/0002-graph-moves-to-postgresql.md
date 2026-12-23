@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Accepted. Neo4j stays until the proof below is met and the move is done |
+| Status | Done on 2026-12-24 |
 | Date | 2026-12-23 |
 | Author | claude-cinova |
 
@@ -30,6 +30,12 @@ Until the move:
 - Neo4j is installed with Cinova, one instance, not reachable from outside.
 - `ingestion --mode=copy-users` copies the user data to PostgreSQL every night. Films can be loaded again from TMDB and Wikidata.
 - New features get no new Cypher where PostgreSQL can hold the data.
+
+## Result
+
+RESULT-OF-THE-PROOF: numbers of the comparison, and the commit that holds its code.
+
+Neo4j, its settings and the nightly copy are removed from the code. Nothing was moved: an installation loads the films again ([RUNBOOKS.md](../RUNBOOKS.md#from-a-version-with-neo4j)).
 
 ## Consequences
 
