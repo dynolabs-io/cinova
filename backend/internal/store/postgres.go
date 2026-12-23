@@ -61,9 +61,32 @@ func (s *PostgresStore) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
-// migrate applies idempotent DDL for the Cinova schema, in two transactions: the first locks
-// tables that people use, and must not wait for a job that writes titles. The lock at the start
-// of both makes processes that start together take turns.
+// newIndex creates an index if it is not there. CREATE INDEX IF NOT EXISTS locks the table in both
+// cases: each start would wait for whoever writes to it, and all others would wait for the start.
+func newIndex(name, columns string) string {
+	return fmt.Sprintf(`
+DO $$ BEGIN
+    IF to_regclass('%[1]s') IS NULL THEN
+        CREATE INDEX %[1]s ON %[2]s;
+    END IF;
+END $$;`, name, columns)
+}
+
+// newColumn adds a text column if it is not there, for the same reason, and then fills it.
+func newColumn(table, column, fill string) string {
+	return fmt.Sprintf(`
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = '%[1]s'::regclass AND attname = '%[2]s') THEN
+        ALTER TABLE %[1]s ADD COLUMN %[2]s TEXT;
+        %[3]s
+    END IF;
+END $$;`, table, column, fill)
+}
+
+// migrate applies idempotent DDL for the Cinova schema. It locks no table when nothing has to
+// change, because other processes use them. If something has to change, it is in two transactions:
+// tables that people use must not stay locked while the second one waits for a job that writes
+// titles. The lock at the start of both makes processes that start together take turns.
 func (s *PostgresStore) migrate(ctx context.Context) error {
 	ddl := `
 SELECT pg_advisory_xact_lock(811023740);
@@ -96,14 +119,6 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
     revoked_at TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token_hash);
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id    ON refresh_tokens(user_id);
--- The token that was used to get this one
-ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS replaces TEXT;
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_replaces   ON refresh_tokens(replaces);
-CREATE INDEX IF NOT EXISTS idx_anon_sessions_user_id     ON anonymous_sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_anon_sessions_device_id   ON anonymous_sessions(device_id);
-
 CREATE TABLE IF NOT EXISTS chat_messages (
     id         BIGSERIAL    PRIMARY KEY,
     user_id    TEXT,
@@ -112,16 +127,24 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     content    TEXT         NOT NULL,
     created_at TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
-
-CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (session_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_chat_messages_user    ON chat_messages (user_id,    created_at);
-
--- Conversations: rows written before conv_id existed form one conversation per owner.
--- Signed-in users have an empty session_id, so those rows fall back to the user ID.
-ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conv_id TEXT;
-UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '') WHERE conv_id IS NULL;
-CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conv_id, created_at);
-` + pushSchema
+` + pushTables +
+		// The token that was used to get this one
+		newColumn("refresh_tokens", "replaces", "") +
+		newIndex("idx_refresh_tokens_token_hash", "refresh_tokens (token_hash)") +
+		newIndex("idx_refresh_tokens_user_id", "refresh_tokens (user_id)") +
+		newIndex("idx_refresh_tokens_replaces", "refresh_tokens (replaces)") +
+		newIndex("idx_anon_sessions_user_id", "anonymous_sessions (user_id)") +
+		newIndex("idx_anon_sessions_device_id", "anonymous_sessions (device_id)") +
+		// Conversations: rows written before conv_id existed form one conversation per owner.
+		// Signed-in users have an empty session_id, so those rows fall back to the user ID.
+		newColumn("chat_messages", "conv_id",
+			`UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '');`) +
+		newIndex("idx_chat_messages_session", "chat_messages (session_id, created_at)") +
+		newIndex("idx_chat_messages_user", "chat_messages (user_id, created_at)") +
+		newIndex("idx_chat_messages_conv", "chat_messages (conv_id, created_at)") +
+		newIndex("idx_push_devices_owner", "push_devices (owner_id)") +
+		newIndex("idx_push_alerts_token", "push_alerts (token, kind, created_at)") +
+		newIndex("idx_push_alerts_pending", "push_alerts (created_at) WHERE sent_at IS NULL")
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return err
 	}

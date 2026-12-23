@@ -272,7 +272,8 @@ func TestNothingConfirmedIsLost(t *testing.T) {
 	}
 }
 
-func TestStartDoesNotWaitForAJobThatWritesTitles(t *testing.T) {
+// A new process starts beside those that run, and beside a job that writes titles.
+func TestAStartLocksNoTable(t *testing.T) {
 	s, ctx := testStore(t)
 	var indexes string
 	must(t, s.pool.QueryRow(ctx, `
@@ -281,7 +282,8 @@ func TestStartDoesNotWaitForAJobThatWritesTitles(t *testing.T) {
 	if want := "titles_by_popularity titles_by_release titles_by_score titles_pkey"; indexes != want {
 		t.Errorf("indexes: %s, want %s", indexes, want)
 	}
-	hold(t, s, ctx, `LOCK TABLE titles IN SHARE ROW EXCLUSIVE MODE`)
+	hold(t, s, ctx, `LOCK TABLE users, refresh_tokens, anonymous_sessions, chat_messages, push_devices, push_alerts,
+		streaming_checks, titles, user_titles, scoring_profiles IN ACCESS EXCLUSIVE MODE`)
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	must(t, s.migrate(ctx))

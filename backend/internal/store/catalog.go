@@ -8,10 +8,8 @@ package store
 // COLLATE "C" stands where a text is sorted or compared by size: the order is then the same in
 // every database, whatever its locale is.
 //
-// CREATE INDEX IF NOT EXISTS waits for writers also when the index exists, and every start would
-// wait for a running job. So the second direction of a link is a UNIQUE constraint, and the
-// indexes of titles are created only when they are not there.
-const CatalogSchema = `
+// The second direction of a link is a UNIQUE constraint: it needs no newIndex.
+var CatalogSchema = `
 -- Texts that are not known are '', as TMDB gives them
 CREATE TABLE IF NOT EXISTS titles (
     media_type TEXT   NOT NULL CHECK (media_type IN ('movie', 'tv')),
@@ -58,17 +56,10 @@ CREATE TABLE IF NOT EXISTS titles (
     number_of_episodes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (media_type, tmdb_id)
 );
-DO $$ BEGIN
-    IF to_regclass('titles_by_score') IS NULL THEN
-        CREATE INDEX titles_by_score ON titles (media_type, cinova_score DESC, popularity DESC, tmdb_id);
-    END IF;
-    IF to_regclass('titles_by_popularity') IS NULL THEN
-        CREATE INDEX titles_by_popularity ON titles (media_type, popularity DESC, cinova_score DESC, tmdb_id);
-    END IF;
-    IF to_regclass('titles_by_release') IS NULL THEN
-        CREATE INDEX titles_by_release ON titles (media_type, released);
-    END IF;
-END $$;
+` +
+	newIndex("titles_by_score", "titles (media_type, cinova_score DESC, popularity DESC, tmdb_id)") +
+	newIndex("titles_by_popularity", "titles (media_type, popularity DESC, cinova_score DESC, tmdb_id)") +
+	newIndex("titles_by_release", "titles (media_type, released)") + `
 
 -- What Go makes of the texts of a title for search (graph/text.go). It is not in titles, because
 -- PostgreSQL moves the long texts of an enriched title out of its row, and a search reads them all.

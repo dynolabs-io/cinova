@@ -11,7 +11,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/owner"
 )
 
-const pushSchema = `
+const pushTables = `
 CREATE TABLE IF NOT EXISTS push_devices (
     token           TEXT        PRIMARY KEY,
     owner_id        TEXT        NOT NULL,
@@ -23,8 +23,6 @@ CREATE TABLE IF NOT EXISTS push_devices (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE INDEX IF NOT EXISTS idx_push_devices_owner ON push_devices (owner_id);
 
 CREATE TABLE IF NOT EXISTS streaming_checks (
     tmdb_id    BIGINT      NOT NULL,
@@ -45,9 +43,6 @@ CREATE TABLE IF NOT EXISTS push_alerts (
     sent_at       TIMESTAMPTZ,
     ticket_id     TEXT
 );
-
-CREATE INDEX IF NOT EXISTS idx_push_alerts_token   ON push_alerts (token, kind, created_at);
-CREATE INDEX IF NOT EXISTS idx_push_alerts_pending ON push_alerts (created_at) WHERE sent_at IS NULL;
 `
 
 // SavePushDevice registers a device or updates its owner and settings. A token
