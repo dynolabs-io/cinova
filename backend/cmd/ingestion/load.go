@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/rs/zerolog/log"
+
+	"github.com/dynolabs-io/cinova/backend/internal/enrichment"
+	"github.com/dynolabs-io/cinova/backend/internal/tmdb"
 )
 
 const (
@@ -18,23 +22,27 @@ const (
 	// the week between two loads.
 	loadResumeWithin = 6 * 24 * time.Hour
 
-	// maxFailedBatches is after how many failed batches in a row an enrichment stops.
-	maxFailedBatches = 3
+	// maxFailedCalls is after how many failed calls in a row an enrichment stops.
+	maxFailedCalls = 5
+
+	// enrichRetryAfter is when a title without a synopsis is tried again.
+	enrichRetryAfter = 3 * 24 * time.Hour
 )
 
 type loadPositions interface {
-	LoadPosition(ctx context.Context, mediaType string, since time.Time) (int, time.Time, error)
-	SaveLoadPosition(ctx context.Context, mediaType string, startedAt time.Time, lastID int) error
+	LoadPosition(ctx context.Context, load string, since time.Time) (int, time.Time, error)
+	SaveLoadPosition(ctx context.Context, load string, startedAt time.Time, lastID int) error
 }
 
-// loadAll runs load for all IDs, in steps, and goes on where an interrupted load stopped.
-// load returns how many of its IDs failed. When more than half of a step fails the source
-// is probably down: the load stops there, so that the next run tries the step again.
-func loadAll(ctx context.Context, pos loadPositions, mediaType string, ids []int, restart bool, load func(ids []int) (failed int)) error {
+// loadAll runs do for all IDs, in steps, and goes on where an interrupted load with the same
+// name stopped. do returns how many of its IDs failed. When the source is down the load stops,
+// so that the next run tries the step again. IDs that are new in the list since the interrupted
+// load began can be left out until the next one.
+func loadAll(ctx context.Context, pos loadPositions, load string, ids []int, restart bool, do func(ids []int) (failed int)) error {
 	slices.Sort(ids)
 	startedAt := time.Now()
 	if !restart {
-		last, began, err := pos.LoadPosition(ctx, mediaType, startedAt.Add(-loadResumeWithin))
+		last, began, err := pos.LoadPosition(ctx, load, startedAt.Add(-loadResumeWithin))
 		if err != nil {
 			return err
 		}
@@ -42,52 +50,80 @@ func loadAll(ctx context.Context, pos loadPositions, mediaType string, ids []int
 			startedAt = began
 			i, _ := slices.BinarySearch(ids, last+1)
 			ids = ids[i:]
-			log.Info().Str("media_type", mediaType).Time("began", began).Int("after_id", last).Int("left", len(ids)).
+			log.Info().Str("load", load).Time("began", began).Int("after_id", last).Int("left", len(ids)).
 				Msg("going on with an earlier full load, --restart loads everything again")
 		}
 	}
 	for step := range slices.Chunk(ids, loadStep) {
-		failed := load(step)
+		failed := do(step)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if failed > len(step)/2 {
-			return fmt.Errorf("full load of %s stopped: %d of %d titles failed after ID %d", mediaType, failed, len(step), step[0]-1)
+		if sourceDown(failed, len(step)) {
+			return fmt.Errorf("full load (%s) stopped: %d of %d titles failed after ID %d", load, failed, len(step), step[0]-1)
 		}
-		if err := pos.SaveLoadPosition(ctx, mediaType, startedAt, step[len(step)-1]); err != nil {
+		if err := pos.SaveLoadPosition(ctx, load, startedAt, step[len(step)-1]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// enrichAll tries every title without a synopsis once, most popular first. batch takes the
-// next titles after leaving out skip of them, and returns how many it took and how many of
-// those have a synopsis now.
-func enrichAll(ctx context.Context, mediaType string, batch func(skip int) (taken, stored int, err error)) error {
-	skip, total, failures, start := 0, 0, 0, time.Now()
-	for {
-		taken, stored, err := batch(skip)
-		if ctx.Err() != nil {
-			return ctx.Err()
+// enrichAll gives every title without a synopsis one try, most popular first. Titles that got
+// none in an earlier run follow after enrichRetryAfter, one by one, because one title can spoil
+// the answer for all others in its call. batch takes up to size titles that were never tried,
+// or were last tried before triedBefore, and remembers the try.
+func enrichAll(ctx context.Context, mediaType string, batch func(triedBefore time.Time, size int) (taken, stored int, err error)) error {
+	total, start := 0, time.Now()
+	for _, again := range []bool{false, true} {
+		triedBefore, size := time.Time{}, enrichment.BatchSize
+		if again {
+			triedBefore, size = start.Add(-enrichRetryAfter), 1
 		}
-		skip += taken - stored // they are still first in line
-		total += stored
-		if err != nil {
-			failures++
-			log.Warn().Err(err).Str("media_type", mediaType).Int("failures", failures).Msg("enrichment batch failed")
-			if failures == maxFailedBatches {
-				return fmt.Errorf("enrichment of %s stopped after %d failed batches in a row: %w", mediaType, failures, err)
+		for failures := 0; failures < maxFailedCalls; {
+			taken, stored, err := batch(triedBefore, size)
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			continue
+			if taken == 0 {
+				if err != nil {
+					return err
+				}
+				break
+			}
+			total += stored
+			if stored > 0 {
+				failures = 0
+				log.Info().Str("media_type", mediaType).Int("enriched", total).
+					Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("enrichment progress")
+				continue
+			}
+			failures++
+			if err == nil {
+				err = errors.New("the answer has no text for any title")
+			}
+			log.Warn().Err(err).Str("media_type", mediaType).Bool("again", again).Int("failures", failures).Msg("enrichment call failed")
+			// Titles that failed before say little about the model: the others of them follow tomorrow
+			if failures == maxFailedCalls && !again {
+				return finalError{fmt.Errorf("enrichment of %s stopped after %d failed calls in a row: %w", mediaType, failures, err)}
+			}
 		}
-		failures = 0
-		if taken == 0 {
-			break
-		}
-		log.Info().Str("media_type", mediaType).Int("enriched", total).Int("left_out", skip).
-			Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("enrichment progress")
 	}
-	log.Info().Str("media_type", mediaType).Int("enriched", total).Int("left_out", skip).Msg("enrichment complete")
+	log.Info().Str("media_type", mediaType).Int("enriched", total).Msg("enrichment complete")
 	return nil
 }
+
+// sourceDown tells whether so many titles failed that the source is probably down.
+func sourceDown(failed, total int) bool {
+	return failed > max(total/2, 10)
+}
+
+// isGone tells whether TMDB no longer has the title. Its lists can name titles that are deleted.
+func isGone(err error) bool {
+	return errors.Is(err, tmdb.ErrNotFound)
+}
+
+// finalError is a failure that stays when the run is repeated at once.
+type finalError struct{ error }
+
+func (e finalError) Unwrap() error { return e.error }

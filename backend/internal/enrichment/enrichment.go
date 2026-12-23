@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,8 +18,12 @@ import (
 )
 
 const (
-	axonBatchTimeout = 600 * time.Second
-	batchSize        = 10 // smaller batch — Sonnet 4.6 generates more tokens per item
+	// BatchSize is how many titles one call gets. The answer has about 700 tokens per title,
+	// and nobody else gets one meanwhile.
+	BatchSize = 5
+
+	// CallLimit is how long one call can take.
+	CallLimit = 5 * time.Minute
 
 	enrichmentSystemPrompt = `You are an editorial enrichment assistant for Cinova, a film and TV discovery platform. You receive structured metadata for each title including: title, tagline, TMDB overview, keywords, and when available a full Wikipedia plot_summary (400-800 words).
 
@@ -46,13 +49,13 @@ type Client struct {
 	httpClient *http.Client
 }
 
-// NewClient creates an enrichment Client.
+// NewClient creates an enrichment Client. models must limit how long a call can take.
 func NewClient(axonURL, axonAPIKey, model string, models http.RoundTripper) *Client {
 	return &Client{
 		axonURL:    axonURL,
 		axonAPIKey: axonAPIKey,
 		model:      model,
-		httpClient: &http.Client{Timeout: axonBatchTimeout, Transport: models},
+		httpClient: &http.Client{Transport: models},
 	}
 }
 
@@ -121,10 +124,10 @@ type batchInput struct {
 	PlotSummary string   `json:"plot_summary,omitempty"`
 }
 
-// ProcessMovieBatch enriches movies with AI-extracted themes, moods and texts and stores
-// them in the graph. It returns how many of them have a synopsis now.
+// ProcessMovieBatch enriches movies with AI-extracted themes, moods and texts, in one call,
+// and stores them in the graph. It returns how many of them have a synopsis now.
 func (c *Client) ProcessMovieBatch(ctx context.Context, movies []models.Movie, repo *graph.MovieRepository) (int, error) {
-	return c.enrichAll(ctx, movies, repo, "movie")
+	return c.enrichBatch(ctx, movies, repo, "movie")
 }
 
 // ProcessTVBatch is ProcessMovieBatch for TV shows.
@@ -140,21 +143,7 @@ func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo
 			PlotSummary: s.PlotSummary,
 		})
 	}
-	return c.enrichAll(ctx, movies, repo, "tvshow")
-}
-
-// enrichAll goes on after a failed batch: an answer that is no JSON says nothing about the next.
-func (c *Client) enrichAll(ctx context.Context, movies []models.Movie, repo graphWriter, mediaType string) (int, error) {
-	stored := 0
-	var errs []error
-	for i := 0; i < len(movies) && ctx.Err() == nil; i += batchSize {
-		n, err := c.enrichBatch(ctx, movies[i:min(i+batchSize, len(movies))], repo, mediaType)
-		stored += n
-		if err != nil {
-			errs = append(errs, err)
-		}
-	}
-	return stored, errors.Join(append(errs, ctx.Err())...)
+	return c.enrichBatch(ctx, movies, repo, "tvshow")
 }
 
 type graphWriter interface {
@@ -164,8 +153,7 @@ type graphWriter interface {
 	UpdateTVShowEnrichmentText(ctx context.Context, tmdbID int64, cinovaSynopsis, cinovaEditorial string) error
 }
 
-// enrichBatch sends one batch of up to batchSize items to Axon and upserts results. It
-// returns how many titles got a synopsis.
+// enrichBatch sends the titles to Axon and upserts results. It returns how many got a synopsis.
 func (c *Client) enrichBatch(ctx context.Context, movies []models.Movie, repo graphWriter, mediaType string) (int, error) {
 	// Build input — skip movies with no overview
 	inputs := make([]batchInput, 0, len(movies))

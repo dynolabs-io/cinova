@@ -86,7 +86,7 @@ func main() {
 	videoInfoHandler := handlers.NewVideoInfoHandler(cfg.YouTubeAPIKey)
 
 	// Search
-	modelCalls := axon.NewTransport(cfg.AxonMaxCalls, func(ctx context.Context) {
+	modelCalls := axon.NewTransport(cfg.AxonMaxCalls, 5*time.Minute, func(ctx context.Context) {
 		if err := rdb.MarkModelInUse(ctx); err != nil {
 			log.Warn().Err(err).Msg("batch jobs cannot see that the model is in use")
 		}

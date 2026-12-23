@@ -38,13 +38,17 @@ func TestCountsWhatGotASynopsis(t *testing.T) {
 	defer axon.Close()
 
 	movies := []models.Movie{}
-	for id := int64(1); id <= batchSize+1; id++ {
+	for id := int64(1); id <= BatchSize; id++ {
 		movies = append(movies, models.Movie{TMDBID: id, Overview: "Text"})
 	}
 	graph := &fakeGraph{texts: map[int64]string{}}
-	stored, err := NewClient(axon.URL, "", "m", http.DefaultTransport).enrichAll(context.Background(), movies, graph, "movie")
-	if stored != 1 || err == nil || calls != 2 {
-		t.Errorf("stored %d after %d calls, error %v: want 1, 2 and the error of the second batch", stored, calls, err)
+	client := NewClient(axon.URL, "", "m", http.DefaultTransport)
+	stored, err := client.enrichBatch(context.Background(), movies, graph, "movie")
+	if stored != 1 || err != nil || calls != 1 {
+		t.Errorf("stored %d after %d calls, %v", stored, calls, err)
+	}
+	if stored, err = client.enrichBatch(context.Background(), movies, graph, "movie"); stored != 0 || err == nil {
+		t.Errorf("an answer without JSON: stored %d, %v", stored, err)
 	}
 	if want := map[int64]string{1: "One", 2: ""}; !reflect.DeepEqual(graph.texts, want) {
 		t.Errorf("texts %v, want %v", graph.texts, want)

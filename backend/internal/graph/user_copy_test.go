@@ -165,3 +165,58 @@ func TestASessionHasOneNode(t *testing.T) {
 		}
 	}
 }
+
+// TestStartsTogether starts two processes on an old graph with duplicate sessions, while
+// people rate a film.
+func TestStartsTogether(t *testing.T) {
+	r, ctx := testRepo(t)
+	must(t, r.driver.RunWriteUnit(ctx, `DROP CONSTRAINT session_owner_id`, nil))
+	must(t, r.driver.RunWriteUnit(ctx, `DROP CONSTRAINT movie_tmdb_id`, nil))
+	must(t, r.driver.RunWriteUnit(ctx, `CREATE INDEX session_id FOR (s:Session) ON (s.id)`, nil))
+	const phones = 200
+	must(t, r.driver.RunWriteUnit(ctx, `UNWIND range(1, $n) AS i UNWIND [1, 2] AS copy CREATE (:Session {id: 'phone-' + i})`,
+		map[string]interface{}{"n": phones}))
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	confirmed := map[string]bool{}
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := w + 1; i <= phones; i += 4 {
+				id := fmt.Sprint("phone-", i)
+				if r.RateTitle(ctx, id, "Session", 949, "movie", 1) == nil {
+					mu.Lock()
+					confirmed[id] = true
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := r.driver.EnsureSchema(ctx); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	profiles := 0
+	for _, rec := range userRecords(t, r, ctx) {
+		if rec.Kind == "PROFILE" {
+			profiles++
+			if len(rec.Props) != 0 {
+				t.Errorf("left on the session: %v", rec.Props)
+			}
+		} else {
+			delete(confirmed, rec.OwnerID)
+		}
+	}
+	if profiles != phones || len(confirmed) != 0 {
+		t.Errorf("%d sessions, want %d; ratings lost: %v", profiles, phones, confirmed)
+	}
+}

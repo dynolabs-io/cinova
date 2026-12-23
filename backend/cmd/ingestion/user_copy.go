@@ -47,8 +47,8 @@ func runCopyUsers(ctx context.Context, pg *store.PostgresStore, repo *graph.Movi
 func checkShrunk(records int, copies []models.UserCopy) error {
 	for _, c := range copies {
 		if records < c.Records/2 {
-			return fmt.Errorf("the graph has %d user records, the copy of %s has %d: if data was lost, run --mode=restore-users --copy=%[2]s",
-				records, c.TakenAt.UTC().Format(time.RFC3339), c.Records)
+			return finalError{fmt.Errorf("the graph has %d user records, the copy of %s has %d: if data was lost, run --mode=restore-users --copy=%[2]s",
+				records, c.TakenAt.UTC().Format(time.RFC3339), c.Records)}
 		}
 	}
 	return nil
@@ -87,7 +87,7 @@ func runRestoreUsers(ctx context.Context, pg *store.PostgresStore, repo *graph.M
 		}
 		if err := loadTitle(ctx, repo, tmdbClient, wikiClient, t, country); err != nil {
 			log.Error().Err(err).Str("media_type", t.MediaType).Int64("tmdb_id", t.TMDBID).Msg("title not loaded")
-			if !errors.Is(err, tmdb.ErrNotFound) {
+			if !isGone(err) {
 				failed++
 			}
 		}

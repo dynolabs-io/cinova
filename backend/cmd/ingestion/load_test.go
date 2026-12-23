@@ -68,43 +68,83 @@ func TestFullLoadGoesOn(t *testing.T) {
 	}
 }
 
-func TestEnrichmentTriesEveryTitleOnce(t *testing.T) {
-	// Titles 2 and 5 never get a synopsis
-	waiting, tried := []int{1, 2, 3, 4, 5, 6, 7}, map[int]int{}
-	batch := func(skip int) (int, int, error) {
-		rest := waiting[min(skip, len(waiting)):]
-		taken := append([]int{}, rest[:min(3, len(rest))]...)
-		stored := 0
-		for _, id := range taken {
-			tried[id]++
-			if id == 2 || id == 5 {
-				continue
-			}
-			stored++
-			for i, w := range waiting {
-				if w == id {
-					waiting = append(append([]int{}, waiting[:i]...), waiting[i+1:]...)
-					break
-				}
-			}
-		}
-		return len(taken), stored, nil
-	}
-	if err := enrichAll(context.Background(), "movie", batch); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(waiting, []int{2, 5}) || len(tried) != 7 {
-		t.Errorf("left %v, tried %v", waiting, tried)
-	}
-	for id, n := range tried {
-		if n != 1 {
-			t.Errorf("title %d tried %d times", id, n)
+func TestAFewFailuresDoNotStopALoad(t *testing.T) {
+	for _, c := range []struct {
+		failed, total int
+		down          bool
+	}{{1, 1, false}, {10, 10, false}, {250, 500, false}, {251, 500, true}, {11, 20, true}} {
+		if sourceDown(c.failed, c.total) != c.down {
+			t.Errorf("%d of %d: down should be %v", c.failed, c.total, c.down)
 		}
 	}
+}
 
+func TestEnrichmentGoesOnAfterABadTitle(t *testing.T) {
+	// Every call with one of the titles 1, 11, 21 and 31 gets an answer that nobody can use
+	const titles = 100
+	tried, done, calls := map[int]time.Time{}, map[int]bool{}, 0
+	now := time.Now()
+	batch := func(triedBefore time.Time, size int) (int, int, error) {
+		taken, bad := []int{}, false
+		for id := 1; id <= titles && len(taken) < size; id++ {
+			at, before := tried[id]
+			if !done[id] && (triedBefore.IsZero() && !before || !triedBefore.IsZero() && before && at.Before(triedBefore)) {
+				taken = append(taken, id)
+				bad = bad || id <= 31 && id%10 == 1
+			}
+		}
+		if len(taken) == 0 {
+			return 0, 0, nil
+		}
+		calls++
+		if bad {
+			for _, id := range taken {
+				tried[id] = now
+			}
+			return len(taken), 0, errors.New("no JSON")
+		}
+		for _, id := range taken {
+			done[id] = true
+		}
+		return len(taken), len(taken), nil
+	}
+	run := func() error { calls = 0; return enrichAll(context.Background(), "movie", batch) }
+	if err := run(); err != nil || len(done) != 80 || calls != 20 {
+		t.Errorf("first night: %d done after %d calls, %v", len(done), calls, err)
+	}
+	if err := run(); err != nil || calls != 0 {
+		t.Errorf("next night: %d calls, %v", calls, err)
+	}
+	now = now.Add(-enrichRetryAfter - time.Hour)
+	for id := range tried {
+		tried[id] = now
+	}
+	now = time.Now()
+	if err := run(); err != nil || len(done) != 96 || calls != 20 {
+		t.Errorf("days later: %d done after %d calls, %v", len(done), calls, err)
+	}
+}
+
+func TestEnrichmentStopsWhenTheModelIsDown(t *testing.T) {
 	down, calls := errors.New("down"), 0
-	err := enrichAll(context.Background(), "movie", func(int) (int, int, error) { calls++; return 30, 0, down })
-	if !errors.Is(err, down) || calls != maxFailedBatches {
-		t.Errorf("model down: %v after %d batches", err, calls)
+	err := enrichAll(context.Background(), "movie", func(time.Time, int) (int, int, error) { calls++; return 5, 0, down })
+	if !errors.Is(err, down) || !errors.As(err, &finalError{}) || calls != maxFailedCalls {
+		t.Errorf("%v after %d calls", err, calls)
+	}
+	// Titles that never work are no reason to call the run failed
+	calls = 0
+	err = enrichAll(context.Background(), "movie", func(triedBefore time.Time, _ int) (int, int, error) {
+		if triedBefore.IsZero() {
+			return 0, 0, nil
+		}
+		calls++
+		return 1, 0, nil
+	})
+	if err != nil || calls != maxFailedCalls {
+		t.Errorf("only old failures: %v after %d calls", err, calls)
+	}
+	graphDown := func(time.Time, int) (int, int, error) { return 0, 0, down }
+	if err := enrichAll(context.Background(), "movie", graphDown); !errors.Is(err, down) || errors.As(err, &finalError{}) {
+		t.Errorf("graph down: %v", err)
 	}
 }

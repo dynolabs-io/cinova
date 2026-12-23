@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"iter"
+	"slices"
 	"strings"
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
@@ -133,26 +134,56 @@ func (r *MovieRepository) RestoreUserRecords(ctx context.Context, records []mode
 // mergeDuplicateSessions repairs sessions that have more than one node. Until the ID was
 // unique, two first requests at the same moment made one node each.
 func (d *Driver) mergeDuplicateSessions(ctx context.Context) error {
-	const duplicates = `
-		MATCH (s:Session)
+	records, err := d.RunQuery(ctx, `
+		MATCH (s:Session) WHERE s.id IS NOT NULL
+		WITH s.id AS id, count(*) AS nodes WHERE nodes > 1
+		RETURN id
+	`, nil)
+	if err != nil {
+		return fmt.Errorf("find duplicate sessions: %w", err)
+	}
+	ids := make([]string, 0, len(records))
+	for _, rec := range records {
+		ids = append(ids, strVal(rec.AsMap()["id"]))
+	}
+
+	// The first statement locks the nodes, so that no rating is added to a node that goes
+	const extras = `
+		MATCH (s:Session) WHERE s.id IN $ids
 		WITH s ORDER BY elementId(s)
 		WITH s.id AS id, collect(s) AS nodes
-		WHERE size(nodes) > 1
 		UNWIND tail(nodes) AS extra
 		WITH head(nodes) AS keep, extra`
+	statements := []string{`MATCH (s:Session) WHERE s.id IN $ids SET s.merging = true`}
 	for kind, at := range timeProp {
-		if err := d.RunWriteUnit(ctx, fmt.Sprintf(duplicates+`
+		statements = append(statements, fmt.Sprintf(extras+`
 			MATCH (extra)-[old:%[1]s]->(n)
 			WITH keep, n, old ORDER BY old.%[2]s
 			WITH keep, n, last(collect(old)) AS latest
 			MERGE (keep)-[rel:%[1]s]->(n)
 			SET rel += CASE WHEN rel.%[2]s IS NULL OR rel.%[2]s < latest.%[2]s THEN properties(latest) ELSE {} END
-		`, kind, at), nil); err != nil {
-			return fmt.Errorf("merge duplicate sessions, %s: %w", kind, err)
-		}
+		`, kind, at))
 	}
-	if err := d.RunWriteUnit(ctx, duplicates+` DETACH DELETE extra`, nil); err != nil {
-		return fmt.Errorf("delete duplicate sessions: %w", err)
+	statements = append(statements, extras+` DETACH DELETE extra`, `MATCH (s:Session) WHERE s.id IN $ids REMOVE s.merging`)
+
+	session := d.driver.NewSession(ctx, neo4j.SessionConfig{AccessMode: neo4j.AccessModeWrite})
+	defer session.Close(ctx)
+	for batch := range slices.Chunk(ids, 1000) {
+		_, err := session.ExecuteWrite(ctx, func(tx neo4j.ManagedTransaction) (any, error) {
+			for _, cypher := range statements {
+				result, err := tx.Run(ctx, cypher, map[string]any{"ids": batch})
+				if err != nil {
+					return nil, err
+				}
+				if _, err := result.Consume(ctx); err != nil {
+					return nil, err
+				}
+			}
+			return nil, nil
+		})
+		if err != nil {
+			return fmt.Errorf("merge duplicate sessions: %w", err)
+		}
 	}
 	return nil
 }

@@ -22,19 +22,21 @@ const (
 // is closed. Waiting ends with the context of the request.
 type Transport struct {
 	slots  chan struct{}
+	limit  time.Duration
 	before func(context.Context)
 	base   http.RoundTripper
 	pause  func(attempt int) time.Duration
 }
 
 // NewTransport allows maxCalls calls at once. If before is not nil it runs before each call
-// and can delay it.
-func NewTransport(maxCalls int, before func(context.Context)) *Transport {
+// and can delay it. limit is how long one call can take, without the waiting.
+func NewTransport(maxCalls int, limit time.Duration, before func(context.Context)) *Transport {
 	if before == nil {
 		before = func(context.Context) {}
 	}
 	return &Transport{
 		slots:  make(chan struct{}, max(maxCalls, 1)),
+		limit:  limit,
 		before: before,
 		base:   http.DefaultTransport,
 		pause: func(attempt int) time.Duration {
@@ -53,20 +55,19 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		release := sync.OnceFunc(func() { <-t.slots })
+		callCtx, cancel := context.WithTimeout(ctx, t.limit)
+		release := sync.OnceFunc(func() { cancel(); <-t.slots })
 
-		if attempt > 0 {
-			req = req.Clone(ctx)
-			if req.GetBody != nil {
-				body, err := req.GetBody()
-				if err != nil {
-					release()
-					return nil, err
-				}
-				req.Body = body
+		call := req.WithContext(callCtx)
+		if attempt > 0 && req.GetBody != nil {
+			body, err := req.GetBody()
+			if err != nil {
+				release()
+				return nil, err
 			}
+			call.Body = body
 		}
-		resp, err := t.base.RoundTrip(req)
+		resp, err := t.base.RoundTrip(call)
 		if err != nil {
 			release()
 			return nil, err

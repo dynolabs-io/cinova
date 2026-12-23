@@ -124,17 +124,9 @@ func (d *Driver) EnsureSchema(ctx context.Context) error {
 		`CREATE INDEX movie_vertical_trailer IF NOT EXISTS FOR (m:Movie) ON (m.vertical_trailer_youtube_key)`,
 	}
 
-	session := d.driver.NewSession(ctx, neo4j.SessionConfig{
-		AccessMode: neo4j.AccessModeWrite,
-	})
-	defer session.Close(ctx)
-
 	for _, stmt := range statements {
-		result, err := session.Run(ctx, stmt, nil)
-		if err == nil {
-			_, err = result.Consume(ctx)
-		}
-		if err != nil {
+		// Processes that start together can deadlock here. A write transaction is repeated then.
+		if err := d.RunWriteUnit(ctx, stmt, nil); err != nil {
 			return fmt.Errorf("neo4j schema %q: %w", stmt, err)
 		}
 	}

@@ -175,9 +175,9 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 
 | Mode | Command | When |
 |---|---|---|
-| Delta | `go run ./cmd/ingestion --mode=delta --country=<ISO>` | Daily CronJob — syncs recent TMDB changes |
-| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. A run that was cut off goes on where it stopped if it began less than 6 days ago, `--restart` loads everything again. Stops with an error when more than half of 500 titles in a row fail |
-| Enrichment | `--mode=enrich-only` | Nightly CronJob — themes/moods via Axon. Tries each title once per run, one call at a time, and waits while somebody uses the chat or the search. Stops with an error after three failed batches in a row |
+| Delta | `go run ./cmd/ingestion --mode=delta --country=<ISO>` | Daily CronJob — syncs recent TMDB changes, without the texts |
+| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. Loads the titles, without the texts. A run that was cut off goes on where it stopped if it began less than 6 days ago with the same settings, `--restart` loads everything again. Stops with an error when more than half of 500 titles in a row fail |
+| Enrichment | `--mode=enrich-only` | Nightly CronJob — themes, moods and texts via Axon. The only mode that calls the model: one call at a time, and it waits while somebody uses the chat or the search. A title without a result is tried again after three days, alone. Stops with an error after five failed calls in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
 | Copy of the user data | `--mode=copy-users` | Daily 01:00 UTC. Copies ratings, watchlists, dismissals and scoring profiles from Neo4j to Postgres. A successful run deletes the copies older than 14 days. See [Neo4j was lost](#neo4j-was-lost) when it fails |
@@ -185,13 +185,15 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
 
+A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer, or user data is gone and somebody has to look.
+
 ### Neo4j was lost
 
 `--mode=copy-users` ends with an error when the graph has less than half of the records of an earlier copy, and names that copy. It then deletes no copies, so there is time to look.
 
 1. Start Neo4j with an empty volume. The API and the ingestion create the schema themselves.
-2. `ingestion --mode=restore-users --copy=<time>` with the copy from the error. Titles that are missing are loaded from TMDB first, one after the other, about one to two seconds each. If it ends with an error, run it again.
-3. Run `--mode=full` to load the rest of the films.
+2. `ingestion --mode=restore-users --copy=<time>` with the copy from the error. Titles that are missing are loaded from TMDB first, one after the other, about one to two seconds each. If it ends with an error, or if people used the app meanwhile, run it again.
+3. Run `--mode=full` to load the rest of the films, then `--mode=enrich-only` for the texts.
 
 The restore keeps whatever is newer than the copy. Things that somebody removed after the copy was taken come back.
 

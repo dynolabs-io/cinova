@@ -26,7 +26,7 @@ func TestRepeatsWhenBusy(t *testing.T) {
 		_, _ = w.Write([]byte("answer"))
 	}))
 	defer srv.Close()
-	tr := NewTransport(1, func(context.Context) { marks.Add(1) })
+	tr := NewTransport(1, time.Minute, func(context.Context) { marks.Add(1) })
 	var pauses []int
 	tr.pause = func(attempt int) time.Duration { pauses = append(pauses, attempt); return time.Millisecond }
 
@@ -51,7 +51,7 @@ func TestGivesUp(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	}))
 	defer srv.Close()
-	tr := NewTransport(1, nil)
+	tr := NewTransport(1, time.Minute, nil)
 	tr.pause = func(int) time.Duration { return 0 }
 	resp, err := (&http.Client{Transport: tr}).Get(srv.URL)
 	if err != nil || resp.StatusCode != http.StatusTooManyRequests || calls.Load() != maxRetries+1 {
@@ -74,7 +74,7 @@ func TestGivesUp(t *testing.T) {
 func TestOneCallAtATime(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("x")) }))
 	defer srv.Close()
-	client := &http.Client{Transport: NewTransport(1, nil)}
+	client := &http.Client{Transport: NewTransport(1, time.Minute, nil)}
 	first, err := client.Get(srv.URL) // an answer that is still being read
 	if err != nil {
 		t.Fatal(err)
@@ -93,8 +93,34 @@ func TestOneCallAtATime(t *testing.T) {
 	_ = second.Body.Close()
 }
 
+func TestLimitIsForTheCallAlone(t *testing.T) {
+	const limit = 200 * time.Millisecond
+	slow := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			<-slow
+		}
+		_, _ = w.Write([]byte("answer"))
+	}))
+	defer srv.Close()
+	defer close(slow) // before the server, which waits for its answers
+	client := &http.Client{Transport: NewTransport(1, limit, func(context.Context) { time.Sleep(2 * limit) })}
+	resp, err := client.Get(srv.URL) // waits longer than the limit
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(b) != "answer" || err != nil {
+		t.Errorf("answer %q, %v", b, err)
+	}
+	if _, err := client.Get(srv.URL + "/slow"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a call without end: %v", err)
+	}
+}
+
 func TestPausesGrow(t *testing.T) {
-	tr := NewTransport(1, nil)
+	tr := NewTransport(1, time.Minute, nil)
 	for attempt, limit := range []time.Duration{1, 2, 4, 8, 16, 32, 60} {
 		if p := tr.pause(attempt); p < limit*time.Second/2 || p > limit*time.Second {
 			t.Errorf("pause %d is %s", attempt, p)
