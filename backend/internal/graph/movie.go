@@ -260,6 +260,9 @@ func (r *MovieRepository) UpsertMovie(ctx context.Context, movie *models.Movie) 
 		    m.collection_name      = $collection_name,
 		    m.adult                = $adult,
 		    m.cinova_score         = $cinova_score,
+		    m.imdb_score           = coalesce($imdb_score, m.imdb_score),
+		    m.rt_score             = coalesce($rt_score, m.rt_score),
+		    m.metacritic_score     = coalesce($metacritic_score, m.metacritic_score),
 		    m.plot_summary         = CASE WHEN $plot_summary <> '' THEN $plot_summary ELSE coalesce(m.plot_summary, '') END,
 		    m.cinova_synopsis      = CASE WHEN $cinova_synopsis <> '' THEN $cinova_synopsis ELSE coalesce(m.cinova_synopsis, '') END,
 		    m.cinova_editorial     = CASE WHEN $cinova_editorial <> '' THEN $cinova_editorial ELSE coalesce(m.cinova_editorial, '') END
@@ -288,6 +291,9 @@ func (r *MovieRepository) UpsertMovie(ctx context.Context, movie *models.Movie) 
 		"collection_name":     movie.CollectionName,
 		"adult":               movie.Adult,
 		"cinova_score":        movie.CinovaScore,
+		"imdb_score":          optionalFloat(movie.IMDbScore),
+		"rt_score":            optionalFloat(movie.RTScore),
+		"metacritic_score":    optionalFloat(movie.MetacriticScore),
 		"plot_summary":        movie.PlotSummary,
 		"cinova_synopsis":     movie.CinovaSynopsis,
 		"cinova_editorial":    movie.CinovaEditorial,
@@ -414,7 +420,7 @@ func (r *MovieRepository) UpsertMovie(ctx context.Context, movie *models.Movie) 
 			byCountry[p.Country] = append(byCountry[p.Country], p)
 		}
 		for country, provs := range byCountry {
-			if err := r.UpsertProvider(ctx, int(movie.TMDBID), provs, country); err != nil {
+			if err := r.UpsertProvider(ctx, int(movie.TMDBID), "movie", provs, country); err != nil {
 				return fmt.Errorf("UpsertMovie providers: %w", err)
 			}
 		}
@@ -442,28 +448,33 @@ func (r *MovieRepository) UpsertPerson(ctx context.Context, person *models.Perso
 	})
 }
 
-// UpsertProvider creates or updates streaming provider availability for a title.
-func (r *MovieRepository) UpsertProvider(ctx context.Context, tmdbID int, providers []models.Provider, country string) error {
+// UpsertProvider replaces the streaming providers of a title in one country.
+// mediaType is "movie" or "tv": TMDB numbers them separately, so an ID alone can
+// match one of each.
+func (r *MovieRepository) UpsertProvider(ctx context.Context, tmdbID int, mediaType string, providers []models.Provider, country string) error {
+	nodeLabel := "Movie"
+	if mediaType == "tv" {
+		nodeLabel = "TVShow"
+	}
+
 	// Remove stale provider edges for this country before re-adding
-	if err := r.driver.RunWriteUnit(ctx, `
-		MATCH (n)-[a:AVAILABLE_ON {country: $country}]->(:Provider)
-		WHERE (n:Movie OR n:TVShow) AND n.tmdb_id = $tmdb_id
+	if err := r.driver.RunWriteUnit(ctx, fmt.Sprintf(`
+		MATCH (:%s {tmdb_id: $tmdb_id})-[a:AVAILABLE_ON {country: $country}]->(:Provider)
 		DELETE a
-	`, map[string]interface{}{"tmdb_id": tmdbID, "country": country}); err != nil {
+	`, nodeLabel), map[string]interface{}{"tmdb_id": tmdbID, "country": country}); err != nil {
 		return fmt.Errorf("UpsertProvider remove stale: %w", err)
 	}
 
 	for _, p := range providers {
-		if err := r.driver.RunWriteUnit(ctx, `
+		if err := r.driver.RunWriteUnit(ctx, fmt.Sprintf(`
 			MERGE (prov:Provider {provider_id: $provider_id})
 			SET prov.provider_name    = $provider_name,
 			    prov.logo_path        = $logo_path,
 			    prov.display_priority = $display_priority
 			WITH prov
-			MATCH (n)
-			WHERE (n:Movie OR n:TVShow) AND n.tmdb_id = $tmdb_id
+			MATCH (n:%s {tmdb_id: $tmdb_id})
 			MERGE (n)-[a:AVAILABLE_ON {country: $country, type: $type}]->(prov)
-		`, map[string]interface{}{
+		`, nodeLabel), map[string]interface{}{
 			"provider_id":      p.ProviderID,
 			"provider_name":    p.ProviderName,
 			"logo_path":        p.LogoPath,
@@ -552,6 +563,9 @@ func movieNodeToModel(v interface{}) *models.Movie {
 	m.CollectionName = strVal(props["collection_name"])
 	m.Adult = boolVal(props["adult"])
 	m.CinovaScore = float64Val(props["cinova_score"])
+	m.IMDbScore = floatPtr(props["imdb_score"])
+	m.RTScore = floatPtr(props["rt_score"])
+	m.MetacriticScore = floatPtr(props["metacritic_score"])
 	m.PlotSummary = strVal(props["plot_summary"])
 	m.CinovaSynopsis = strVal(props["cinova_synopsis"])
 	m.CinovaEditorial = strVal(props["cinova_editorial"])
@@ -837,14 +851,14 @@ func (r *MovieRepository) UpsertTVShow(ctx context.Context, show *models.TVShow)
 		}
 	}
 
-	// Upsert providers grouped by country (UpsertProvider handles Movie and TVShow nodes)
+	// Upsert providers grouped by country
 	if len(show.Providers) > 0 {
 		byCountry := make(map[string][]models.Provider)
 		for _, p := range show.Providers {
 			byCountry[p.Country] = append(byCountry[p.Country], p)
 		}
 		for country, provs := range byCountry {
-			if err := r.UpsertProvider(ctx, int(show.TMDBID), provs, country); err != nil {
+			if err := r.UpsertProvider(ctx, int(show.TMDBID), "tv", provs, country); err != nil {
 				return fmt.Errorf("UpsertTVShow providers: %w", err)
 			}
 		}

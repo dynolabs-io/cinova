@@ -34,7 +34,8 @@ import CinovaScore from '../../components/ui/CinovaScore';
 import { getDiscoverMosaicFeed, saveTitle } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { hapticSuccess } from '../../services/haptics';
-import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
+import { offerWatchlistAlerts } from '../../services/notifications';
+import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -320,7 +321,11 @@ function isPortraitVideo(movie: Movie): boolean {
 // current movie has a video key (and a next movie exists as companion).
 const VIDEO_EVERY = 3;
 
-function groupMovies(movies: Movie[]): Group[] {
+// Templates that fit the last 1, 2 or 3 movies of a finished feed
+const TAIL_TEMPLATES: Record<number, number> = { 1: 2, 2: 8, 3: 1 };
+
+/** `complete`: no more pages will come, so leftover movies get a row of their own. */
+function groupMovies(movies: Movie[], complete: boolean): Group[] {
   const groups: Group[] = [];
   let i = 0;
   let seqPos = 0;
@@ -341,9 +346,13 @@ function groupMovies(movies: Movie[]): Group[] {
       tGroupsSinceVideo = 0;
     } else {
       // Poster template group — all movies (including video-having ones)
-      const tIdx = SEQUENCE[seqPos % SEQUENCE.length];
+      const left = movies.length - i;
+      let tIdx = SEQUENCE[seqPos % SEQUENCE.length];
+      if (TEMPLATES[tIdx].count > left) {
+        if (!complete) break;
+        tIdx = TAIL_TEMPLATES[left];
+      }
       const count = TEMPLATES[tIdx].count;
-      if (i + count > movies.length) break;
       groups.push({ type: 'poster', tIdx, movies: movies.slice(i, i + count) });
       i += count;
       seqPos++;
@@ -360,28 +369,27 @@ export default function DiscoverScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const country = useAppStore((s) => s.country);
-  const { genre, theme, mood } = useLocalSearchParams<{ genre?: string; theme?: string; mood?: string }>();
-  const activeFilter = genre
-    ? { type: 'genre', value: genre }
-    : theme
-    ? { type: 'theme', value: theme }
-    : mood
-    ? { type: 'mood', value: mood }
-    : null;
+  const { genre, theme, mood, provider } = useLocalSearchParams<{
+    genre?: string;
+    theme?: string;
+    mood?: string;
+    provider?: string;
+  }>();
+  const activeFilters = Object.entries({ genre, theme, mood, provider }).filter(([, value]) => value);
 
   const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
 
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } =
+  const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading, isError, refetch } =
     useInfiniteQuery({
-      queryKey: ['discover-feed', country, genre, theme, mood],
-      queryFn: ({ pageParam = 1 }) => getDiscoverMosaicFeed(country, pageParam as number),
+      queryKey: ['discover-feed', country, genre, theme, mood, provider],
+      queryFn: ({ pageParam = 1 }) =>
+        getDiscoverMosaicFeed(country, pageParam as number, 20, { genre, theme, mood, provider }),
       initialPageParam: 1,
       getNextPageParam: (lastPage, allPages) =>
         lastPage.length === 20 ? allPages.length + 1 : undefined,
     });
 
-  const movies: Movie[] = (data?.pages ?? []).flat();
-  const groups = useMemo(() => groupMovies(movies), [movies]);
+  const groups = useMemo(() => groupMovies((data?.pages ?? []).flat(), !hasNextPage), [data, hasNextPage]);
 
   const handleSave = useCallback(async (movie: Movie) => {
     setSavedIds((prev) => new Set(prev).add(movie.id));
@@ -393,7 +401,9 @@ export default function DiscoverScreen() {
         next.delete(movie.id);
         return next;
       });
+      return;
     }
+    offerWatchlistAlerts();
   }, []);
 
   const handleScroll = useCallback(
@@ -418,12 +428,18 @@ export default function DiscoverScreen() {
 
   return (
     <View style={styles.container}>
-      {activeFilter && (
+      {activeFilters.length > 0 && (
         <View style={[styles.filterBanner, { top: insets.top + 8 }]}>
-          <Text style={styles.filterLabel}>{activeFilter.type}: {activeFilter.value}</Text>
+          <Text style={styles.filterLabel} numberOfLines={1}>
+            {activeFilters.map(([type, value]) => `${type}: ${value}`).join(' · ')}
+          </Text>
           <TouchableOpacity
-            onPress={() => router.replace('/(tabs)/discover')}
+            // Not router.replace: that drops Discover from the tab back history
+            onPress={() => router.setParams({ genre: undefined, theme: undefined, mood: undefined, provider: undefined })}
             style={styles.filterClear}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Clear filter"
           >
             <Text style={styles.filterClearText}>✕</Text>
           </TouchableOpacity>
@@ -436,11 +452,28 @@ export default function DiscoverScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
           paddingTop: 0,
-          paddingBottom: insets.bottom + 80,
+          paddingBottom: insets.bottom + Layout.chatButtonClearance,
           gap: GAP,
-          backgroundColor: '#000',
+          backgroundColor: groups.length > 0 ? '#000' : Colors.background,
         }}
       >
+        {groups.length === 0 && (
+          <View style={[styles.empty, { paddingTop: insets.top + 120 }]}>
+            <Text style={styles.loadingText}>
+              {isError
+                ? 'Could not load films'
+                : activeFilters.length > 0
+                ? 'No films match this filter in your region'
+                : 'No films available in your region yet'}
+            </Text>
+            {isError && (
+              <TouchableOpacity onPress={() => refetch()} style={styles.retryBtn}>
+                <Text style={styles.retryText}>Retry</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {groups.map((g, idx) => {
           if (g.type === 'video_landscape') {
             return (
@@ -516,6 +549,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
+  empty: {
+    alignItems: 'center',
+    gap: Spacing[4],
+  },
+  retryBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing[6],
+    paddingVertical: Spacing[3],
+  },
+  retryText: {
+    color: Colors.textPrimary,
+    fontWeight: Typography.semibold,
+  },
   loadingText: {
     color: Colors.textSecondary,
     fontSize: Typography.base,
@@ -532,8 +579,8 @@ const styles = StyleSheet.create({
     zIndex: 20,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.75)',
-    borderRadius: Radius.full ?? 999,
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.full,
     paddingHorizontal: Spacing[4],
     paddingVertical: Spacing[2],
     gap: Spacing[2],
@@ -547,7 +594,7 @@ const styles = StyleSheet.create({
   },
   filterClear: { padding: Spacing[1] },
   filterClearText: {
-    color: Colors.textMuted,
+    color: Colors.textPrimary,
     fontSize: Typography.sm,
   },
 });

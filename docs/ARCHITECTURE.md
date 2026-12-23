@@ -175,11 +175,11 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| `POST` | `/api/v1/auth/session` | None | Create anonymous session |
+| `POST` | `/api/v1/auth/anonymous` | None | Token for the device's anonymous session, created on first use ([ADR 0001](adr/0001-anonymous-session-follows-device.md)) |
 | `POST` | `/api/v1/auth/signup` | Anon JWT | Register + migrate anonymous session |
 | `POST` | `/api/v1/auth/login` | None | Email/password login |
 | `POST` | `/api/v1/auth/refresh` | Refresh token | Rotate refresh token |
-| `POST` | `/api/v1/auth/logout` | JWT | Revoke refresh token |
+| `POST` | `/api/v1/auth/logout` | Refresh token | End this sign-in |
 
 ### Discovery
 
@@ -191,6 +191,9 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `GET` | `/api/v1/movie/{id}?country=US` | Full movie detail + streaming |
 | `GET` | `/api/v1/tv/{id}?country=US` | Full TV-show detail + streaming |
 | `GET` | `/api/v1/person/{id}` | Director/actor detail + filmography |
+| `GET` | `/api/v1/discover/mosaic?country=US&page=1&genre=&theme=&mood=&provider=` | Discover grid, filters optional |
+| `GET` | `/api/v1/home?country=US` | Home feed: personalised rows when signed in, editorial rows otherwise |
+| `GET` | `/api/v1/award/{wikidata_id}/winners` | Films that won, or were nominated for, an award |
 
 ### User
 
@@ -201,7 +204,10 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `POST` | `/api/v1/me/save` | Save to watchlist |
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
 | `PATCH` | `/api/v1/me/country` | Update country preference |
-| `POST` | `/api/v1/me/push-token` | Register push-notification token |
+| `POST` | `/api/v1/me/push-token` | Register a device for push notifications, or update its region and settings |
+| `DELETE` | `/api/v1/me/push-token` | Remove a device, sent before signing out |
+| `GET` | `/api/v1/me/chat/sessions` | The caller's past AI conversations |
+| `GET` | `/api/v1/me/chat/sessions/{conv_id}/messages` | Messages of one conversation |
 
 ### Infrastructure
 
@@ -209,6 +215,19 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 |---|---|---|
 | `GET` | `/healthz` | Liveness probe |
 | `GET` | `/readyz` | Readiness (DB + cache check) |
+
+## Push notifications
+
+`ingestion --mode=notify` runs once a day (Temporal schedule `cinova-notify-daily`, 17:00 UTC, task queue `cinova-notify`). It has its own queue because a full ingestion occupies the other one for up to two days.
+
+1. For every movie on the watchlist of someone with alerts on, it asks TMDB which services offer it and compares that with the last check (`streaming_checks`). The first check of a movie only records what is there.
+2. A new subscription service becomes one alert per device in `push_alerts`. The graph is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.
+3. Devices that opted in get one recommendation a week.
+4. Alerts go out through the Expo push service, at most three per device for streaming, or one summary when there are more. After 15 minutes the run reads the delivery receipts and removes devices that are gone. Alerts that were not sent or not delivered are retried for three days, so an alert can arrive twice in rare cases. Alerts that wait for one person are dropped when someone else signs in on the phone.
+
+Movies only: the app has no screen for TV shows. There are no "leaving soon" alerts, because TMDB does not say when a title leaves a service.
+
+The app asks for permission after the first saved movie, never at launch.
 
 ## Caching strategy
 

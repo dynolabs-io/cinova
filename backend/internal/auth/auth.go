@@ -49,15 +49,18 @@ type Handler struct {
 	pg     *store.PostgresStore
 	redis  *store.RedisStore
 	jwtSvc *JWTService
+	graph  GraphMerger
 }
 
 // NewHandler creates a new auth Handler.
-func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService) *Handler {
-	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc}
+func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService, graph GraphMerger) *Handler {
+	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc, graph: graph}
 }
 
 // AnonymousHandler handles POST /api/v1/auth/anonymous.
-// Generates a UUID session, stores it in Postgres, and returns a JWT.
+// Returns a JWT for the device's current anonymous session, or for a new one.
+// The app calls this each time its access token expires, so the session has to
+// stay the same or the watchlist and ratings would be lost with every renewal.
 func (h *Handler) AnonymousHandler(w http.ResponseWriter, r *http.Request) {
 	var req models.AnonymousRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err.Error() != "EOF" {
@@ -65,35 +68,17 @@ func (h *Handler) AnonymousHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionUUID := uuid.New().String()
-
-	if err := h.pg.CreateAnonymousSession(r.Context(), sessionUUID, req.DeviceID); err != nil {
-		log.Error().Err(err).Msg("create anonymous session")
+	sessionUUID, err := anonymousSessionFor(r.Context(), h.pg, req.DeviceID)
+	if err != nil {
+		log.Error().Err(err).Msg("anonymous session")
 		writeError(w, "internal_error", "failed to create session", http.StatusInternalServerError)
 		return
 	}
 
-	accessToken, err := h.jwtSvc.GenerateAccessToken(sessionUUID, sessionUUID, true)
+	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), sessionUUID, sessionUUID, true, "")
 	if err != nil {
-		log.Error().Err(err).Msg("generate anonymous access token")
-		writeError(w, "internal_error", "failed to generate token", http.StatusInternalServerError)
-		return
-	}
-
-	refreshToken, err := h.jwtSvc.GenerateRefreshToken(sessionUUID, sessionUUID, true)
-	if err != nil {
-		log.Error().Err(err).Msg("generate anonymous refresh token")
-		writeError(w, "internal_error", "failed to generate refresh token", http.StatusInternalServerError)
-		return
-	}
-
-	tokenID := uuid.New().String()
-	tokenHash := hashToken(refreshToken)
-	expiresAt := time.Now().Add(time.Duration(h.jwtSvc.refreshTTLSec) * time.Second)
-
-	if err := h.pg.StoreRefreshToken(r.Context(), tokenID, sessionUUID, sessionUUID, tokenHash, true, expiresAt); err != nil {
-		log.Error().Err(err).Msg("store anonymous refresh token")
-		writeError(w, "internal_error", "failed to store refresh token", http.StatusInternalServerError)
+		log.Error().Err(err).Msg("issue anonymous token pair")
+		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
 		return
 	}
 
@@ -147,14 +132,9 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Merge anonymous session if provided
-	if req.SessionUUID != "" {
-		if err := h.pg.MergeAnonymousSession(r.Context(), req.SessionUUID, user.ID); err != nil {
-			log.Warn().Err(err).Str("session_uuid", req.SessionUUID).Msg("merge anonymous session failed (non-fatal)")
-		}
-	}
+	h.mergeOnSignIn(r.Context(), req.SessionUUID, user.ID)
 
-	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), user.ID, "", false)
+	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), user.ID, "", false, "")
 	if err != nil {
 		log.Error().Err(err).Msg("issue token pair on signup")
 		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
@@ -195,14 +175,9 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Merge anonymous session if provided
-	if req.SessionUUID != "" {
-		if err := h.pg.MergeAnonymousSession(r.Context(), req.SessionUUID, user.ID); err != nil {
-			log.Warn().Err(err).Str("session_uuid", req.SessionUUID).Msg("merge anonymous session failed (non-fatal)")
-		}
-	}
+	h.mergeOnSignIn(r.Context(), req.SessionUUID, user.ID)
 
-	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), user.ID, "", false)
+	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), user.ID, "", false, "")
 	if err != nil {
 		log.Error().Err(err).Msg("issue token pair on login")
 		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
@@ -219,7 +194,33 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// mergeOnSignIn moves what the device did anonymously to the account that signs in.
+// A failure does not stop the sign-in: RefreshHandler tries again later.
+func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
+	if clientID == "" {
+		return
+	}
+	// The app gives up on a sign-in after 15 seconds
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := mergeAnonymousSessions(ctx, h.pg, h.graph, clientID, userID); err != nil {
+		log.Error().Err(err).Str("user_id", userID).Msg("merge anonymous sessions, will be retried")
+	}
+}
+
+// finishMerge merges sessions that are left over from a failed merge, if there are any.
+func (h *Handler) finishMerge(ctx context.Context, userID string) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	if err := mergeClaimedSessions(ctx, h.pg, h.graph, userID); err != nil {
+		log.Error().Err(err).Str("user_id", userID).Msg("finish merge of anonymous sessions")
+	}
+}
+
 // RefreshHandler handles POST /api/v1/auth/refresh.
+//
+// A refresh token stays valid until its replacement is used. The answer to this
+// request can get lost on a phone, and the client must then be able to ask again.
 func (h *Handler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 	var req models.RefreshRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -248,18 +249,29 @@ func (h *Handler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 	tokenHash := hashToken(req.RefreshToken)
 	row, err := h.pg.GetRefreshToken(r.Context(), tokenHash)
 	if err != nil {
+		// Not a 401: that would make the app sign the user out
+		log.Error().Err(err).Msg("look up refresh token")
+		writeError(w, "internal_error", "failed to look up token", http.StatusInternalServerError)
+		return
+	}
+	if row == nil {
 		writeError(w, "unauthorized", "refresh token not found or expired", http.StatusUnauthorized)
 		return
 	}
 
-	// Rotate: revoke old, issue new pair
-	if err := h.pg.RevokeRefreshToken(r.Context(), row.ID); err != nil {
-		log.Error().Err(err).Msg("revoke old refresh token")
+	// The client has this token, so it no longer needs the one before it
+	if err := h.pg.RevokeReplacedToken(r.Context(), row); err != nil {
+		log.Error().Err(err).Msg("revoke replaced refresh token")
 		writeError(w, "internal_error", "failed to rotate token", http.StatusInternalServerError)
 		return
 	}
 
-	accessToken, newRefreshToken, err := h.issueTokenPair(r.Context(), row.UserID, row.SessionID, row.Anonymous)
+	if !row.Anonymous {
+		// Not part of the answer: the app must not wait for the graph to renew a token
+		go h.finishMerge(context.WithoutCancel(r.Context()), row.UserID)
+	}
+
+	accessToken, newRefreshToken, err := h.issueTokenPair(r.Context(), row.UserID, row.SessionID, row.Anonymous, row.ID)
 	if err != nil {
 		log.Error().Err(err).Msg("issue token pair on refresh")
 		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
@@ -274,6 +286,22 @@ func (h *Handler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 		UserID:       row.UserID,
 		Anonymous:    row.Anonymous,
 	})
+}
+
+// LogoutHandler handles POST /api/v1/auth/logout. It ends the sign-in that the
+// refresh token belongs to. Access tokens stay valid until they expire.
+func (h *Handler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
+	var req models.RefreshRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.RefreshToken == "" {
+		writeError(w, "invalid_request", "refresh_token is required", http.StatusBadRequest)
+		return
+	}
+	if err := h.pg.EndSignIn(r.Context(), hashToken(req.RefreshToken)); err != nil {
+		log.Error().Err(err).Msg("end sign-in")
+		writeError(w, "internal_error", "failed to sign out", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // ExtractSession is middleware that parses the Bearer JWT and injects
@@ -314,8 +342,9 @@ func (h *Handler) ExtractSession(next http.Handler) http.Handler {
 }
 
 // issueTokenPair generates an access + refresh token pair and stores the
-// refresh token in Postgres.
-func (h *Handler) issueTokenPair(ctx context.Context, userID, sessionID string, anonymous bool) (accessToken, refreshToken string, err error) {
+// refresh token in Postgres. replaces is the ID of the refresh token that was
+// used to ask for this pair, or empty for a new sign-in.
+func (h *Handler) issueTokenPair(ctx context.Context, userID, sessionID string, anonymous bool, replaces string) (accessToken, refreshToken string, err error) {
 	accessToken, err = h.jwtSvc.GenerateAccessToken(userID, sessionID, anonymous)
 	if err != nil {
 		return "", "", err
@@ -330,7 +359,7 @@ func (h *Handler) issueTokenPair(ctx context.Context, userID, sessionID string, 
 	tokenHash := hashToken(refreshToken)
 	expiresAt := time.Now().Add(time.Duration(h.jwtSvc.refreshTTLSec) * time.Second)
 
-	if err := h.pg.StoreRefreshToken(ctx, tokenID, userID, sessionID, tokenHash, anonymous, expiresAt); err != nil {
+	if err := h.pg.StoreRefreshToken(ctx, tokenID, userID, sessionID, tokenHash, anonymous, expiresAt, replaces); err != nil {
 		return "", "", err
 	}
 
@@ -361,4 +390,3 @@ func writeError(w http.ResponseWriter, errCode, message string, status int) {
 		Code:    status,
 	})
 }
-

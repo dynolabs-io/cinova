@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
@@ -17,7 +18,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const ingestionTaskQueue = "cinova-ingestion"
+const (
+	ingestionTaskQueue = "cinova-ingestion"
+
+	// Notifications have their own queue: a full ingestion occupies the other one for up to two days.
+	notifyTaskQueue = "cinova-notify"
+)
 
 // IngestionInput defines the parameters for a scheduled ingestion run.
 type IngestionInput struct {
@@ -108,7 +114,7 @@ func RunIngestionActivity(ctx context.Context, input IngestionInput) error {
 }
 
 // runWorker starts the Temporal worker for ingestion workflows and upserts
-// the three Temporal Schedules that replace the K8s CronJobs.
+// the Temporal Schedules that replace the K8s CronJobs.
 func runWorker() {
 	temporalAddress := os.Getenv("TEMPORAL_ADDRESS")
 	if temporalAddress == "" {
@@ -131,6 +137,16 @@ func runWorker() {
 	w.RegisterWorkflow(IngestionWorkflow)
 	w.RegisterActivity(RunIngestionActivity)
 
+	notifyWorker := worker.New(c, notifyTaskQueue, worker.Options{
+		MaxConcurrentActivityExecutionSize: 1,
+	})
+	notifyWorker.RegisterWorkflow(IngestionWorkflow)
+	notifyWorker.RegisterActivity(RunIngestionActivity)
+	if err := notifyWorker.Start(); err != nil {
+		log.Fatal().Err(err).Msg("notification temporal worker failed to start")
+	}
+	defer notifyWorker.Stop()
+
 	ensureSchedules(context.Background(), c)
 
 	log.Info().
@@ -144,13 +160,14 @@ func runWorker() {
 }
 
 type ingestionScheduleSpec struct {
-	id      string
-	cron    string
-	input   IngestionInput
-	overlap enums.ScheduleOverlapPolicy
+	id        string
+	cron      string
+	taskQueue string // ingestionTaskQueue when empty
+	input     IngestionInput
+	overlap   enums.ScheduleOverlapPolicy
 }
 
-// ensureSchedules creates the three ingestion Temporal Schedules on first start.
+// ensureSchedules creates the Temporal Schedules on first start.
 // Subsequent starts skip creation if the schedule already exists.
 func ensureSchedules(ctx context.Context, c client.Client) {
 	schedules := []ingestionScheduleSpec{
@@ -186,6 +203,13 @@ func ensureSchedules(ctx context.Context, c client.Client) {
 			},
 			overlap: enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		},
+		{
+			id:        "cinova-notify-daily",
+			cron:      "0 17 * * *", // daily 17:00 UTC: midday in the US, evening in Europe
+			taskQueue: notifyTaskQueue,
+			input:     IngestionInput{Mode: "notify"},
+			overlap:   enums.SCHEDULE_OVERLAP_POLICY_SKIP,
+		},
 	}
 
 	for _, s := range schedules {
@@ -196,7 +220,7 @@ func ensureSchedules(ctx context.Context, c client.Client) {
 			},
 			Action: &client.ScheduleWorkflowAction{
 				Workflow:  IngestionWorkflow,
-				TaskQueue: ingestionTaskQueue,
+				TaskQueue: cmp.Or(s.taskQueue, ingestionTaskQueue),
 				Args:      []interface{}{s.input},
 			},
 			Overlap: s.overlap,

@@ -17,8 +17,8 @@ REPO="${REPO:-dynolabs-io/cinova}"
 
 echo "Bootstrapping secrets for ${REPO}"
 echo
-echo "The 6 shared secrets are the same as dynolabs-io/vcard. Paste each"
-echo "value exactly as stored there (verify with: gh secret list -R dynolabs-io/vcard)."
+echo "The 6 shared secrets belong to the Apple team. The certificate must be live:"
+echo "see 'The signing certificate' in docs/RUNBOOKS.md."
 echo
 
 prompt_secret() {
@@ -41,7 +41,7 @@ prompt_secret APPLE_TEAM_ID                  "10-char team ID (e.g. 77GHJHUGD4)"
 prompt_secret APP_STORE_CONNECT_ISSUER_ID    "UUID from App Store Connect → Users and Access → Keys"
 prompt_secret APP_STORE_CONNECT_KEY_ID       "10-char key ID from same page"
 prompt_secret APP_STORE_CONNECT_PRIVATE_KEY  "base64 of the AuthKey_*.p8 file (\`base64 -i AuthKey_*.p8\`)"
-prompt_secret IOS_DIST_CERT_P12              "base64 of the .p12 distribution cert"
+prompt_secret IOS_DIST_CERT_P12              "base64 of the .p12: live distribution cert WITH its private key"
 prompt_secret IOS_DIST_P12_PASSWORD          "password for the .p12 above"
 
 echo "────────────────────────────────────────────────────────────"

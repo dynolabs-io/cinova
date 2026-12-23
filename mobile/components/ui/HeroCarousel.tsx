@@ -29,7 +29,7 @@ import { Colors, Typography, Spacing, Radius, Shadows } from '../../constants/th
 import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-const HERO_HEIGHT = SCREEN_HEIGHT * 0.55;
+export const HERO_HEIGHT = SCREEN_HEIGHT * 0.55;
 const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w1280';
 const AUTO_SCROLL_INTERVAL = 5000;
 
@@ -170,7 +170,7 @@ function HeroItem({ movie }: HeroItemProps) {
   return (
     <View style={styles.item}>
       <Image
-        source={{ uri: backdropUri(movie.backdropPath) }}
+        source={{ uri: backdropUri(movie.backdropPath || movie.posterPath) }}
         style={styles.backdrop}
         contentFit="cover"
         transition={{ duration: 400, effect: 'cross-dissolve' }}

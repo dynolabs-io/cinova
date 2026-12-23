@@ -19,6 +19,55 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The distribution certificates belong to the whole Apple team, which
+      # iogrid, vcard and ping use too. This workflow never creates and never
+      # revokes one: that breaks the siblings' releases. The certificate comes
+      # with its private key from the secrets, and is checked before any build work.
+      - name: Verify the shared distribution certificate
+        env:
+          IOS_DIST_CERT_P12:             ${{ secrets.IOS_DIST_CERT_P12 }}
+          IOS_DIST_P12_PASSWORD:         ${{ secrets.IOS_DIST_P12_PASSWORD }}
+          APPLE_TEAM_ID:                 ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_KEY_ID:      ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID:   ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --break-system-packages pyjwt cryptography
+          python3 scripts/ios_signing.py verify-cert "$RUNNER_TEMP/dist.p12"
+
+      - name: Import the distribution certificate into a temp keychain
+        env:
+          IOS_DIST_P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH=$RUNNER_TEMP/build.keychain-db
+          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          # Search ONLY this keychain. xcodebuild takes the first certificate
+          # named "Apple Distribution", so a stale one elsewhere would win.
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+          # $(...) drops a trailing newline in the secret, as ios_signing.py does.
+          P12_PASSWORD=$(printf '%s' "$IOS_DIST_P12_PASSWORD")
+          if ! security import "$RUNNER_TEMP/dist.p12" -P "$P12_PASSWORD" \
+               -f pkcs12 -k "$KEYCHAIN_PATH" -T /usr/bin/codesign; then
+            echo "::error title=Refresh secret IOS_DIST_CERT_P12::The file opens with IOS_DIST_P12_PASSWORD, but macOS cannot import it. Export it from Keychain Access, or with 'openssl pkcs12 -export -legacy'."
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s \
+            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | tee "$RUNNER_TEMP/identities.txt"
+          if ! grep -q "$DIST_CERT_SHA1" "$RUNNER_TEMP/identities.txt"; then
+            echo "::error title=iOS signing::Certificate $DIST_CERT_ID was imported and is live in App Store Connect, but macOS does not accept it for code signing. All identities, with the reason:"
+            security find-identity -p codesigning "$KEYCHAIN_PATH"
+            exit 1
+          fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -102,35 +151,6 @@ jobs:
           echo "${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}" \
             | base64 -d > ~/private_keys/AuthKey_${{ secrets.APP_STORE_CONNECT_KEY_ID }}.p8
           chmod 600 ~/private_keys/AuthKey_${{ secrets.APP_STORE_CONNECT_KEY_ID }}.p8
-
-      - name: Create temp keychain
-        # Empty keychain — fastlane cert in the next step creates a fresh
-        # distribution cert in Apple's portal and imports it here. We do
-        # NOT import IOS_DIST_CERT_P12 because doing so caused xcodebuild
-        # to pick a revoked cert listed first in the keychain (vcard
-        # ios.yml carries the same lesson at line ~110).
-        run: |
-          set -euo pipefail
-          KEYCHAIN_PATH=$RUNNER_TEMP/build.keychain-db
-          KEYCHAIN_PASSWORD=$(openssl rand -hex 16)
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" || true
-          # Replace the user keychain search list with ONLY our new
-          # keychain — do NOT append the existing ones. macos-latest
-          # runners can carry stale "Apple Distribution: HATICE YILDIZ
-          # BAYSAL" certs in the login keychain from prior CI jobs on
-          # sibling Dynolabs team projects (iogrid / vcard / ping).
-          # If the search list includes them, xcodebuild manual signing
-          # picks the FIRST matching cert by generic name "Apple
-          # Distribution" — which may be a stale revoked cert rather
-          # than our freshly-fastlane-cert one, causing archive to fail.
-          # Cross-port from iogrid mobile-ios-ci e912ac7 (2026-06-02).
-          security list-keychains -d user -s "$KEYCHAIN_PATH"
-          security default-keychain -s "$KEYCHAIN_PATH"
-          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
-          echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD" >> $GITHUB_ENV
 
       - name: Ensure App ID + ASC record exist (ASC REST API, idempotent)
         # Runs ONCE per bundle ID — directly hits the ASC REST API to create:
@@ -300,8 +320,8 @@ jobs:
             json.dump(obj, f)
           PY
           pip3 install --quiet --break-system-packages --user pyjwt cryptography 2>&1 | tail -2 || true
-          # Pre-revoke oldest distribution cert + purge stale profiles to
-          # keep us within Apple's 2-cert limit. Same logic as vcard.
+          # Delete this app's old profiles: with one left, sigh makes a second
+          # one under a different name.
           python3 - <<'PY'
           import json, os, sys, time, urllib.request, urllib.error, urllib.parse
           import site
@@ -319,55 +339,6 @@ jobs:
           if isinstance(tok, bytes):
               tok = tok.decode()
           hdrs = {'Authorization': f'Bearer {tok}', 'Accept': 'application/json'}
-          req = urllib.request.Request(
-              'https://api.appstoreconnect.apple.com/v1/certificates?limit=200',
-              headers=hdrs,
-          )
-          with urllib.request.urlopen(req) as r:
-              data = json.load(r)
-          all_certs = data.get('data', [])
-          dist_types = {'DISTRIBUTION', 'IOS_DISTRIBUTION'}
-          certs = [c for c in all_certs if c['attributes'].get('certificateType') in dist_types]
-          print(f"existing distribution certs: {len(certs)} (of {len(all_certs)} total)")
-          # CROSS-PROJECT CONCURRENCY: iogrid / vcard / ping all share
-          # the Dynolabs Apple Developer team and all do their own
-          # pre-revoke. Revoking ALL certs would nuke a sibling's
-          # just-created cert mid-archive (iogrid hit this bug at
-          # iter 10/12, run 26788950651/26789892395 — sibling pre-revoke
-          # destroyed the in-flight cert between its fastlane cert and
-          # xcodebuild archive).
-          # Heuristic: revoke only certs OLDER than 60 minutes. Apple's
-          # expirationDate is set to creation+1year, so filter
-          # expirationDate < (now + 365d - 60min).
-          # Cross-port from iogrid mobile-ios-ci d6f2eae (2026-06-02).
-          import datetime
-          now = datetime.datetime.now(datetime.timezone.utc)
-          threshold = now + datetime.timedelta(days=365) - datetime.timedelta(minutes=60)
-          for c in certs:
-              cid = c['id']
-              cname = c.get('attributes', {}).get('name', '')
-              exp_str = c.get('attributes', {}).get('expirationDate', '')
-              try:
-                  exp = datetime.datetime.fromisoformat(exp_str.replace('Z', '+00:00'))
-              except (ValueError, AttributeError):
-                  print(f"  SKIP {cid} — unparseable expirationDate: {exp_str!r}")
-                  continue
-              if exp >= threshold:
-                  age_min = round((now + datetime.timedelta(days=365) - exp).total_seconds() / 60, 1)
-                  print(f"  SKIP {cid} ({cname}) — {age_min}min old, sibling CI in-flight")
-                  continue
-              age_h = round((now + datetime.timedelta(days=365) - exp).total_seconds() / 3600, 1)
-              print(f"  revoking {cid} ({cname}) — {age_h}h old")
-              dreq = urllib.request.Request(
-                  f"https://api.appstoreconnect.apple.com/v1/certificates/{cid}",
-                  headers=hdrs, method='DELETE',
-              )
-              try:
-                  urllib.request.urlopen(dreq).read()
-                  print('    revoked OK')
-              except urllib.error.HTTPError as e:
-                  print(f'    revoke HTTP {e.code}: {e.read().decode()[:200]}')
-
           PROFILE_NAME = "Dynolabs Cinova App Store"
           preq = urllib.request.Request(
               f'https://api.appstoreconnect.apple.com/v1/profiles?filter[name]={urllib.parse.quote(PROFILE_NAME)}&limit=200',
@@ -393,33 +364,6 @@ jobs:
               except urllib.error.HTTPError as e:
                   print(f'  delete HTTP {e.code}: {e.read().decode()[:200]}')
           PY
-          # fastlane cert creates a fresh distribution cert AND captures
-          # the cert ID. We MUST pin sigh to this exact cert ID.
-          fastlane cert \
-            --api_key_path "$API_JSON" \
-            --team_id ${{ secrets.APPLE_TEAM_ID }} \
-            --output_path $RUNNER_TEMP \
-            --keychain_path "$KEYCHAIN_PATH" \
-            --keychain_password "$KEYCHAIN_PASSWORD" \
-            2>&1 | tee "$RUNNER_TEMP/cert.log"
-          NEW_CERT_ID=$(grep -oE 'Successfully generated [A-Z0-9]{10}|Found the certificate [A-Z0-9]{10}' "$RUNNER_TEMP/cert.log" \
-            | head -1 | awk '{print $NF}')
-          if [ -z "$NEW_CERT_ID" ]; then
-            echo "::error::Could not parse cert ID from fastlane cert output"
-            cat "$RUNNER_TEMP/cert.log"
-            exit 1
-          fi
-          echo "Pinning sigh to cert ID: $NEW_CERT_ID"
-          for p12 in "$RUNNER_TEMP"/*.p12; do
-            [ -f "$p12" ] || continue
-            echo "Importing fastlane-generated .p12: $p12"
-            security import "$p12" -P "" \
-              -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH" || true
-          done
-          security set-key-partition-list -S apple-tool:,apple: \
-            -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
-          echo "=== identities in keychain ==="
-          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
           fastlane sigh renew \
             --api_key_path "$API_JSON" \
             --app_identifier io.dynolabs.cinova \
@@ -427,9 +371,11 @@ jobs:
             --provisioning_name "Dynolabs Cinova App Store" \
             --output_path $RUNNER_TEMP \
             --filename dist.mobileprovision \
-            --cert_id "$NEW_CERT_ID" \
+            --cert_id "$DIST_CERT_ID" \
             --force
-          UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin <<<"$(security cms -D -i $RUNNER_TEMP/dist.mobileprovision)")
+          security cms -D -i "$RUNNER_TEMP/dist.mobileprovision" > "$RUNNER_TEMP/dist.plist"
+          python3 scripts/ios_signing.py verify-profile "$RUNNER_TEMP/dist.plist" io.dynolabs.cinova
+          UUID=$(plutil -extract UUID raw -o - "$RUNNER_TEMP/dist.plist")
           echo "Fresh profile UUID: $UUID"
           cp $RUNNER_TEMP/dist.mobileprovision ~/Library/MobileDevice/Provisioning\ Profiles/$UUID.mobileprovision
 

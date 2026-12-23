@@ -12,6 +12,21 @@ type ChatMessage struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// ChatOwner identifies whose chat messages may be read. UserID is empty for
+// anonymous sessions. SessionID is empty for signed-in users.
+type ChatOwner struct {
+	UserID    string
+	SessionID string
+}
+
+// ChatSession summarises one past conversation.
+type ChatSession struct {
+	ConvID        string    `json:"conv_id"`
+	Title         string    `json:"title"` // first user message
+	LastMessageAt time.Time `json:"last_message_at"`
+	MessageCount  int       `json:"message_count"`
+}
+
 // ChatRequest is the POST body for /api/v1/me/chat.
 type ChatRequest struct {
 	Message   string `json:"message"`
@@ -69,6 +84,10 @@ type Movie struct {
 	CollectionName     string     `json:"collection_name,omitempty"`
 	Adult              bool       `json:"adult"`
 	CinovaScore        float64    `json:"cinova_score,omitempty"`
+	// Third-party scores from Wikidata. Pointers: nil means unknown, and 0 is a real Tomatometer value.
+	IMDbScore          *float64   `json:"imdb_score,omitempty"`       // 0–10
+	RTScore            *float64   `json:"rt_score,omitempty"`         // 0–100
+	MetacriticScore    *float64   `json:"metacritic_score,omitempty"` // 0–100
 	Genres             []Genre    `json:"genres,omitempty"`
 	Keywords           []Keyword  `json:"keywords,omitempty"`
 	Themes             []Theme    `json:"themes,omitempty"`
@@ -152,6 +171,53 @@ type Award struct {
 	RecipientName string `json:"recipient_name,omitempty"` // individual winner if applicable
 	Category      string `json:"category,omitempty"`
 	IsNomination  bool   `json:"is_nomination"`
+}
+
+// AwardWinner is a film that won, or was nominated for, one award.
+type AwardWinner struct {
+	Movie
+	AwardYear     int    `json:"award_year,omitempty"`
+	RecipientName string `json:"recipient_name,omitempty"`
+	IsNomination  bool   `json:"is_nomination"`
+}
+
+// AwardWinners lists every film attached to one award.
+type AwardWinners struct {
+	Award   Award         `json:"award"`
+	Winners []AwardWinner `json:"winners"`
+}
+
+// DiscoverFilter narrows the Discover mosaic feed. Empty fields do not filter.
+type DiscoverFilter struct {
+	Genre    string `json:"genre,omitempty"`
+	Theme    string `json:"theme,omitempty"`
+	Mood     string `json:"mood,omitempty"`
+	Provider string `json:"provider,omitempty"`
+}
+
+// IsZero reports whether no filter is set.
+func (f DiscoverFilter) IsZero() bool { return f == DiscoverFilter{} }
+
+// HomeItem is a film in a home feed row, with the reason it is there.
+type HomeItem struct {
+	Movie
+	Reason string `json:"reason,omitempty"`
+}
+
+// HomeRow is one horizontal row of the home feed.
+type HomeRow struct {
+	ID     string          `json:"id"`
+	Type   string          `json:"type"`
+	Title  string          `json:"title"`
+	Filter *DiscoverFilter `json:"filter,omitempty"` // opens Discover with the same films
+	Items  []HomeItem      `json:"items"`
+}
+
+// HomeFeed is the body of GET /api/v1/home.
+type HomeFeed struct {
+	Personalized bool      `json:"personalized"`
+	Country      string    `json:"country"`
+	Rows         []HomeRow `json:"rows"`
 }
 
 // ScoringProfile stores a user's personalized scoring weights preset.

@@ -7,10 +7,10 @@
  * active index to keep memory usage low.
  */
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   View,
-  Text,
   StyleSheet,
   Dimensions,
   FlatList,
@@ -19,20 +19,20 @@ import {
 } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useInfiniteQuery } from '@tanstack/react-query';
+import RatingSheet from '../../components/ui/RatingSheet';
 import ReelItem from '../../components/ui/ReelItem';
 import { getDiscoverFeed, saveTitle, rateTitle, dismissTitle } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { Colors } from '../../constants/theme';
 import type { Movie } from '../../types';
 
-const BUILD_VERSION = 'v12-522a330';
-
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 export default function ReelsScreen() {
   const country = useAppStore((s) => s.country);
   const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
-  const [ratings, setRatings] = useState<Record<number, number>>({});
+  const [ratings, setRatings] = useState<Record<number, number | undefined>>({});
+  const [ratingMovie, setRatingMovie] = useState<Movie | null>(null);
   const [dismissedIds, setDismissedIds] = useState<Set<number>>(new Set());
   const [activeIndex, setActiveIndex] = useState(0);
   const [tabFocused, setTabFocused] = useState(false);
@@ -65,6 +65,17 @@ export default function ReelsScreen() {
     .flat()
     .filter((m) => !dismissedIds.has(m.id));
 
+  // Tell the AI assistant which reel is on screen
+  const setChatContext = useAppStore((s) => s.setChatContext);
+  const activeMovie = movies[activeIndex];
+  const activeId = activeMovie?.tmdbId;
+  const activeTitle = activeMovie?.title;
+  useEffect(() => {
+    if (tabFocused && activeId && activeTitle) {
+      setChatContext({ source: 'reel', tmdbId: activeId, title: activeTitle });
+    }
+  }, [tabFocused, activeId, activeTitle, setChatContext]);
+
   const handleSave = useCallback(async (movie: Movie) => {
     setSavedIds((prev) => new Set(prev).add(movie.id));
     try { await saveTitle(movie.tmdbId); } catch {
@@ -72,11 +83,17 @@ export default function ReelsScreen() {
     }
   }, []);
 
-  const handleRate = useCallback(async (movie: Movie) => {
-    const next = (ratings[movie.id] ?? 0) === 0 ? 8 : 0;
-    setRatings((prev) => ({ ...prev, [movie.id]: next }));
-    if (next > 0) { try { await rateTitle(movie.tmdbId, next); } catch {} }
-  }, [ratings]);
+  const submitRating = async (movie: Movie, score: number) => {
+    const previous = ratings[movie.id];
+    setRatingMovie(null);
+    setRatings((prev) => ({ ...prev, [movie.id]: score }));
+    try {
+      await rateTitle(movie.tmdbId, score);
+    } catch {
+      setRatings((prev) => ({ ...prev, [movie.id]: previous }));
+      Alert.alert('Error', 'Could not save rating.');
+    }
+  };
 
   const handleDismiss = useCallback(async (movie: Movie) => {
     setDismissedIds((prev) => new Set(prev).add(movie.id));
@@ -97,11 +114,6 @@ export default function ReelsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={{ position: 'absolute', top: 50, left: 0, right: 0, zIndex: 9999, alignItems: 'center' }}>
-        <Text style={{ color: '#0f0', fontSize: 12, fontWeight: '800', backgroundColor: 'rgba(0,0,0,0.7)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 4 }}>
-          {BUILD_VERSION}
-        </Text>
-      </View>
       <FlatList
         data={movies}
         keyExtractor={(item, i) => `${item.id}-${i}`}
@@ -113,7 +125,7 @@ export default function ReelsScreen() {
             isSaved={savedIds.has(item.id)}
             userRating={ratings[item.id]}
             onSave={handleSave}
-            onRate={handleRate}
+            onRate={setRatingMovie}
             onDismiss={handleDismiss}
           />
         )}
@@ -132,6 +144,13 @@ export default function ReelsScreen() {
           index,
         })}
         removeClippedSubviews={false}
+      />
+      <RatingSheet
+        visible={ratingMovie !== null}
+        title={ratingMovie?.title ?? ''}
+        current={ratingMovie ? ratings[ratingMovie.id] : null}
+        onRate={(score) => { if (ratingMovie) submitRating(ratingMovie, score); }}
+        onClose={() => setRatingMovie(null)}
       />
     </View>
   );

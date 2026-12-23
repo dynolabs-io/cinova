@@ -15,6 +15,7 @@ export interface Award {
 export interface Movie {
   id: number;
   tmdbId: number;
+  mediaType?: 'movie' | 'tv';
   title: string;
   originalTitle: string;
   overview: string;
@@ -34,6 +35,14 @@ export interface Movie {
   voteAverage: number;
   voteCount: number;
   popularity: number;
+  /** IMDb rating, 0–10. Absent when Wikidata has no score for the title. */
+  imdbScore?: number;
+  /** Rotten Tomatoes Tomatometer, 0–100. Absent when unknown. */
+  rtScore?: number;
+  /** Metacritic score, 0–100. Absent when unknown. */
+  metacriticScore?: number;
+  /** One-line reason this title is in a home feed row. Only set by getHomeFeed. */
+  reason?: string;
   providers: WatchProvider[];
   cast: CastMember[];
   trailer?: Trailer;
@@ -198,6 +207,73 @@ export interface Trailer {
 
 export type MediaType = 'movie' | 'tv';
 
+/** Filters accepted by the Discover mosaic feed. Names match exactly. */
+export interface DiscoverFilter {
+  genre?: string;
+  theme?: string;
+  mood?: string;
+  provider?: string;
+}
+
+export type HomeRowType =
+  | 'new_releases'
+  | 'because_you_liked'
+  | 'provider'
+  | 'theme'
+  | 'mood'
+  | 'awards';
+
+export interface HomeRow {
+  /** Stable key, unique within a feed */
+  id: string;
+  type: HomeRowType;
+  title: string;
+  /** Set on provider / theme / mood rows: opens Discover with the same filter */
+  filter?: DiscoverFilter;
+  items: Movie[];
+}
+
+export interface HomeFeed {
+  /** False for anonymous users, who get editorial rows only */
+  personalized: boolean;
+  rows: HomeRow[];
+}
+
+/** A film that won, or was nominated for, one award */
+export interface AwardWinner extends Movie {
+  awardYear?: number;
+  recipientName?: string;
+  isNomination: boolean;
+}
+
+export interface AwardWinners {
+  award: { wikidataId: string; awardName: string; ceremonyName?: string };
+  /** Newest award year first */
+  winners: AwardWinner[];
+}
+
+export interface ChatSession {
+  convId: string;
+  /** First user message of the conversation */
+  title: string;
+  lastMessageAt: string;
+  messageCount: number;
+}
+
+export interface ChatHistoryMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+/** What the user is looking at, used to pre-fill the AI assistant */
+export interface ChatContext {
+  source: 'movie' | 'reel';
+  tmdbId: number;
+  title: string;
+}
+
 export interface ScoringProfile {
   preset: string;
   audience: number;
@@ -206,6 +282,12 @@ export interface ScoringProfile {
   prestige: number;
   commercial: number;
   presets?: ScoringPresetDescription[];
+}
+
+/** Which notifications the user wants. The names match the server's. */
+export interface NotificationSettings {
+  streaming: boolean;
+  recommendations: boolean;
 }
 
 export interface ScoringPresetDescription {

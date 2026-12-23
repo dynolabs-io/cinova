@@ -134,6 +134,7 @@ func ChatWorkflow(ctx workflow.Context, input ChatInput) (*ChatOutput, error) {
 			Message:            input.Message,
 			UserID:             input.UserID,
 			SessionID:          input.SessionID,
+			ConvID:             input.ConvID,
 			UserOwnerType:      ownerType,
 			UserOwnerID:        ownerID,
 			Candidates:         fetchOut.Candidates,

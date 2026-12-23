@@ -5,6 +5,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Cinova',
   slug: 'cinova',
   version: '1.0.0',
+  // Android starts in portrait and can still turn for trailers. iOS turns only to
+  // orientations that are allowed natively, so it has its own list below.
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',
@@ -18,9 +20,31 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: 'io.dynolabs.cinova',
     buildNumber: '1',
     infoPlist: {
+      // Landscape is for trailers. The expo-screen-orientation plugin makes the app
+      // start in portrait, and app/_layout.tsx keeps it there.
+      UISupportedInterfaceOrientations: [
+        'UIInterfaceOrientationPortrait',
+        'UIInterfaceOrientationLandscapeLeft',
+        'UIInterfaceOrientationLandscapeRight',
+      ],
       NSCameraUsageDescription: 'Used for profile photo.',
       NSPhotoLibraryUsageDescription: 'Used to select profile photo.',
+      NSMicrophoneUsageDescription: 'Used for voice input in the AI chat.',
       UIBackgroundModes: ['remote-notification'],
+      // Without these, iOS reports every provider app as not installed.
+      // Keep in sync with appUrls in constants/providers.ts.
+      LSApplicationQueriesSchemes: [
+        'nflx',
+        'aiv',
+        'primevideo',
+        'disneyplus',
+        'hulu',
+        'wbdstreaming',
+        'hbomax',
+        'videos',
+        'peacock',
+        'paramountplus',
+      ],
     },
   },
   android: {
@@ -45,6 +69,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-router',
     'expo-secure-store',
+    ['expo-screen-orientation', { initialOrientation: 'PORTRAIT_UP' }],
     [
       'expo-notifications',
       {

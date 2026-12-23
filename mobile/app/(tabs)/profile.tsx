@@ -2,8 +2,9 @@
  * Profile screen
  *
  * Anonymous: Sign In / Create Account CTA cards
- * Logged in: avatar, email, join date, stats row, region selector,
- *            "Remove Ads" premium button (RevenueCat placeholder)
+ * Logged in: avatar, email, join date, stats row
+ * Both: region selector, notification settings,
+ *       "Remove Ads" premium button (RevenueCat placeholder)
  */
 
 import React, { useState } from 'react';
@@ -21,14 +22,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppStore } from '../../store/useAppStore';
-import { clearSession } from '../../services/session';
-import { getScoringProfile, setScoringProfile } from '../../services/api';
+import { clearSession, getRefreshToken } from '../../services/session';
+import { endSignIn, getScoringProfile, setScoringProfile } from '../../services/api';
+import { removePushRegistration } from '../../services/notifications';
+import NotificationSettings from '../../components/ui/NotificationSettings';
 import {
   Colors,
   Typography,
   Spacing,
   Radius,
   Shadows,
+  Layout,
 } from '../../constants/theme';
 import type { ScoringPresetDescription } from '../../types';
 
@@ -66,7 +70,7 @@ export default function ProfileScreen() {
   const [countryModalVisible, setCountryModalVisible] = useState(false);
 
   const { data: scoringData } = useQuery({
-    queryKey: ['scoring-profile'],
+    queryKey: ['scoring-profile', user?.id],
     queryFn: getScoringProfile,
     enabled: !isAnonymous,
   });
@@ -78,7 +82,7 @@ export default function ProfileScreen() {
     }),
     onSuccess: (data) => {
       setScoringPreset(data.preset);
-      queryClient.setQueryData(['scoring-profile'], data);
+      queryClient.setQueryData(['scoring-profile', user?.id], data);
     },
   });
 
@@ -92,8 +96,11 @@ export default function ProfileScreen() {
         text: 'Sign Out',
         style: 'destructive',
         onPress: async () => {
+          await removePushRegistration();
+          const refreshToken = await getRefreshToken();
           await clearSession();
           logout();
+          if (refreshToken) endSignIn(refreshToken);
         },
       },
     ]);
@@ -110,7 +117,7 @@ export default function ProfileScreen() {
   return (
     <ScrollView
       style={[styles.container, { paddingTop: insets.top }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Layout.chatButtonClearance }]}
       showsVerticalScrollIndicator={false}
     >
       {/* Header */}
@@ -238,6 +245,8 @@ export default function ProfileScreen() {
           Used to show streaming availability in your country.
         </Text>
       </View>
+
+      <NotificationSettings />
 
       {/* Premium button */}
       <View style={styles.section}>

@@ -3,7 +3,72 @@
 > **WHAT**: Live snapshot of open work bucketed by area + status. Cron-refreshable; current snapshot is hand-rolled until that automation lands.
 > **AUTHORITY**: 🟢 LIVE STATE. Refresh when issue board state materially changes (≥ 5 issue label changes) OR on any session-ending commit.
 > **POINTER**: Per-surface verification state in [TRUST.md](TRUST.md). What's shipped vs design in [../STATUS.md](../STATUS.md).
-> **AS-OF**: 2026-05-21 (post-dynolabs-io migration)
+> **AS-OF**: 2026-12-23. The section directly below is current. Everything after it is history.
+
+## 2026-12-23 — Current state (34 open issues)
+
+Checked against the code, not against labels.
+
+| Pull request | What | State |
+|---|---|---|
+| [#114](https://github.com/dynolabs-io/cinova/pull/114) | The app's open items, accounts, push notifications, and the signing of the iOS build with the shared Apple certificate | Two independent reviews, all findings fixed. Walk on an iPhone simulator on 2026-12-23: all pages come up, onboarding shows once, Home shows its pictures. One step ran out of time because the test database was slow after its start; the page came up right after |
+| [#115](https://github.com/dynolabs-io/cinova/pull/115) | Search with one fixed query | Merged 2026-12-23. Images built. The step that writes the new image tags to `openova-private` fails: `OPENOVA_PRIVATE_PAT` is no longer valid |
+| not open yet | Settings from files, repeatable image builds, tests with real databases on every pull request, a nightly copy of the user data with a restore, a limit on model calls, a full load that goes on after a restart, ADR 0002 and 0003 | Written and tested on branches. They follow after #114 |
+
+Merging #114 starts the backend image build and `ios.yml`. `ios.yml` is expected to stop at its first step until the stored Apple certificate is replaced by the new shared one. The old version revoked every distribution certificate of the team older than an hour, also those of the sibling apps.
+
+What is not proven: nothing has run on a phone or with production data.
+
+### Code written, needs CI + backend (#107) + device walk
+
+| # | Title | Note |
+|---|---|---|
+| 49 | Push notifications | "Now streaming" alerts and a weekly recommendation. Delivery needs an APNs key in Expo and a real phone. "Leaving soon" is not built: no data source |
+| 81 | IMDb / RT / Metacritic scores | Films show scores only after they are ingested again |
+| 83 | Rating dialog on reels | Was marked UAT passed, but reels still sent a fixed 8. The real dialog is new |
+| 88 | Personalised home feed | No AI-chat row. Reasons come from the stored synopsis or the row |
+| 89, 90, 92 | Reels: text above tab bar, 44px provider badges with name fallback, More info button | Video playback code not touched |
+| 91 | Watch on provider opens the app | Provider URL schemes are community-documented. Check each on a real iPhone |
+| 93 | Floating AI assistant + chat history | |
+| 94 | Inline autoplay trailer | Replaces the TrailerPlayer modal, so #80 is walked here |
+| 95 | Clickable awards | |
+| 96 | Discover filters | Genre, theme, mood and provider reach the API |
+
+### Marked `status/uat`, but not built
+
+| # | Title | What exists | What it needs |
+|---|---|---|---|
+| 48 | Sign in / sign up | Email sign-in. Session merge and token renewal fixed 2026-12-23 | Apple and Google buttons only say "Coming soon": needs developer credentials for both |
+| 50 | AdMob ads | Stub with placeholder ad unit IDs, used nowhere | AdMob account and IDs |
+| 51 | Rewarded ads | Nothing | AdMob account and IDs |
+| 52 | RevenueCat subscription | Stub that always returns false | RevenueCat account, store products |
+| 53 | Affiliate links | Nothing | Affiliate programme IDs |
+
+### Code present, walk still missing
+
+#46, #47, #67, #79, #82 (also needs `GROQ_API_KEY`), #84, #85, #87, #97
+
+### Blocked outside this repo
+
+| # | Title | Blocker |
+|---|---|---|
+| 103 | Flip repo back to private | **Overdue since 2026-07-20.** Repo admin only |
+| 106 | Build on the founder's iPhone | TestFlight builds expire after 90 days, so builds 14 and 18 are gone. Needs a new build. The last two `ios.yml` runs (2026-06-02) failed and their logs have expired |
+| 107 | Re-enable backend | Parked. `/healthz` returns 503 |
+| 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy draft was corrected on 2026-12-23 (microphone, AI chat, push) and needs the owner's approval. It lists AdMob, which is not built. Apple also asks every app with sign-up for a way to delete the account in the app, which Cinova does not have |
+| 45 | Chromecast | Parked, needs a Chromecast |
+
+### Found in the code, not in any issue
+
+Fixed on 2026-12-23, in PR #114:
+
+- Saving, rating or dismissing a movie also hit the TV show with the same TMDB ID, because `media_type` was ignored. Shows saved that way can still be removed from the watchlist.
+- When a TMDB or YouTube request failed, the logged error contained the full URL, including the API key.
+- Reels showed debug overlays to users: a version label and a red state label.
+- Renewing a sign-in within a second of the last token failed with a 500, after the old token was already revoked. Found by running the real API.
+- Found by an independent review of the pull request, all in sign-in, notifications and the home feed: a short database fault or a lost answer signed users out; a reinstalled iOS app kept acting as the last account; a renewal that ended after sign-out brought the account back; every watched film was announced again after a pause of 14 days; alerts were lost while the Apple push key is missing, or reached the next person on the phone; signing in replaced newer ratings with older ones; the watchlist did not refresh; one failed row emptied the home feed.
+- Found by walking through the app on a simulator: at its first start the app got two anonymous sessions, so early ratings seemed to vanish after 15 minutes. A film without a wide picture left the top of Home black.
+- The Maestro tab walk never left Home. iOS names the buttons "Reels, tab, 2 of 7", so the taps did not match and, being optional, were skipped.
 
 ## Recent session activity (2026-05-21)
 

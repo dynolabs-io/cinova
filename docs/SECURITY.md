@@ -10,15 +10,17 @@ Cinova has two identity tiers; both are JWT-backed.
 
 | Tier | Created when | Persistence | What they can do |
 |---|---|---|---|
-| **Anonymous session** | App first launch (mobile auto-issues `POST /api/v1/auth/session`) | Local device storage; server-side `users` row with `email = NULL` | Save, rate, dismiss content. Recommendations personalise to their interaction history. |
+| **Anonymous session** | App first launch (mobile auto-issues `POST /api/v1/auth/anonymous`) | Local device storage; server-side `users` row with `email = NULL` | Save, rate, dismiss content. Recommendations personalise to their interaction history. |
 | **Registered user** | `POST /api/v1/auth/signup` with email + password (migrates the anonymous session in-place) | Same `users` row, now with `email` set | Everything above + cross-device sync via login. |
 
 Tokens:
 
 - **Access JWT** — short-lived (15 min), signed with `JWT_SECRET` (HS256).
-- **Refresh token** — long-lived (30 days), rotated on every `/auth/refresh` call. Revocable via `/auth/logout`.
+- **Refresh token** — long-lived (30 days), exchanged for a new one on every `/auth/refresh` call. The old one is revoked when the new one is first used ([ADR 0001](adr/0001-anonymous-session-follows-device.md)). `/auth/logout` revokes both.
 
-Anonymous-to-registered migration preserves the `user_id` so existing watchlist/ratings carry over.
+At signup and login the server moves the watchlist, ratings and chat history of every open anonymous session of the device to the account ([ADR 0001](adr/0001-anonymous-session-follows-device.md)).
+
+Chat messages are always read with their owner (`user_id`, or the session for anonymous callers). `conv_id` comes from the client and never grants access.
 
 ## Data classification
 
@@ -28,7 +30,7 @@ Anonymous-to-registered migration preserves the `user_id` so existing watchlist/
 | Watchlist, ratings, dismissals | Medium | PostgreSQL | Tied to `user_id`. |
 | Anonymous session UUID | Low | Device local + PG `users.id` | Random UUIDv4. |
 | Country preference | Low | PostgreSQL `users.country` | ISO 3166-1 alpha-2. |
-| Push token | Medium | PostgreSQL `push_tokens` | One per device; revoked on logout. |
+| Push token | Medium | PostgreSQL `push_devices` | One per device, removed on logout. Sent to the Expo push service with the movie title. |
 | Search history | Low | Valkey (1h TTL) + Langfuse traces | Used to improve NL search quality. |
 | AI chat history | Medium | PostgreSQL (chat sessions table) + Langfuse traces | Linked to `user_id`. |
 | TMDB IDs, movie/TV metadata | Public | PostgreSQL + Neo4j | Sourced from TMDB API; not user data. |
@@ -46,8 +48,10 @@ Anonymous-to-registered migration preserves the `user_id` so existing watchlist/
 | Valkey password | `openova-private` Sealed Secret → K8s Secret `cinova-valkey` | Rotate every 6 months. |
 | `AXON_TOKEN` | `openova-private` Sealed Secret → K8s Secret `cinova-axon` | Tied to Axon gateway's token lifecycle; rotate on rotation of Axon. |
 | `OPENOVA_PRIVATE_PAT` | GitHub repo secret on `dynolabs-io/cinova` | Rotate every 90 days; tied to the cinova-bot machine user. |
+| `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
 | `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
-| Apple Developer / Google Play credentials | EAS dashboard only | Apple-cert lifecycle; Google service-account key 12 months. |
+| App Store Connect API key, Apple Distribution certificate | GitHub repo secrets, used by `ios.yml` | The certificate is shared by the whole Apple team: replace it before it expires, never revoke it. |
+| Google Play credentials | EAS dashboard only | Service-account key 12 months. |
 
 Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not commit a populated `.env`.
 

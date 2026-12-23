@@ -62,7 +62,7 @@ func (h *InteractionHandler) Rate(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.RateTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), score); err != nil {
+	if err := h.repo.RateTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType, score); err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Rate")
 		writeError(w, "internal_error", "failed to rate title", http.StatusInternalServerError)
 		return
@@ -95,7 +95,7 @@ func (h *InteractionHandler) Save(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.SaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID)); err != nil {
+	if err := h.repo.SaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Save")
 		writeError(w, "internal_error", "failed to save title", http.StatusInternalServerError)
 		return
@@ -127,7 +127,7 @@ func (h *InteractionHandler) Unsave(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.UnsaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID)); err != nil {
+	if err := h.repo.UnsaveTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Unsave")
 		writeError(w, "internal_error", "failed to unsave title", http.StatusInternalServerError)
 		return
@@ -154,7 +154,7 @@ func (h *InteractionHandler) Dismiss(w http.ResponseWriter, r *http.Request) {
 
 	ownerID, ownerType := ownerInfo(r)
 
-	if err := h.repo.DismissTitle(r.Context(), ownerID, ownerType, int(req.TMDBID)); err != nil {
+	if err := h.repo.DismissTitle(r.Context(), ownerID, ownerType, int(req.TMDBID), req.MediaType); err != nil {
 		log.Error().Err(err).Str("owner", ownerID).Int64("tmdb_id", req.TMDBID).Msg("Dismiss")
 		writeError(w, "internal_error", "failed to dismiss title", http.StatusInternalServerError)
 		return

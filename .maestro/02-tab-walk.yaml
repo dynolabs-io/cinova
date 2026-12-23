@@ -1,53 +1,49 @@
 appId: io.dynolabs.cinova
 ---
-# Walk every tab → screenshot each surface. Same Cinova.app bytes as
-# TestFlight build 14, same iOS runtime. Tabs use `title:` in
-# Tabs.Screen options — React Navigation exposes these as accessibility
-# labels even though tab bar is icon-only visually.
+# Walk every tab → screenshot each surface.
+#
+# The tab bar shows icons only. On iOS, React Navigation names each button
+# "<title>, tab, <n> of <count>", and Maestro matches the whole text, so the
+# pattern needs the ".*". None of the taps are optional: a skipped tap would
+# leave the walk on Home and still pass.
 - launchApp:
     stopApp: true
-- waitForAnimationToEnd:
+- extendedWaitUntil:
+    visible: "Home, tab.*"
     timeout: 30000
+- waitForAnimationToEnd:
+    timeout: 10000
 
 # Home tab (default landing)
 - takeScreenshot: walk-1-home
 
 # Reels
-- tapOn:
-    text: "Reels"
-    optional: true
+- tapOn: "Reels, tab.*"
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: walk-2-reels
 
 # Discover (vertical-trailer grid)
-- tapOn:
-    text: "Discover"
-    optional: true
+- tapOn: "Discover, tab.*"
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: walk-3-discover
 
 # Watchlist
-- tapOn:
-    text: "Watchlist"
-    optional: true
+- tapOn: "Watchlist, tab.*"
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: walk-4-watchlist
 
 # Profile
-- tapOn:
-    text: "Profile"
-    optional: true
+- tapOn: "Profile, tab.*"
 - waitForAnimationToEnd:
     timeout: 5000
 - takeScreenshot: walk-5-profile
 
-# Chat FAB (floating button — opens chat modal)
+# Assistant (floating button — opens the chat sheet)
 - tapOn:
     id: "chat-fab"
-    optional: true
 - waitForAnimationToEnd:
     timeout: 5000
-- takeScreenshot: walk-6-chat-or-final
+- takeScreenshot: walk-6-chat

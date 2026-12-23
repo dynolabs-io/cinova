@@ -59,6 +59,7 @@ type WriteRecsInput struct {
 	Message            string
 	UserID             string // empty for anonymous
 	SessionID          string
+	ConvID             string
 	UserOwnerType      string
 	UserOwnerID        string
 	Candidates         []models.MovieSummary
@@ -153,12 +154,7 @@ func (s *Service) WriteRecsActivity(ctx context.Context, input WriteRecsInput) (
 	}
 
 	// Persist conversation so history is available in subsequent turns.
-	if _, err := s.pg.SaveChatMessage(ctx, input.UserID, input.SessionID, "user", input.Message); err != nil {
-		_ = err
-	}
-	if _, err := s.pg.SaveChatMessage(ctx, input.UserID, input.SessionID, "assistant", out.Reply); err != nil {
-		_ = err
-	}
+	s.PersistMessages(ctx, models.ChatOwner{UserID: input.UserID, SessionID: input.SessionID}, input.ConvID, input.Message, out.Reply)
 
 	// Send Langfuse trace (non-blocking, best-effort).
 	if input.TraceID != "" {

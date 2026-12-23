@@ -248,7 +248,7 @@ func (s *Service) Chat(
 	// so the user sees movie cards alongside the question (never a blank response).
 	if intent.NeedsClarification && intent.ClarifyingQuestion != "" {
 		popular, _ := s.repo.GetChatCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
-		s.persistMessages(ctx, userID, sessionID, newMessage, intent.ClarifyingQuestion)
+		s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, intent.ClarifyingQuestion)
 		return &models.ChatResponse{
 			Reply:       intent.ClarifyingQuestion,
 			Suggestions: popular,
@@ -319,9 +319,9 @@ func (s *Service) Chat(
 		for _, sg := range suggestions {
 			titles = append(titles, sg.Title)
 		}
-		assistantRecord += "\n\n[Recommended: " + strings.Join(titles, ", ") + "]"
+		assistantRecord += recommendedPrefix + strings.Join(titles, ", ") + "]"
 	}
-	s.persistMessages(ctx, userID, sessionID, newMessage, assistantRecord)
+	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, assistantRecord)
 
 	return &models.ChatResponse{
 		Reply:       recOut.Reply,
@@ -509,18 +509,25 @@ func (s *Service) callAxonWithModel(ctx context.Context, messages []axonMessage,
 	return strings.TrimSpace(content), nil
 }
 
-// PersistMessages is the exported version of persistMessages for use by external handlers.
-func (s *Service) PersistMessages(ctx context.Context, userID, sessionID, userMsg, assistantMsg string) {
-	s.persistMessages(ctx, userID, sessionID, userMsg, assistantMsg)
+// recommendedPrefix starts the line, added to stored replies only, that tells
+// Claude which films it already recommended.
+const recommendedPrefix = "\n\n[Recommended: "
+
+// DisplayReply returns a stored assistant message as the user first saw it.
+func DisplayReply(stored string) string {
+	if i := strings.LastIndex(stored, recommendedPrefix); i >= 0 && strings.HasSuffix(stored, "]") {
+		return stored[:i]
+	}
+	return stored
 }
 
-// persistMessages saves the user message and assistant reply to postgres.
+// PersistMessages saves the user message and assistant reply to postgres.
 // Errors are logged but not returned — persistence failure should not block the user.
-func (s *Service) persistMessages(ctx context.Context, userID, sessionID, userMsg, assistantMsg string) {
-	if _, err := s.pg.SaveChatMessage(ctx, userID, sessionID, "user", userMsg); err != nil {
+func (s *Service) PersistMessages(ctx context.Context, owner models.ChatOwner, convID, userMsg, assistantMsg string) {
+	if _, err := s.pg.SaveChatMessage(ctx, owner, convID, "user", userMsg); err != nil {
 		log.Warn().Err(err).Msg("chat: failed to save user message")
 	}
-	if _, err := s.pg.SaveChatMessage(ctx, userID, sessionID, "assistant", assistantMsg); err != nil {
+	if _, err := s.pg.SaveChatMessage(ctx, owner, convID, "assistant", assistantMsg); err != nil {
 		log.Warn().Err(err).Msg("chat: failed to save assistant message")
 	}
 }
@@ -580,7 +587,7 @@ func (s *Service) StreamChat(
 		sendSSE(map[string]string{"type": "delta", "text": intent.ClarifyingQuestion})
 		sendSSE(map[string]interface{}{"type": "suggestions", "items": popular, "conv_id": convID})
 		sendSSE(map[string]string{"type": "done"})
-		s.persistMessages(ctx, userID, sessionID, newMessage, intent.ClarifyingQuestion)
+		s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, intent.ClarifyingQuestion)
 		return nil
 	}
 
@@ -695,9 +702,9 @@ func (s *Service) StreamChat(
 		titles = append(titles, sg.Title)
 	}
 	if len(titles) > 0 {
-		assistantRecord += "\n\n[Recommended: " + strings.Join(titles, ", ") + "]"
+		assistantRecord += recommendedPrefix + strings.Join(titles, ", ") + "]"
 	}
-	s.persistMessages(ctx, userID, sessionID, newMessage, assistantRecord)
+	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, assistantRecord)
 
 	// Fire trace to Langfuse (async, non-blocking)
 	trace.Reply = reply

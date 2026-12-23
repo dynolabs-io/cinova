@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -57,9 +59,12 @@ func (s *PostgresStore) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
-// migrate applies idempotent DDL for the Cinova schema.
+// migrate applies idempotent DDL for the Cinova schema. Everything runs in one
+// transaction, and the lock makes processes that start together take turns.
 func (s *PostgresStore) migrate(ctx context.Context) error {
 	ddl := `
+SELECT pg_advisory_xact_lock(811023740);
+
 CREATE TABLE IF NOT EXISTS users (
     id            TEXT PRIMARY KEY,
     email         TEXT UNIQUE NOT NULL,
@@ -90,17 +95,11 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id    ON refresh_tokens(user_id);
+-- The token that was used to get this one
+ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS replaces TEXT;
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_replaces   ON refresh_tokens(replaces);
 CREATE INDEX IF NOT EXISTS idx_anon_sessions_user_id     ON anonymous_sessions(user_id);
-
-CREATE TABLE IF NOT EXISTS push_tokens (
-    user_id    TEXT        NOT NULL PRIMARY KEY,
-    token      TEXT        NOT NULL,
-    platform   TEXT        NOT NULL DEFAULT 'unknown',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token);
+CREATE INDEX IF NOT EXISTS idx_anon_sessions_device_id   ON anonymous_sessions(device_id);
 
 CREATE TABLE IF NOT EXISTS chat_messages (
     id         BIGSERIAL    PRIMARY KEY,
@@ -113,46 +112,94 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_chat_messages_user    ON chat_messages (user_id,    created_at);
-`
+
+-- Conversations: rows written before conv_id existed form one conversation per owner.
+-- Signed-in users have an empty session_id, so those rows fall back to the user ID.
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conv_id TEXT;
+UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '') WHERE conv_id IS NULL;
+CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conv_id, created_at);
+` + pushSchema
 	_, err := s.pool.Exec(ctx, ddl)
 	return err
 }
 
+// chatOwnerFilter returns the SQL condition, with its value as $1, that limits
+// chat_messages to one owner. Every read must use it: conv_id comes from the
+// client, so on its own it does not prove the caller owns the conversation.
+func chatOwnerFilter(owner models.ChatOwner) (cond string, arg string) {
+	if owner.UserID != "" {
+		return "user_id = $1", owner.UserID
+	}
+	return "user_id IS NULL AND session_id = $1", owner.SessionID
+}
+
 // SaveChatMessage persists a single chat turn. Returns the new row ID.
-func (s *PostgresStore) SaveChatMessage(ctx context.Context, userID, sessionID, role, content string) (int64, error) {
+func (s *PostgresStore) SaveChatMessage(ctx context.Context, owner models.ChatOwner, convID, role, content string) (int64, error) {
 	var uid *string
-	if userID != "" {
-		uid = &userID
+	if owner.UserID != "" {
+		uid = &owner.UserID
 	}
 	var id int64
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO chat_messages (user_id, session_id, role, content)
-		 VALUES ($1, $2, $3, $4) RETURNING id`,
-		uid, sessionID, role, content,
+		`INSERT INTO chat_messages (user_id, session_id, conv_id, role, content)
+		 VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		uid, owner.SessionID, convID, role, content,
 	).Scan(&id)
 	return id, err
 }
 
-// GetChatHistory returns the last n messages for a session, oldest first.
-func (s *PostgresStore) GetChatHistory(ctx context.Context, sessionID string, n int) ([]models.ChatMessage, error) {
+// ListChatSessions returns the owner's conversations, most recent first.
+func (s *PostgresStore) ListChatSessions(ctx context.Context, owner models.ChatOwner, limit int) ([]models.ChatSession, error) {
+	cond, arg := chatOwnerFilter(owner)
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, role, content, created_at
-		 FROM (
-		     SELECT id, role, content, created_at
-		     FROM chat_messages
-		     WHERE session_id = $1
-		     ORDER BY created_at DESC
-		     LIMIT $2
-		 ) sub
-		 ORDER BY created_at ASC`,
-		sessionID, n,
+		`SELECT conv_id,
+		        COALESCE(left((array_agg(content ORDER BY id) FILTER (WHERE role = 'user'))[1], 120), ''),
+		        max(created_at),
+		        count(*)
+		 FROM chat_messages
+		 WHERE `+cond+` AND conv_id <> ''
+		 GROUP BY conv_id
+		 ORDER BY max(created_at) DESC
+		 LIMIT $2`,
+		arg, limit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var msgs []models.ChatMessage
+	sessions := []models.ChatSession{}
+	for rows.Next() {
+		var c models.ChatSession
+		if err := rows.Scan(&c.ConvID, &c.Title, &c.LastMessageAt, &c.MessageCount); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, c)
+	}
+	return sessions, rows.Err()
+}
+
+// GetChatHistory returns the last n messages of one of the owner's conversations, oldest first.
+func (s *PostgresStore) GetChatHistory(ctx context.Context, owner models.ChatOwner, convID string, n int) ([]models.ChatMessage, error) {
+	cond, arg := chatOwnerFilter(owner)
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, role, content, created_at
+		 FROM (
+		     SELECT id, role, content, created_at
+		     FROM chat_messages
+		     WHERE `+cond+` AND conv_id = $2
+		     ORDER BY id DESC
+		     LIMIT $3
+		 ) sub
+		 ORDER BY id ASC`,
+		arg, convID, n,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	msgs := []models.ChatMessage{}
 	for rows.Next() {
 		var m models.ChatMessage
 		if err := rows.Scan(&m.ID, &m.Role, &m.Content, &m.CreatedAt); err != nil {
@@ -233,16 +280,74 @@ func (s *PostgresStore) CreateAnonymousSession(ctx context.Context, uuid, device
 	return err
 }
 
-// MergeAnonymousSession marks an anonymous session as merged into the given
-// user account. The caller is responsible for also merging Neo4j graph edges
-// (see graph.MergeSessionToUser).
-func (s *PostgresStore) MergeAnonymousSession(ctx context.Context, sessionUUID, userID string) error {
+// MergeAnonymousSessions marks anonymous sessions as merged into the given user
+// account and moves their chat messages and devices there. The caller is responsible
+// for also merging Neo4j graph edges (see graph.MergeSessionsToUser).
+func (s *PostgresStore) MergeAnonymousSessions(ctx context.Context, sessionUUIDs []string, userID string) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE anonymous_sessions
-		SET merged_at = now(), user_id = $1
-		WHERE uuid = $2 AND merged_at IS NULL
-	`, userID, sessionUUID)
+		WITH merged AS (
+		    UPDATE anonymous_sessions
+		    SET merged_at = now(), user_id = $1
+		    WHERE uuid = ANY($2) AND merged_at IS NULL
+		), devices AS (
+		    UPDATE push_devices
+		    SET owner_id = $1, owner_type = 'User'
+		    WHERE owner_id = ANY($2) AND owner_type = 'Session'
+		)
+		UPDATE chat_messages
+		SET user_id = $1
+		WHERE session_id = ANY($2) AND user_id IS NULL
+	`, userID, sessionUUIDs)
 	return err
+}
+
+// ResumeSession returns the latest session of a client that belongs to no account. If
+// there is none, it creates one with the given UUID. The app asks twice at the same
+// moment when it starts for the first time, and must get the same session both times,
+// so requests of one client take turns.
+//
+// The app identifies itself by the device ID it sends to /auth/anonymous. Older versions
+// got a new session with each token renewal, so one device can have several.
+func (s *PostgresStore) ResumeSession(ctx context.Context, newUUID, clientID string) (string, error) {
+	var id string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, clientID); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `
+			SELECT uuid FROM anonymous_sessions
+			WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL AND user_id IS NULL
+			ORDER BY created_at DESC LIMIT 1
+		`, clientID).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		id = newUUID
+		_, err = tx.Exec(ctx, `INSERT INTO anonymous_sessions (uuid, device_id) VALUES ($1, $2)`, newUUID, clientID)
+		return err
+	})
+	return id, err
+}
+
+// ClaimSessions assigns a client's unclaimed sessions to an account. They still
+// have to be merged.
+func (s *PostgresStore) ClaimSessions(ctx context.Context, clientID, userID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE anonymous_sessions SET user_id = $2
+		WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL AND user_id IS NULL
+	`, clientID, userID)
+	return err
+}
+
+// ClaimedSessions returns the sessions of an account that are not merged yet.
+func (s *PostgresStore) ClaimedSessions(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT uuid FROM anonymous_sessions WHERE user_id = $1 AND merged_at IS NULL
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // GetAnonymousSession retrieves an anonymous session by UUID.
@@ -271,38 +376,63 @@ type AnonymousSessionRow struct {
 
 // ---- Refresh token operations ----
 
-// StoreRefreshToken persists a hashed refresh token.
-func (s *PostgresStore) StoreRefreshToken(ctx context.Context, id, userID, sessionID, tokenHash string, anonymous bool, expiresAt time.Time) error {
+// StoreRefreshToken persists a hashed refresh token. replaces is the ID of the
+// token it was exchanged for, or empty for a new sign-in.
+func (s *PostgresStore) StoreRefreshToken(ctx context.Context, id, userID, sessionID, tokenHash string, anonymous bool, expiresAt time.Time, replaces string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO refresh_tokens (id, user_id, session_id, token_hash, anonymous, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, id, userID, sessionID, tokenHash, anonymous, expiresAt)
+		INSERT INTO refresh_tokens (id, user_id, session_id, token_hash, anonymous, expires_at, replaces)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
+	`, id, userID, sessionID, tokenHash, anonymous, expiresAt, replaces)
 	return err
 }
 
-// GetRefreshToken retrieves an active (non-revoked, non-expired) refresh token row by hash.
+// GetRefreshToken returns the active token with this hash, or nil if there is
+// none, for example because it was revoked or has expired.
 func (s *PostgresStore) GetRefreshToken(ctx context.Context, tokenHash string) (*RefreshTokenRow, error) {
-	row := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, session_id, anonymous, issued_at, expires_at
+	r := &RefreshTokenRow{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, user_id, COALESCE(session_id, ''), anonymous, issued_at, expires_at, COALESCE(replaces, '')
 		FROM refresh_tokens
 		WHERE token_hash = $1
 		  AND revoked_at IS NULL
 		  AND expires_at > now()
-	`, tokenHash)
-
-	r := &RefreshTokenRow{}
-	err := row.Scan(&r.ID, &r.UserID, &r.SessionID, &r.Anonymous, &r.IssuedAt, &r.ExpiresAt)
+	`, tokenHash).Scan(&r.ID, &r.UserID, &r.SessionID, &r.Anonymous, &r.IssuedAt, &r.ExpiresAt, &r.Replaces)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get refresh token: %w", err)
 	}
 	return r, nil
 }
 
-// RevokeRefreshToken marks a refresh token as revoked by its DB ID.
-func (s *PostgresStore) RevokeRefreshToken(ctx context.Context, id string) error {
+// RevokeReplacedToken revokes the token that t was exchanged for, and every other
+// token it was exchanged for. There are several if the client had to ask again.
+func (s *PostgresStore) RevokeReplacedToken(ctx context.Context, t *RefreshTokenRow) error {
+	if t.Replaces == "" {
+		return nil
+	}
 	_, err := s.pool.Exec(ctx, `
-		UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1
-	`, id)
+		UPDATE refresh_tokens SET revoked_at = now()
+		WHERE (id = $1 OR replaces = $1) AND id <> $2 AND revoked_at IS NULL
+	`, t.Replaces, t.ID)
+	return err
+}
+
+// EndSignIn revokes the token with this hash, the one before it, and every token
+// that was obtained with either of them, however many renewals ago.
+func (s *PostgresStore) EndSignIn(ctx context.Context, tokenHash string) error {
+	_, err := s.pool.Exec(ctx, `
+		WITH RECURSIVE sign_in AS (
+		    SELECT t.id FROM refresh_tokens own
+		    JOIN refresh_tokens t ON t.id IN (own.id, own.replaces)
+		    WHERE own.token_hash = $1
+		  UNION
+		    SELECT t.id FROM refresh_tokens t JOIN sign_in ON t.replaces = sign_in.id
+		)
+		UPDATE refresh_tokens SET revoked_at = now()
+		WHERE id IN (SELECT id FROM sign_in) AND revoked_at IS NULL
+	`, tokenHash)
 	return err
 }
 
@@ -323,4 +453,5 @@ type RefreshTokenRow struct {
 	Anonymous bool
 	IssuedAt  time.Time
 	ExpiresAt time.Time
+	Replaces  string // ID of the token it was exchanged for, empty for a new sign-in
 }

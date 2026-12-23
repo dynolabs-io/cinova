@@ -5,7 +5,11 @@
 
 ## Index
 
-(No ADRs filed yet. The first ADR — `0001-tmdb-and-wikidata-as-canonical-sources.md` — should be retroactively written before the next data-source change.)
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-anonymous-session-follows-device.md) | Anonymous session follows the device | Proposed |
+
+An ADR on TMDB and Wikidata as canonical sources should be retroactively written before the next data-source change.
 
 ## When to write an ADR
 

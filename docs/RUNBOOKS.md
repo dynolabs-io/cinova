@@ -31,6 +31,15 @@ go run ./cmd/ingestion --mode=bulk --country=US
 
 Required env vars are documented in `backend/.env.example`. Secrets policy is in [SECURITY.md](SECURITY.md).
 
+### Database tests
+
+The store and graph tests are skipped unless they get a database. **Use a disposable one: the graph tests delete everything in it.**
+
+```bash
+TEST_DATABASE_URL=postgres://… go test ./internal/store/
+TEST_NEO4J_URI=bolt://… TEST_NEO4J_PASSWORD=… go test ./internal/graph/
+```
+
 ### Mobile
 
 **Prerequisites:** Node.js 20+, Expo CLI.
@@ -59,8 +68,8 @@ Three GitHub Actions workflows live in `.github/workflows/`:
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `backend.yml` | push to `main` under `backend/**` | Builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
-| `ci.yml` | push to `main` or PR touching `mobile/**` | Runs `tsc --noEmit` + `npm run lint` on ubuntu-latest |
-| `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: `npx expo prebuild` → Podfile patch → CocoaPods → fastlane cert + sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
+| `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
+| `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
 
 Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`), `eas-build.yml` (EAS no longer in the build path — `ios.yml` builds natively on macOS runners; EAS retained only as a manual local fallback via `eas build` for developer-machine builds).
@@ -93,11 +102,21 @@ Required repo secrets:
 | `APP_STORE_CONNECT_ISSUER_ID` | `ios.yml`, `asc-assign-build.yml` | ASC API issuer UUID |
 | `APP_STORE_CONNECT_KEY_ID` | `ios.yml`, `asc-assign-build.yml` | ASC API key ID |
 | `APP_STORE_CONNECT_PRIVATE_KEY` | `ios.yml`, `asc-assign-build.yml` | base64 of `AuthKey_*.p8` |
-| `IOS_DIST_CERT_P12` | (reserved — `ios.yml` regenerates via fastlane cert instead) | base64 of distribution `.p12` |
-| `IOS_DIST_P12_PASSWORD` | (paired with `IOS_DIST_CERT_P12`) | Password for the `.p12` |
+| `IOS_DIST_CERT_P12` | `ios.yml` | base64 of the shared Apple Distribution certificate with its private key (`.p12`) |
+| `IOS_DIST_P12_PASSWORD` | `ios.yml` | Password for the `.p12` |
 | `IOS_DIST_PROVISION` | (reserved — `ios.yml` regenerates via fastlane sigh) | base64 of `Cinova_AppStore.mobileprovision` |
 
-Bootstrap on a fresh clone via `./scripts/bootstrap-secrets.sh` — prompts for each value once and pushes via `gh secret set`. The 6 Apple secrets are re-used verbatim from `dynolabs-io/vcard` (`gh secret list -R dynolabs-io/vcard`) because they belong to the org's single Apple Developer Team. The 7th (`IOS_DIST_PROVISION`) is per-app and must be generated fresh for `io.dynolabs.cinova` in the Apple Developer portal.
+Bootstrap on a fresh clone via `./scripts/bootstrap-secrets.sh` — prompts for each value once and pushes via `gh secret set`. The 6 Apple secrets belong to the single Apple Developer Team, not to one app. For the certificate see the next section. The 7th (`IOS_DIST_PROVISION`) is per-app and must be generated fresh for `io.dynolabs.cinova` in the Apple Developer portal.
+
+### The signing certificate
+
+The Apple Distribution certificates belong to the whole team, which iogrid, vcard and ping use too. **Never revoke one, and never let a workflow create one.** Revoking one breaks the siblings' releases, and Apple allows only a few.
+
+This way of signing is new (December 2026) and has not produced a release yet.
+
+`ios.yml` checks `IOS_DIST_CERT_P12` and `IOS_DIST_P12_PASSWORD` in its first step (`mobile/scripts/ios_signing.py`). If the certificate is revoked, expired or without its key, the run stops there and names the secret to replace. To replace it, export the live certificate together with its private key from Keychain Access as `.p12`, and set both secrets. `iogrid/iogrid` signs the same way and needs the same two values.
+
+If the step says that Apple wants an agreement accepted, no secret is wrong. The Account Holder has to accept it.
 
 ### iOS TestFlight build flow
 
@@ -106,7 +125,7 @@ Single workflow `ios.yml` triggers on every push to `main` touching `mobile/**` 
 1. **Prebuild** — `npx expo prebuild --platform ios --no-install --clean` generates the native Xcode project under `mobile/ios/`.
 2. **CFBundleVersion bump** — `PlistBuddy` sets `CFBundleVersion=${{ github.run_number }}` so each upload is unique (altool silently dedupes otherwise).
 3. **Podfile patch** — disables signing for Pod static-lib targets + forces `SKIP_INSTALL=NO` on the app target (Xcode 26 trap: `SKIP_INSTALL=YES` default leaves `Products/Applications/` empty).
-4. **Certificate + provisioning profile** — `fastlane cert` creates a fresh distribution cert; `fastlane sigh` regenerates the App Store profile bound to that cert. ASC API key is used directly; the per-app `IOS_DIST_PROVISION` secret is reserved as a fallback.
+4. **Certificate + provisioning profile** — the shared certificate comes from the secrets (see above); `fastlane sigh` regenerates the App Store profile bound to it. ASC API key is used directly; the per-app `IOS_DIST_PROVISION` secret is reserved as a fallback.
 5. **Simulator build + Maestro E2E gate** — `xcodebuild` builds for iOS Simulator, app is installed, Maestro flows under `.maestro/` run with crash-log monitoring. If any flow fails, archive + upload are skipped.
 6. **Archive** — `xcodebuild archive` with `CODE_SIGN_STYLE=Manual` and the just-fetched profile.
 7. **IPA wrap** — `Xcode 26` broke `-exportArchive`; the workflow wraps the archive's `.app` into a `Payload/<App>.app.ipa` ZIP directly.
@@ -144,6 +163,7 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Bulk | `go run ./cmd/ingestion --mode=bulk --country=<ISO>` | First-time setup; takes hours |
 | Enrichment | `--mode=enrich` | Nightly CronJob — themes/moods via Axon |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Periodic — pulls portrait YouTube keys |
+| Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
 
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
 

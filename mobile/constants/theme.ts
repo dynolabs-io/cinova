@@ -183,6 +183,9 @@ export const Layout = {
 
   // Tab bar
   tabBarHeight: 69,
+
+  // Bottom scroll padding, plus the bottom inset, that clears the floating chat button
+  chatButtonClearance: 88,
 } as const;
 
 export const Theme = {

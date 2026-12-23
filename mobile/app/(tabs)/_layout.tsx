@@ -2,35 +2,19 @@
  * Tab navigator layout
  *
  * Five tabs: Home · Reels · Discover · Watchlist · Profile
- * Chat is a floating bubble on all tab screens — tap to open chat.
+ * Chat history and search are hidden routes. The floating AI assistant button is
+ * rendered in app/_layout.tsx, above every screen.
  */
 
 import React, { useEffect } from 'react';
-import { View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
-import { Tabs, useRouter } from 'expo-router';
+import { View, Platform } from 'react-native';
+import { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQueryClient } from '@tanstack/react-query';
 import TabIcon from '../../components/ui/TabIcon';
 import { Colors, Layout } from '../../constants/theme';
 import { getDiscoverFeed } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
-
-
-function ChatFAB() {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  return (
-    <TouchableOpacity
-      style={[styles.fab, { bottom: Layout.tabBarHeight + insets.bottom + 16 }]}
-      onPress={() => router.push('/chat')}
-      activeOpacity={0.85}
-    >
-      <View style={styles.fabInner}>
-        <TabIcon name="chat" color="#fff" size={22} />
-      </View>
-    </TouchableOpacity>
-  );
-}
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
@@ -51,6 +35,8 @@ export default function TabLayout() {
   return (
     <View style={{ flex: 1 }}>
       <Tabs
+        // Back from a hidden route returns to the tab it was opened from
+        backBehavior="history"
         screenOptions={{
           headerShown: false,
           lazy: false,
@@ -107,31 +93,6 @@ export default function TabLayout() {
         <Tabs.Screen name="chat" options={{ href: null }} />
         <Tabs.Screen name="search" options={{ href: null }} />
       </Tabs>
-
-      {/* Floating chat bubble — visible on all tab screens */}
-      <ChatFAB />
-
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  fab: {
-    position: 'absolute',
-    right: 12,
-    zIndex: 100,
-  },
-  fabInner: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    backgroundColor: Colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-});
