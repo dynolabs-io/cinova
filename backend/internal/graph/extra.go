@@ -10,28 +10,6 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
-// ChatFilters holds intent extracted by the AI from the conversation.
-type ChatFilters struct {
-	Genres     []string
-	Themes     []string
-	Moods      []string
-	Providers  []string
-	Directors  []string // director name substrings (case-insensitive)
-	Actors     []string // actor name substrings (case-insensitive)
-	Language   string   // ISO 639-1 language code e.g. "tr", "fr", "ja"
-	MaxRuntime int
-	MinYear    int
-	MaxYear    int
-	MinScore   float64
-	ExcludeIDs []int64
-}
-
-// UserChatContext holds personalisation data injected into the chat prompt.
-type UserChatContext struct {
-	TopThemes   []string // top 5 themes from rated/saved history
-	SavedTitles []string // last 5 saved movie titles
-}
-
 // GetChatCandidates fetches up to 20 movies matching the given chat filters.
 // Candidates are returned with genres, themes, moods, providers, and synopsis
 // so Claude has rich context for writing recommendations.
@@ -348,21 +326,6 @@ func (r *MovieRepository) GetRecommendations(ctx context.Context, ownerID, owner
 		movies = append(movies, *m)
 	}
 	return movies, nil
-}
-
-// personWithFilmography is the response shape for GetPerson.
-type personWithFilmography struct {
-	Person      models.Person          `json:"person"`
-	Filmography []filmographyEntry     `json:"filmography"`
-}
-
-type filmographyEntry struct {
-	TMDBID      int64   `json:"tmdb_id"`
-	Title       string  `json:"title"`
-	PosterPath  string  `json:"poster_path,omitempty"`
-	CinovaScore float64 `json:"cinova_score,omitempty"`
-	Year        string  `json:"year,omitempty"`
-	Role        string  `json:"role"` // "ACTED_IN" or "DIRECTED"
 }
 
 // GetPerson retrieves a person node and their filmography.

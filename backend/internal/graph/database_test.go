@@ -15,10 +15,10 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
-// testRepo connects to the database in TEST_NEO4J_URI (user neo4j, password from
-// TEST_NEO4J_PASSWORD) and fills it with a few films. The database must be empty
-// or disposable. The tests are skipped without it.
-func testRepo(t *testing.T) (*MovieRepository, context.Context) {
+// emptyNeo4j connects to the database in TEST_NEO4J_URI (user neo4j, password from
+// TEST_NEO4J_PASSWORD) and empties it, so it must be disposable. The tests are
+// skipped without it.
+func emptyNeo4j(t *testing.T) (*MovieRepository, context.Context) {
 	t.Helper()
 	uri := os.Getenv("TEST_NEO4J_URI")
 	if uri == "" {
@@ -32,7 +32,13 @@ func testRepo(t *testing.T) (*MovieRepository, context.Context) {
 	t.Cleanup(func() { _ = driver.Close(ctx) })
 	must(t, driver.RunWriteUnit(ctx, `MATCH (n) DETACH DELETE n`, nil))
 	must(t, driver.EnsureSchema(ctx))
-	r := NewMovieRepository(driver)
+	return NewMovieRepository(driver), ctx
+}
+
+// testRepo fills an empty Neo4j with a few films.
+func testRepo(t *testing.T) (*MovieRepository, context.Context) {
+	t.Helper()
+	r, ctx := emptyNeo4j(t)
 
 	crime, family := models.Genre{ID: 80, Name: "Crime"}, models.Genre{ID: 10751, Name: "Family"}
 	imdb := 8.3

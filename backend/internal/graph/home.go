@@ -29,25 +29,6 @@ const homeMovieReturn = `
 		ORDER BY rank DESC, m.tmdb_id
 `
 
-// HomeSeed is a film the user liked or saved, used to find similar ones.
-type HomeSeed struct {
-	TMDBID int64
-	Title  string
-	Rated  bool // false when it was only saved
-}
-
-// SimilarMovie is a film with the themes (or, without any, genres) it shares with a seed.
-type SimilarMovie struct {
-	models.Movie
-	Shared []string
-}
-
-// AwardedMovie is a film with the names of the awards it won.
-type AwardedMovie struct {
-	models.Movie
-	Awards []string
-}
-
 // discoverConditions returns the Cypher conditions for a Discover filter and adds
 // their values to params. Values never go into the query text.
 func discoverConditions(f models.DiscoverFilter, params map[string]interface{}) []string {

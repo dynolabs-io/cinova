@@ -1309,22 +1309,6 @@ func triedAt(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// QualityReport is returned by SampleQuality and summarises field completeness.
-type QualityReport struct {
-	Sampled        int
-	MissingTitle   int
-	MissingOverview int
-	ZeroCinovaScore int
-	MissingProviders int
-	MissingPlot     int // has wikidata_id but no plot_summary
-	MissingSynopsis  int
-	MissingEditorial int
-	MissingThemes   int
-	MissingMoods    int
-	// Computed
-	PassRate float64 // 0–1
-}
-
 // SampleQuality pulls the N most-recently-upserted Movie nodes and checks field
 // completeness. It counts failures per field and computes an overall pass rate.
 // A "failure" is any field that should be populated but is empty/zero.
@@ -1372,37 +1356,6 @@ func (r *MovieRepository) SampleQuality(ctx context.Context, n int) (*QualityRep
 		rep.PassRate = 1.0 - float64(failures)/float64(checks)
 	}
 	return rep, nil
-}
-
-// AssessmentReport holds quality metrics for fully-enriched nodes.
-// It only covers nodes where cinova_synopsis is populated (phase 2 complete).
-type AssessmentReport struct {
-	// Counts
-	TotalEnriched   int
-	Sampled         int
-
-	// Phase-1 fields (should be ~100% for enriched nodes)
-	MissingTitle     int
-	MissingOverview  int
-	ZeroCinovaScore  int
-	MissingProviders int
-	MissingPlot      int // has wikidata_id but no plot_summary
-
-	// Phase-2 fields (these are the filter condition, so synopsis always 100%)
-	MissingEditorial int
-	MissingThemes    int
-	MissingMoods     int
-
-	// Content quality
-	EditorialTooShort int // < 150 words
-	EditorialTooLong  int // > 250 words
-	SynopsisTooShort  int // < 3 sentences
-
-	// Per-field pass rates (0–1)
-	PassRatePhase1   float64
-	PassRatePhase2   float64
-	PassRateContent  float64
-	PassRateOverall  float64
 }
 
 // AssessEnrichedMovies samples up to n fully-enriched Movie nodes (cinova_synopsis populated)

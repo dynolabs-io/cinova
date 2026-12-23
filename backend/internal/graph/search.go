@@ -5,27 +5,12 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
-
-// SearchFilter says which films and shows a search is about. Empty fields do not filter.
-type SearchFilter struct {
-	MediaType  string     // "movie" or "tv"
-	Title      string     // part of the title
-	Genres     [][]string // all of them, each given as its possible names
-	Topics     []string   // at least one, as a theme, a mood or in the text
-	People     []string   // all of them, as actor, director or creator
-	Providers  []string   // at least one
-	MinYear    int
-	MaxYear    int
-	MinRating  float64 // 0 to 10
-	MaxRuntime int     // minutes, films only
-}
 
 // searchCypher is one fixed text. Everything that a user or a model wrote reaches the
 // database as a parameter, never as part of the query.
@@ -141,7 +126,7 @@ func (r *MovieRepository) SearchTitles(ctx context.Context, f SearchFilter, coun
 // never read as a pattern.
 func topicPatterns(topics []string) []string {
 	return mapNonEmpty(topics, func(t string) string {
-		words := strings.FieldsFunc(t, func(r rune) bool { return r == '-' || unicode.IsSpace(r) })
+		words := topicWords(t)
 		if len(words) == 0 {
 			return ""
 		}
@@ -154,12 +139,4 @@ func topicPatterns(topics []string) []string {
 		}
 		return `(?isu).*(?<![\p{L}\p{N}])` + strings.Join(words, `[\s-]+`) + end + `.*`
 	})
-}
-
-func lowerAll(ss []string) []string {
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = strings.ToLower(s)
-	}
-	return out
 }

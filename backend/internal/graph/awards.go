@@ -57,21 +57,3 @@ func (r *MovieRepository) GetAwardWinners(ctx context.Context, wikidataID string
 	result.Winners = dropNominationsOfWinners(winners)
 	return result, nil
 }
-
-// dropNominationsOfWinners removes the nomination of a film that also won the same award.
-func dropNominationsOfWinners(winners []models.AwardWinner) []models.AwardWinner {
-	won := make(map[int64]bool)
-	for _, w := range winners {
-		if !w.IsNomination {
-			won[w.TMDBID] = true
-		}
-	}
-	out := make([]models.AwardWinner, 0, len(winners))
-	for _, w := range winners {
-		if w.IsNomination && won[w.TMDBID] {
-			continue
-		}
-		out = append(out, w)
-	}
-	return out
-}
