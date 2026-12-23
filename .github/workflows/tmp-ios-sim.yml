@@ -24,8 +24,12 @@ concurrency:
 
 jobs:
   walk:
-    runs-on: macos-latest
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     env:
       MAESTRO_DRIVER_STARTUP_TIMEOUT: '600000'
     steps:
@@ -87,7 +91,7 @@ jobs:
           if ! xcodebuild build -quiet \
             -workspace "$SCHEME.xcworkspace" -scheme "$SCHEME" -configuration Release \
             -destination "platform=iOS Simulator,id=$SIM_UDID" -derivedDataPath "$RUNNER_TEMP/sim-build" \
-            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" ONLY_ACTIVE_ARCH=YES ARCHS=arm64 \
+            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" \
             > "$RUNNER_TEMP/build.log" 2>&1; then
             grep -nE "error:|BUILD FAILED" "$RUNNER_TEMP/build.log" | head -40
             tail -40 "$RUNNER_TEMP/build.log"
@@ -132,7 +136,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: walk
+          name: walk-${{ matrix.os }}
           retention-days: 7
           path: |
             ${{ runner.temp }}/shots
