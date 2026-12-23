@@ -103,7 +103,8 @@ func TestStreamingChecksAndAlerts(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	check := models.StreamingCheck{TMDBID: movieID, Country: "US", LastSeen: map[int64]time.Time{8: now}, CheckedAt: now}
 	alerts := []models.PushAlert{
-		{Token: d.Token, Kind: models.AlertStreaming, TMDBID: movieID, Title: "Heat", ProviderName: "Netflix"},
+		{Token: d.Token, OwnerID: d.OwnerID, Kind: models.AlertStreaming, TMDBID: movieID, Title: "Heat", ProviderName: "Netflix"},
+		{Token: d.Token, OwnerID: "the previous owner", Kind: models.AlertStreaming, TMDBID: movieID, Title: "Not for me"},
 		{Token: "removed device", Kind: models.AlertStreaming, TMDBID: movieID, Title: "Heat"},
 	}
 	must(t, s.SaveStreamingCheck(ctx, check, alerts))
@@ -112,7 +113,7 @@ func TestStreamingChecksAndAlerts(t *testing.T) {
 	if !got.CheckedAt.Equal(now) || len(got.LastSeen) != 1 || !got.LastSeen[8].Equal(now) {
 		t.Fatalf("check = %+v", got)
 	}
-	must(t, s.AddPushAlert(ctx, models.PushAlert{Token: d.Token, Kind: models.AlertRecommendation, TMDBID: 7, Title: "Ronin"}))
+	must(t, s.AddPushAlert(ctx, models.PushAlert{Token: d.Token, OwnerID: d.OwnerID, Kind: models.AlertRecommendation, TMDBID: 7, Title: "Ronin"}))
 
 	pending := func() (own []models.PushAlert) {
 		all, err := s.PendingPushAlerts(ctx, hourAgo)
@@ -151,14 +152,84 @@ func TestStreamingChecksAndAlerts(t *testing.T) {
 	if q := pending(); len(q) != 0 {
 		t.Fatalf("sent alert is still pending: %+v", q)
 	}
+	must(t, s.RequeuePushAlerts(ctx, []string{"ticket"}))
+	if q := pending(); len(q) != 1 || q[0].ID != queue[0].ID {
+		t.Fatalf("undelivered alert is not pending again: %+v", q)
+	}
 
-	must(t, s.PrunePushAlerts(ctx, hourAgo))
+	// Someone else signs in on this phone, before we learn that an alert was not delivered
+	must(t, s.MarkPushAlertsSent(ctx, []int64{queue[0].ID}, "ticket 2"))
+	d.OwnerID = uuid.NewString()
+	must(t, s.SavePushDevice(ctx, d))
+	must(t, s.RequeuePushAlerts(ctx, []string{"ticket 2"}))
+	if q := pending(); len(q) != 0 {
+		t.Fatalf("alerts for the previous owner: %+v", q)
+	}
+	must(t, s.AddPushAlert(ctx, models.PushAlert{Token: d.Token, OwnerID: d.OwnerID, Kind: models.AlertRecommendation, TMDBID: 7, Title: "Ronin"}))
+
+	must(t, s.PrunePushAlerts(ctx, hourAgo, hourAgo))
 	if ids, _, _ := s.PastRecommendations(ctx, d.Token); len(ids) != 1 {
 		t.Fatal("a recent alert was pruned")
 	}
+	must(t, s.PrunePushAlerts(ctx, hourAgo, time.Now().Add(time.Minute)))
+	if ids, _, _ := s.PastRecommendations(ctx, d.Token); len(ids) != 0 {
+		t.Fatal("an alert that was never sent still counts")
+	}
+	must(t, s.AddPushAlert(ctx, models.PushAlert{Token: d.Token, OwnerID: d.OwnerID, Kind: models.AlertRecommendation, TMDBID: 7, Title: "Ronin"}))
 	must(t, s.DeletePushDevice(ctx, d.Token))
 	if ids, _, _ := s.PastRecommendations(ctx, d.Token); len(ids) != 0 {
 		t.Fatal("alerts outlived the device")
+	}
+}
+
+func TestRefreshTokenChain(t *testing.T) {
+	s, ctx := testStore(t)
+	user, prefix := newUser(t, s, ctx), uuid.NewString()
+	issue := func(name, replaces string) {
+		t.Helper()
+		if replaces != "" {
+			replaces = prefix + replaces
+		}
+		must(t, s.StoreRefreshToken(ctx, prefix+name, user, "", "hash-"+prefix+name, false, time.Now().Add(time.Hour), replaces))
+	}
+	active := func(name string) *RefreshTokenRow {
+		t.Helper()
+		row, err := s.GetRefreshToken(ctx, "hash-"+prefix+name)
+		must(t, err)
+		return row
+	}
+
+	// a was exchanged twice, because the first answer got lost
+	issue("a", "")
+	issue("lost", "a")
+	issue("b", "a")
+	if active("a") == nil || active("b") == nil {
+		t.Fatal("a token must stay valid until its replacement is used")
+	}
+	must(t, s.RevokeReplacedToken(ctx, active("b")))
+	if active("a") != nil || active("lost") != nil || active("b") == nil {
+		t.Fatal("using b must end a and the lost token, and nothing else")
+	}
+
+	issue("c", "b") // the app has this one and has not used it yet
+	issue("stolen 1", "b")
+	issue("stolen 2", "stolen 1")
+	issue("stolen 3", "stolen 2")
+	issue("other phone", "")
+	must(t, s.EndSignIn(ctx, "hash-"+prefix+"c"))
+	for _, name := range []string{"b", "c", "stolen 1", "stolen 2", "stolen 3"} {
+		if active(name) != nil {
+			t.Fatalf("%s still works after signing out", name)
+		}
+	}
+	if active("other phone") == nil {
+		t.Fatal("signing out ended the sign-in on another phone")
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.GetRefreshToken(cancelled, "x"); err == nil {
+		t.Fatal("a database error must not look like an unknown token")
 	}
 }
 
@@ -176,14 +247,24 @@ func TestMergeMovesChatAndDevices(t *testing.T) {
 	d.OwnerType = "Session"
 	must(t, s.SavePushDevice(ctx, d))
 
-	found, err := s.FindUnmergedSessions(ctx, deviceID)
+	found, err := s.FindUnclaimedSessions(ctx, deviceID)
 	must(t, err)
 	if !reflect.DeepEqual(found, []string{session}) {
 		t.Fatalf("sessions of the device = %v", found)
 	}
-	must(t, s.MergeAnonymousSession(ctx, session, user))
-	if found, _ := s.FindUnmergedSessions(ctx, deviceID); len(found) != 0 {
-		t.Fatalf("still unmerged: %v", found)
+	must(t, s.ClaimSessions(ctx, deviceID, user))
+	must(t, s.ClaimSessions(ctx, deviceID, newUser(t, s, ctx))) // too late
+	if found, _ := s.FindUnclaimedSessions(ctx, deviceID); len(found) != 0 {
+		t.Fatalf("still unclaimed: %v", found)
+	}
+	claimed, err := s.ClaimedSessions(ctx, user)
+	must(t, err)
+	if !reflect.DeepEqual(claimed, []string{session}) {
+		t.Fatalf("claimed sessions = %v", claimed)
+	}
+	must(t, s.MergeAnonymousSessions(ctx, claimed, user))
+	if claimed, _ := s.ClaimedSessions(ctx, user); len(claimed) != 0 {
+		t.Fatalf("still unmerged: %v", claimed)
 	}
 
 	if got := findDevice(t, s, ctx, d.Token); got == nil || got.OwnerID != user || got.OwnerType != "User" {

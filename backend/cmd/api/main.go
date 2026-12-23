@@ -171,6 +171,7 @@ func main() {
 			r.Post("/signup", authHandler.SignupHandler)
 			r.Post("/login", authHandler.LoginHandler)
 			r.Post("/refresh", authHandler.RefreshHandler)
+			r.Post("/logout", authHandler.LogoutHandler)
 		})
 
 		// Public content routes (no auth required)

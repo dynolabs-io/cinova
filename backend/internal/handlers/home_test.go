@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -22,6 +24,8 @@ type fakeHomeRepo struct {
 	names        map[string][]string
 	dismissed    map[int64]bool
 	awardsErr    error
+	personalErr  error // for seeds and dismissals
+	err          error // for every row
 }
 
 func film(id int64, synopsis string) models.Movie {
@@ -29,6 +33,9 @@ func film(id int64, synopsis string) models.Movie {
 }
 
 func (f *fakeHomeRepo) GetNewReleases(_ context.Context, _, since, until string, _ int) ([]models.Movie, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	if since != f.since || until != f.until {
 		return nil, errors.New("wrong release window " + since + " to " + until)
 	}
@@ -40,7 +47,7 @@ func (f *fakeHomeRepo) GetAwardedMovies(context.Context, string, int) ([]graph.A
 }
 
 func (f *fakeHomeRepo) GetHomeSeeds(context.Context, string, int) ([]graph.HomeSeed, error) {
-	return f.seeds, nil
+	return f.seeds, f.personalErr
 }
 
 func (f *fakeHomeRepo) GetSimilarMovies(context.Context, int64, string, string, int) ([]graph.SimilarMovie, error) {
@@ -51,7 +58,7 @@ func (f *fakeHomeRepo) GetTopNames(_ context.Context, dimension, userID, _ strin
 	if userID != "" {
 		return f.userNames[dimension], nil
 	}
-	return f.names[dimension], nil
+	return f.names[dimension], f.err
 }
 
 func (f *fakeHomeRepo) GetDiscoverMosaic(_ context.Context, _ string, filter models.DiscoverFilter, _, _ int) ([]models.Movie, error) {
@@ -62,7 +69,7 @@ func (f *fakeHomeRepo) GetDiscoverMosaic(_ context.Context, _ string, filter mod
 }
 
 func (f *fakeHomeRepo) GetDismissedIDs(context.Context, string) (map[int64]bool, error) {
-	return f.dismissed, nil
+	return f.dismissed, f.personalErr
 }
 
 func newFakeHomeRepo() *fakeHomeRepo {
@@ -145,9 +152,65 @@ func TestSignedInHomeFeed(t *testing.T) {
 
 func TestHomeFeedReportsQueryErrors(t *testing.T) {
 	repo := newFakeHomeRepo()
-	repo.awardsErr = errors.New("neo4j down")
-	if _, err := buildHomeFeed(context.Background(), repo, "", "US", testNow); err == nil {
+	repo.awardsErr = errors.New("query failed")
+	feed, err := buildHomeFeed(context.Background(), repo, "", "US", testNow)
+	if err == nil {
 		t.Fatal("a failed row query was hidden")
+	}
+	if feed == nil || len(feed.Rows) != 4 {
+		t.Fatalf("the other rows must still be there: %+v", feed)
+	}
+
+	repo.err = errors.New("neo4j down")
+	if feed, err := buildHomeFeed(context.Background(), repo, "", "US", testNow); feed != nil || err == nil {
+		t.Fatalf("no row could be built, got %+v, %v", feed, err)
+	}
+}
+
+func TestSignedInHomeFeedWithoutPersonalData(t *testing.T) {
+	repo := newFakeHomeRepo()
+	repo.personalErr = errors.New("query failed")
+	feed, err := buildHomeFeed(context.Background(), repo, "u1", "US", testNow)
+	if err == nil {
+		t.Fatal("a failed query was hidden")
+	}
+	if feed == nil || len(feed.Rows) != 5 {
+		t.Fatalf("the other rows must still be there: %+v", feed)
+	}
+}
+
+type fakeCache map[string]string
+
+func (c fakeCache) Get(_ context.Context, key string) (string, error) { return c[key], nil }
+func (c fakeCache) Set(_ context.Context, key, value string, _ time.Duration) error {
+	c[key] = value
+	return nil
+}
+
+func TestHomeHandler(t *testing.T) {
+	repo, cache := newFakeHomeRepo(), fakeCache{}
+	now := time.Now().UTC()
+	repo.since, repo.until = now.AddDate(0, 0, -newReleaseMaxDays).Format(releaseDateLayout), now.Format(releaseDateLayout)
+	get := func(country string) int {
+		w := httptest.NewRecorder()
+		(&HomeHandler{repo: repo, cache: cache}).GetHome(w, httptest.NewRequest(http.MethodGet, "/api/v1/home?country="+country, nil))
+		return w.Code
+	}
+
+	if got := get("nowhere"); got != http.StatusBadRequest {
+		t.Fatalf("invalid country: %d", got)
+	}
+	repo.awardsErr = errors.New("query failed")
+	if got := get("US"); got != http.StatusOK || len(cache) != 0 {
+		t.Fatalf("one failed row: %d, %d feeds cached", got, len(cache))
+	}
+	repo.err = repo.awardsErr
+	if got := get("US"); got != http.StatusInternalServerError || len(cache) != 0 {
+		t.Fatalf("all rows failed: %d, %d feeds cached", got, len(cache))
+	}
+	repo.err, repo.awardsErr = nil, nil
+	if got := get("US"); got != http.StatusOK || len(cache) != 1 {
+		t.Fatalf("complete feed: %d, %d feeds cached", got, len(cache))
 	}
 }
 

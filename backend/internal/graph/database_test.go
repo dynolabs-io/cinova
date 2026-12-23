@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"reflect"
 	"sort"
@@ -86,9 +87,9 @@ func want(t *testing.T, what string, got, expected interface{}) {
 func newOwner(t *testing.T, r *MovieRepository, ctx context.Context) string {
 	t.Helper()
 	id := uuid.NewString()
-	must(t, r.RateTitle(ctx, id, "User", 949, 1.0))
-	must(t, r.SaveTitle(ctx, id, "User", 2))
-	must(t, r.DismissTitle(ctx, id, "User", 1))
+	must(t, r.RateTitle(ctx, id, "User", 949, "movie", 1.0))
+	must(t, r.SaveTitle(ctx, id, "User", 2, "movie"))
+	must(t, r.DismissTitle(ctx, id, "User", 1, "movie"))
 	return id
 }
 
@@ -207,10 +208,71 @@ func TestProvidersOfMovieAndShowWithTheSameID(t *testing.T) {
 	want(t, "show providers", count("TVShow"), int64(1))
 }
 
+func TestSavingAMovieLeavesTheShowWithTheSameIDAlone(t *testing.T) {
+	r, ctx := testRepo(t)
+	must(t, r.UpsertTVShow(ctx, &models.TVShow{TMDBID: 949, Name: "A show"}))
+	watchlist := func(mediaType string) []string {
+		id := uuid.NewString()
+		must(t, r.SaveTitle(ctx, id, "User", 949, mediaType))
+		must(t, r.RateTitle(ctx, id, "User", 949, mediaType, 1.0))
+		must(t, r.DismissTitle(ctx, id, "User", 949, mediaType))
+		records, err := r.driver.RunQuery(ctx, `MATCH (:User {id: $id})-[rel]->() RETURN count(rel) AS n`, map[string]interface{}{"id": id})
+		must(t, err)
+		n, _ := records[0].Get("n")
+		want(t, mediaType+": saved, rated and dismissed once each", int64Val(n), int64(3))
+		saved, err := r.GetWatchlist(ctx, id, "User")
+		must(t, err)
+		must(t, r.UnsaveTitle(ctx, id, "User", 949, mediaType))
+		left, err := r.GetWatchlist(ctx, id, "User")
+		must(t, err)
+		want(t, mediaType+": watchlist after removing it", len(left), 0)
+		return titles(saved)
+	}
+	want(t, "movie", watchlist("movie"), []string{"Heat"})
+	want(t, "tv", watchlist("tv"), []string{"A show"})
+	want(t, "no media type", watchlist(""), []string{"Heat"})
+}
+
+func TestMergeKeepsTheLatestRating(t *testing.T) {
+	r, ctx := testRepo(t)
+	user, first, second := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	rate := func(label, id string, tmdbID int, score float64, at string) {
+		must(t, r.RateTitle(ctx, id, label, tmdbID, "movie", score))
+		must(t, r.driver.RunWriteUnit(ctx, `MATCH (o {id: $id})-[rel:RATED]->(:Movie {tmdb_id: $movie}) SET rel.updated_at = $at`,
+			map[string]interface{}{"id": id, "movie": tmdbID, "at": at}))
+	}
+	rate("User", user, 949, 9, "2026-02-01T00:00:00Z") // newer than both sessions
+	rate("Session", first, 949, 4, "2026-01-01T00:00:00Z")
+	rate("Session", second, 949, 5, "2026-01-02T00:00:00Z")
+	rate("Session", second, 2, 8, "2026-01-02T00:00:00Z") // the latest of two sessions
+	rate("Session", first, 2, 3, "2026-01-01T00:00:00Z")
+	rate("User", user, 1, 2, "2026-01-01T00:00:00Z") // older than the session
+	rate("Session", first, 1, 7, "2026-01-03T00:00:00Z")
+
+	for range 2 { // a repeated merge changes nothing
+		must(t, r.MergeSessionsToUser(ctx, []string{first, second}, user))
+		records, err := r.driver.RunQuery(ctx, `
+			MATCH (:User {id: $id})-[rel:RATED]->(m) RETURN m.tmdb_id AS movie, rel.score AS score, rel.updated_at AS at`,
+			map[string]interface{}{"id": user})
+		must(t, err)
+		got := map[int64]string{}
+		for _, rec := range records {
+			row := rec.AsMap()
+			got[int64Val(row["movie"])] = fmt.Sprint(row["score"], " ", row["at"])
+		}
+		want(t, "ratings", got, map[int64]string{
+			949: "9 2026-02-01T00:00:00Z", 2: "8 2026-01-02T00:00:00Z", 1: "7 2026-01-03T00:00:00Z",
+		})
+	}
+	records, err := r.driver.RunQuery(ctx, `MATCH (s:Session) WHERE s.id IN $ids RETURN s`, map[string]interface{}{"ids": []string{first, second}})
+	must(t, err)
+	want(t, "sessions left", len(records), 0)
+}
+
 func TestSavedMoviesFollowTheAccount(t *testing.T) {
 	r, ctx := testRepo(t)
 	ann, session := newOwner(t, r, ctx), uuid.NewString()
-	must(t, r.SaveTitle(ctx, session, "Session", 3))
+	must(t, r.SaveTitle(ctx, session, "Session", 3, "movie"))
 
 	saved, err := r.GetSavedMovies(ctx, "Session", []string{session, "nobody"})
 	must(t, err)
@@ -218,7 +280,7 @@ func TestSavedMoviesFollowTheAccount(t *testing.T) {
 		t.Fatalf("session = %+v", saved)
 	}
 
-	must(t, r.MergeSessionToUser(ctx, session, ann))
+	must(t, r.MergeSessionsToUser(ctx, []string{session}, ann))
 	saved, err = r.GetSavedMovies(ctx, "User", []string{ann})
 	must(t, err)
 	want(t, "user's watchlist after the merge", len(saved[ann]), 2)

@@ -499,12 +499,11 @@ func (r *MovieRepository) GetPerson(ctx context.Context, tmdbID int) (*personWit
 }
 
 // UnsaveTitle removes a SAVED relationship from an owner to a title.
-func (r *MovieRepository) UnsaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int) error {
+func (r *MovieRepository) UnsaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
 	cypher := fmt.Sprintf(`
-		MATCH (owner:%s {id: $owner_id})-[rel:SAVED]->(n)
-		WHERE (n:Movie OR n:TVShow) AND n.tmdb_id = $tmdb_id
+		MATCH (owner:%s {id: $owner_id})-[rel:SAVED]->(n:%s {tmdb_id: $tmdb_id})
 		DELETE rel
-	`, ownerType)
+	`, ownerType, titleLabel(mediaType))
 
 	return r.driver.RunWriteUnit(ctx, cypher, map[string]interface{}{
 		"owner_id": ownerID,

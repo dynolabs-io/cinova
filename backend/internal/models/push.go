@@ -42,4 +42,5 @@ type PushAlert struct {
 	TMDBID       int64
 	Title        string // movie title
 	ProviderName string // set for AlertStreaming
+	OwnerID      string `db:"-"` // whom it is for; it is dropped if the device has changed hands
 }

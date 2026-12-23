@@ -24,7 +24,8 @@ import (
 
 const (
 	// A service that was missing for less than this is not new when it returns.
-	// TMDB's lists sometimes drop a service for a few days.
+	// TMDB's lists sometimes drop a service for a few days. A check older than this
+	// says nothing about what is new today.
 	forgetProviderAfter = 14 * 24 * time.Hour
 
 	// One hour short of a week, so that a daily run does not slip to the eighth day.
@@ -57,7 +58,8 @@ type Store interface {
 	AddPushAlert(ctx context.Context, a models.PushAlert) error
 	PendingPushAlerts(ctx context.Context, since time.Time) ([]models.PushAlert, error)
 	MarkPushAlertsSent(ctx context.Context, ids []int64, ticketID string) error
-	PrunePushAlerts(ctx context.Context, before time.Time) error
+	RequeuePushAlerts(ctx context.Context, ticketIDs []string) error
+	PrunePushAlerts(ctx context.Context, before, unsentBefore time.Time) error
 }
 
 // Graph is the part of the movie graph that the runner needs.
@@ -110,7 +112,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	var errs []error
-	if err := r.Store.PrunePushAlerts(ctx, r.now().Add(-keepAlertsFor)); err != nil {
+	if err := r.Store.PrunePushAlerts(ctx, r.now().Add(-keepAlertsFor), r.now().Add(-retryFor)); err != nil {
 		errs = append(errs, fmt.Errorf("prune alerts: %w", err))
 	}
 	saved, err := r.savedMovies(ctx, devices)
@@ -153,8 +155,9 @@ func (r *Runner) savedMovies(ctx context.Context, devices []models.PushDevice) (
 
 // watcher is a device whose owner has a movie on the watchlist.
 type watcher struct {
-	token string
-	movie models.SavedMovie
+	token   string
+	ownerID string
+	movie   models.SavedMovie
 }
 
 // findNewlyStreaming compares every watched movie with the last check and queues alerts.
@@ -168,7 +171,7 @@ func (r *Runner) findNewlyStreaming(ctx context.Context, devices []models.PushDe
 			if watched[m.TMDBID] == nil {
 				watched[m.TMDBID] = map[string][]watcher{}
 			}
-			watched[m.TMDBID][d.Country] = append(watched[m.TMDBID][d.Country], watcher{d.Token, m})
+			watched[m.TMDBID][d.Country] = append(watched[m.TMDBID][d.Country], watcher{d.Token, d.OwnerID, m})
 		}
 	}
 
@@ -218,6 +221,9 @@ func (r *Runner) checkMovie(ctx context.Context, id int64, country string, offer
 		return 0, fmt.Errorf("last check: %w", err)
 	}
 	now := r.now()
+	if prev != nil && now.Sub(prev.CheckedAt) >= forgetProviderAfter {
+		prev = nil // start again, or everything would look new after a long pause
+	}
 	var streaming []models.Provider
 	for _, p := range offers {
 		if p.Type == "flatrate" {
@@ -235,7 +241,7 @@ func (r *Runner) checkMovie(ctx context.Context, id int64, country string, offer
 			// Whoever saved it after the last check may have seen the service on the movie page
 			if w.movie.SavedAt.Before(prev.CheckedAt) {
 				alerts = append(alerts, models.PushAlert{
-					Token: w.token, Kind: models.AlertStreaming, TMDBID: id,
+					Token: w.token, OwnerID: w.ownerID, Kind: models.AlertStreaming, TMDBID: id,
 					Title: w.movie.Title, ProviderName: added[0].ProviderName,
 				})
 			}
@@ -319,13 +325,16 @@ func (r *Runner) recommendTo(ctx context.Context, d models.PushDevice, saved []m
 			continue
 		}
 		return r.Store.AddPushAlert(ctx, models.PushAlert{
-			Token: d.Token, Kind: models.AlertRecommendation, TMDBID: m.TMDBID, Title: m.Title,
+			Token: d.Token, OwnerID: d.OwnerID, Kind: models.AlertRecommendation, TMDBID: m.TMDBID, Title: m.Title,
 		})
 	}
 	return nil
 }
 
 // deliver sends all pending alerts and then checks whether they arrived.
+//
+// Alerts are delivered at least once. If the answer to a batch is lost, the next run
+// sends it again, because Expo has no way to recognise a repeated message.
 func (r *Runner) deliver(ctx context.Context) error {
 	pending, err := r.Store.PendingPushAlerts(ctx, r.now().Add(-retryFor))
 	if err != nil {
@@ -365,9 +374,16 @@ func (r *Runner) deliver(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
+		var undelivered []string
 		for id, t := range receipts {
 			if t.Status != "ok" {
 				errs = append(errs, r.handleFailure(ctx, tokens[id], t))
+				undelivered = append(undelivered, id)
+			}
+		}
+		if len(undelivered) > 0 {
+			if err := r.Store.RequeuePushAlerts(ctx, undelivered); err != nil {
+				errs = append(errs, fmt.Errorf("requeue alerts: %w", err))
 			}
 		}
 	}

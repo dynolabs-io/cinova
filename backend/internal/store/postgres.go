@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -58,9 +59,12 @@ func (s *PostgresStore) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
-// migrate applies idempotent DDL for the Cinova schema.
+// migrate applies idempotent DDL for the Cinova schema. Everything runs in one
+// transaction, and the lock makes processes that start together take turns.
 func (s *PostgresStore) migrate(ctx context.Context) error {
 	ddl := `
+SELECT pg_advisory_xact_lock(811023740);
+
 CREATE TABLE IF NOT EXISTS users (
     id            TEXT PRIMARY KEY,
     email         TEXT UNIQUE NOT NULL,
@@ -91,6 +95,9 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id    ON refresh_tokens(user_id);
+-- The token that was used to get this one
+ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS replaces TEXT;
+CREATE INDEX IF NOT EXISTS idx_refresh_tokens_replaces   ON refresh_tokens(replaces);
 CREATE INDEX IF NOT EXISTS idx_anon_sessions_user_id     ON anonymous_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_anon_sessions_device_id   ON anonymous_sessions(device_id);
 
@@ -273,37 +280,58 @@ func (s *PostgresStore) CreateAnonymousSession(ctx context.Context, uuid, device
 	return err
 }
 
-// MergeAnonymousSession marks an anonymous session as merged into the given
-// user account and moves its chat messages and devices there. The caller is responsible for
-// also merging Neo4j graph edges (see graph.MergeSessionToUser).
-func (s *PostgresStore) MergeAnonymousSession(ctx context.Context, sessionUUID, userID string) error {
+// MergeAnonymousSessions marks anonymous sessions as merged into the given user
+// account and moves their chat messages and devices there. The caller is responsible
+// for also merging Neo4j graph edges (see graph.MergeSessionsToUser).
+func (s *PostgresStore) MergeAnonymousSessions(ctx context.Context, sessionUUIDs []string, userID string) error {
 	_, err := s.pool.Exec(ctx, `
 		WITH merged AS (
 		    UPDATE anonymous_sessions
 		    SET merged_at = now(), user_id = $1
-		    WHERE uuid = $2 AND merged_at IS NULL
+		    WHERE uuid = ANY($2) AND merged_at IS NULL
 		), devices AS (
 		    UPDATE push_devices
 		    SET owner_id = $1, owner_type = 'User'
-		    WHERE owner_id = $2 AND owner_type = 'Session'
+		    WHERE owner_id = ANY($2) AND owner_type = 'Session'
 		)
 		UPDATE chat_messages
 		SET user_id = $1
-		WHERE session_id = $2 AND user_id IS NULL
-	`, userID, sessionUUID)
+		WHERE session_id = ANY($2) AND user_id IS NULL
+	`, userID, sessionUUIDs)
 	return err
 }
 
-// FindUnmergedSessions returns the UUIDs of anonymous sessions that belong to a
-// client and are not merged into an account yet. The app identifies itself by
+// FindUnclaimedSessions returns the UUIDs of anonymous sessions that belong to a
+// client and to no account yet, oldest first. The app identifies itself by
 // the device ID it sent to /auth/anonymous, and gets a new session UUID each
 // time its token is renewed, so one device can have several.
-func (s *PostgresStore) FindUnmergedSessions(ctx context.Context, clientID string) ([]string, error) {
+func (s *PostgresStore) FindUnclaimedSessions(ctx context.Context, clientID string) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT uuid FROM anonymous_sessions
-		WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL
+		WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL AND user_id IS NULL
 		ORDER BY created_at
 	`, clientID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// ClaimSessions assigns a client's unclaimed sessions to an account. They still
+// have to be merged.
+func (s *PostgresStore) ClaimSessions(ctx context.Context, clientID, userID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE anonymous_sessions SET user_id = $2
+		WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL AND user_id IS NULL
+	`, clientID, userID)
+	return err
+}
+
+// ClaimedSessions returns the sessions of an account that are not merged yet.
+func (s *PostgresStore) ClaimedSessions(ctx context.Context, userID string) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT uuid FROM anonymous_sessions WHERE user_id = $1 AND merged_at IS NULL
+	`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -336,38 +364,63 @@ type AnonymousSessionRow struct {
 
 // ---- Refresh token operations ----
 
-// StoreRefreshToken persists a hashed refresh token.
-func (s *PostgresStore) StoreRefreshToken(ctx context.Context, id, userID, sessionID, tokenHash string, anonymous bool, expiresAt time.Time) error {
+// StoreRefreshToken persists a hashed refresh token. replaces is the ID of the
+// token it was exchanged for, or empty for a new sign-in.
+func (s *PostgresStore) StoreRefreshToken(ctx context.Context, id, userID, sessionID, tokenHash string, anonymous bool, expiresAt time.Time, replaces string) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO refresh_tokens (id, user_id, session_id, token_hash, anonymous, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, id, userID, sessionID, tokenHash, anonymous, expiresAt)
+		INSERT INTO refresh_tokens (id, user_id, session_id, token_hash, anonymous, expires_at, replaces)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''))
+	`, id, userID, sessionID, tokenHash, anonymous, expiresAt, replaces)
 	return err
 }
 
-// GetRefreshToken retrieves an active (non-revoked, non-expired) refresh token row by hash.
+// GetRefreshToken returns the active token with this hash, or nil if there is
+// none, for example because it was revoked or has expired.
 func (s *PostgresStore) GetRefreshToken(ctx context.Context, tokenHash string) (*RefreshTokenRow, error) {
-	row := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, session_id, anonymous, issued_at, expires_at
+	r := &RefreshTokenRow{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, user_id, COALESCE(session_id, ''), anonymous, issued_at, expires_at, COALESCE(replaces, '')
 		FROM refresh_tokens
 		WHERE token_hash = $1
 		  AND revoked_at IS NULL
 		  AND expires_at > now()
-	`, tokenHash)
-
-	r := &RefreshTokenRow{}
-	err := row.Scan(&r.ID, &r.UserID, &r.SessionID, &r.Anonymous, &r.IssuedAt, &r.ExpiresAt)
+	`, tokenHash).Scan(&r.ID, &r.UserID, &r.SessionID, &r.Anonymous, &r.IssuedAt, &r.ExpiresAt, &r.Replaces)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get refresh token: %w", err)
 	}
 	return r, nil
 }
 
-// RevokeRefreshToken marks a refresh token as revoked by its DB ID.
-func (s *PostgresStore) RevokeRefreshToken(ctx context.Context, id string) error {
+// RevokeReplacedToken revokes the token that t was exchanged for, and every other
+// token it was exchanged for. There are several if the client had to ask again.
+func (s *PostgresStore) RevokeReplacedToken(ctx context.Context, t *RefreshTokenRow) error {
+	if t.Replaces == "" {
+		return nil
+	}
 	_, err := s.pool.Exec(ctx, `
-		UPDATE refresh_tokens SET revoked_at = now() WHERE id = $1
-	`, id)
+		UPDATE refresh_tokens SET revoked_at = now()
+		WHERE (id = $1 OR replaces = $1) AND id <> $2 AND revoked_at IS NULL
+	`, t.Replaces, t.ID)
+	return err
+}
+
+// EndSignIn revokes the token with this hash, the one before it, and every token
+// that was obtained with either of them, however many renewals ago.
+func (s *PostgresStore) EndSignIn(ctx context.Context, tokenHash string) error {
+	_, err := s.pool.Exec(ctx, `
+		WITH RECURSIVE sign_in AS (
+		    SELECT t.id FROM refresh_tokens own
+		    JOIN refresh_tokens t ON t.id IN (own.id, own.replaces)
+		    WHERE own.token_hash = $1
+		  UNION
+		    SELECT t.id FROM refresh_tokens t JOIN sign_in ON t.replaces = sign_in.id
+		)
+		UPDATE refresh_tokens SET revoked_at = now()
+		WHERE id IN (SELECT id FROM sign_in) AND revoked_at IS NULL
+	`, tokenHash)
 	return err
 }
 
@@ -388,4 +441,5 @@ type RefreshTokenRow struct {
 	Anonymous bool
 	IssuedAt  time.Time
 	ExpiresAt time.Time
+	Replaces  string // ID of the token it was exchanged for, empty for a new sign-in
 }

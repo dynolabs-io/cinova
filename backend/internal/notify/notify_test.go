@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -84,7 +85,11 @@ func (f *fakeStore) MarkPushAlertsSent(_ context.Context, ids []int64, ticket st
 	}
 	return nil
 }
-func (f *fakeStore) PrunePushAlerts(context.Context, time.Time) error { return nil }
+func (f *fakeStore) RequeuePushAlerts(_ context.Context, tickets []string) error {
+	maps.DeleteFunc(f.sent, func(_ int64, ticket string) bool { return slices.Contains(tickets, ticket) })
+	return nil
+}
+func (f *fakeStore) PrunePushAlerts(context.Context, time.Time, time.Time) error { return nil }
 
 type fakeGraph struct {
 	saved   map[string][]models.SavedMovie
@@ -217,6 +222,27 @@ func TestNowStreamingAlert(t *testing.T) {
 	mustRun(t, today.Add(2*day), s, g, p, send)
 	if len(send.messages) != 1 {
 		t.Fatal("the same news was sent twice")
+	}
+}
+
+func TestNoAlertsAfterALongPause(t *testing.T) {
+	s := newStore(phone("us", "ann", "US"))
+	g := &fakeGraph{saved: map[string][]models.SavedMovie{"User:ann": {heat(today.Add(-10 * day))}}}
+	p := &fakeTMDB{offers: map[int]map[string][]tmdb.TMDBProvider{949: {"US": {flatrate(15, "Hulu")}}}}
+	send := &fakeSender{}
+	mustRun(t, today, s, g, p, send)
+
+	// No runs for 15 days. Hulu had it all along, and nobody knows since when Netflix has it.
+	p.offers[949] = map[string][]tmdb.TMDBProvider{"US": {flatrate(15, "Hulu"), flatrate(8, "Netflix")}}
+	mustRun(t, today.Add(15*day), s, g, p, send)
+	if len(send.messages) != 0 {
+		t.Fatalf("old news was sent: %+v", send.messages)
+	}
+
+	p.offers[949] = map[string][]tmdb.TMDBProvider{"US": {flatrate(15, "Hulu"), flatrate(8, "Netflix"), flatrate(9, "Prime Video")}}
+	mustRun(t, today.Add(16*day), s, g, p, send)
+	if len(send.messages) != 1 || send.messages[0].Title != "Now on Prime Video" {
+		t.Fatalf("want only Prime Video, got %+v", send.messages)
 	}
 }
 
@@ -369,5 +395,12 @@ func TestMissingPushKeyIsReported(t *testing.T) {
 	}
 	if len(s.devices) != 1 {
 		t.Fatal("the device is not at fault and must stay")
+	}
+
+	// The key is there now
+	send.receipts = nil
+	mustRun(t, today.Add(day), s, &fakeGraph{}, &fakeTMDB{}, send)
+	if len(send.messages) != 2 || len(s.sent) != 1 {
+		t.Fatalf("the alert was not sent again: %d messages, sent = %v", len(send.messages), s.sent)
 	}
 }

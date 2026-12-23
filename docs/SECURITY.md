@@ -16,7 +16,7 @@ Cinova has two identity tiers; both are JWT-backed.
 Tokens:
 
 - **Access JWT** — short-lived (15 min), signed with `JWT_SECRET` (HS256).
-- **Refresh token** — long-lived (30 days), rotated on every `/auth/refresh` call. Revocable via `/auth/logout`.
+- **Refresh token** — long-lived (30 days), exchanged for a new one on every `/auth/refresh` call. The old one is revoked when the new one is first used ([ADR 0001](adr/0001-anonymous-session-follows-device.md)). `/auth/logout` revokes both.
 
 At signup and login the server moves the watchlist, ratings and chat history of every open anonymous session of the device to the account ([ADR 0001](adr/0001-anonymous-session-follows-device.md)).
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,15 +39,21 @@ type homeRepo interface {
 	GetDismissedIDs(ctx context.Context, userID string) (map[int64]bool, error)
 }
 
+// homeCache is the part of the Redis store the home feed needs.
+type homeCache interface {
+	Get(ctx context.Context, key string) (string, error)
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
+}
+
 // HomeHandler serves the home feed.
 type HomeHandler struct {
 	repo  homeRepo
-	redis *store.RedisStore
+	cache homeCache
 }
 
 // NewHomeHandler creates a new HomeHandler.
 func NewHomeHandler(repo *graph.MovieRepository, redis *store.RedisStore) *HomeHandler {
-	return &HomeHandler{repo: repo, redis: redis}
+	return &HomeHandler{repo: repo, cache: redis}
 }
 
 // GetHome handles GET /api/v1/home?country=US.
@@ -57,6 +64,10 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 	if country == "" {
 		country = "US"
 	}
+	if !countryPattern.MatchString(country) {
+		writeError(w, "bad_request", "country must be a two-letter code", http.StatusBadRequest)
+		return
+	}
 	var userID string
 	cacheKey := fmt.Sprintf("cinova:home:%s", country)
 	if !auth.IsAnonymousFromCtx(r.Context()) {
@@ -65,7 +76,7 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 		cacheKey = fmt.Sprintf("cinova:rec:%s:home:%s", userID, country)
 	}
 
-	if cached, err := h.redis.Get(r.Context(), cacheKey); err == nil && cached != "" {
+	if cached, err := h.cache.Get(r.Context(), cacheKey); err == nil && cached != "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Cache", "HIT")
 		w.WriteHeader(http.StatusOK)
@@ -76,12 +87,15 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 	feed, err := buildHomeFeed(r.Context(), h.repo, userID, country, time.Now().UTC())
 	if err != nil {
 		log.Error().Err(err).Str("country", country).Bool("personalized", userID != "").Msg("GetHome")
+	}
+	if feed == nil {
 		writeError(w, "internal_error", "failed to build home feed", http.StatusInternalServerError)
 		return
 	}
 
-	if data, err := json.Marshal(feed); err == nil {
-		if err := h.redis.Set(r.Context(), cacheKey, string(data), homeCacheTTL); err != nil {
+	// A feed with rows missing is not cached, so they are back as soon as the query works
+	if data, jsonErr := json.Marshal(feed); err == nil && jsonErr == nil {
+		if err := h.cache.Set(r.Context(), cacheKey, string(data), homeCacheTTL); err != nil {
 			log.Warn().Err(err).Msg("failed to cache home feed")
 		}
 	}
@@ -90,17 +104,15 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 }
 
 // buildHomeFeed runs the row queries in parallel and returns the rows that have films.
+// If a query fails, it returns what the others gave together with the error. If all
+// rows fail, there is no feed.
 func buildHomeFeed(ctx context.Context, repo homeRepo, userID, country string, now time.Time) (*models.HomeFeed, error) {
 	var seeds []graph.HomeSeed
-	dismissed := map[int64]bool{}
+	var dismissed map[int64]bool
+	var seedsErr, dismissedErr error
 	if userID != "" {
-		var err error
-		if seeds, err = repo.GetHomeSeeds(ctx, userID, homeSeedRows); err != nil {
-			return nil, err
-		}
-		if dismissed, err = repo.GetDismissedIDs(ctx, userID); err != nil {
-			return nil, err
-		}
+		seeds, seedsErr = repo.GetHomeSeeds(ctx, userID, homeSeedRows)
+		dismissed, dismissedErr = repo.GetDismissedIDs(ctx, userID)
 	}
 
 	builders := []func() (*models.HomeRow, error){
@@ -127,7 +139,8 @@ func buildHomeFeed(ctx context.Context, repo homeRepo, userID, country string, n
 		}()
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
+	err := errors.Join(seedsErr, dismissedErr, errors.Join(errs...))
+	if !slices.Contains(errs, nil) {
 		return nil, err
 	}
 
@@ -146,7 +159,7 @@ func buildHomeFeed(ctx context.Context, repo homeRepo, userID, country string, n
 			feed.Rows = append(feed.Rows, *row)
 		}
 	}
-	return feed, nil
+	return feed, err
 }
 
 func newReleasesRow(ctx context.Context, repo homeRepo, country string, now time.Time) (*models.HomeRow, error) {

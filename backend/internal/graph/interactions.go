@@ -8,17 +8,26 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
+// titleLabel is the node label for a media type. A movie and a TV show can have
+// the same TMDB ID, so the ID alone does not identify a title.
+func titleLabel(mediaType string) string {
+	if mediaType == "tv" {
+		return "TVShow"
+	}
+	return "Movie"
+}
+
 // RateTitle creates or updates a RATED relationship from an owner (User or Session)
 // to a Movie or TVShow node. ownerType should be "User" or "Session".
-func (r *MovieRepository) RateTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, score float64) error {
+func (r *MovieRepository) RateTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string, score float64) error {
 	cypher := fmt.Sprintf(`
 		MERGE (owner:%s {id: $owner_id})
 		WITH owner
-		MATCH (n) WHERE (n:Movie OR n:TVShow) AND n.tmdb_id = $tmdb_id
+		MATCH (n:%s {tmdb_id: $tmdb_id})
 		MERGE (owner)-[rel:RATED]->(n)
 		SET rel.score      = $score,
 		    rel.updated_at = $updated_at
-	`, ownerType)
+	`, ownerType, titleLabel(mediaType))
 
 	return r.driver.RunWriteUnit(ctx, cypher, map[string]interface{}{
 		"owner_id":   ownerID,
@@ -29,14 +38,14 @@ func (r *MovieRepository) RateTitle(ctx context.Context, ownerID string, ownerTy
 }
 
 // SaveTitle creates a SAVED relationship from an owner to a title (watchlist).
-func (r *MovieRepository) SaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int) error {
+func (r *MovieRepository) SaveTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
 	cypher := fmt.Sprintf(`
 		MERGE (owner:%s {id: $owner_id})
 		WITH owner
-		MATCH (n) WHERE (n:Movie OR n:TVShow) AND n.tmdb_id = $tmdb_id
+		MATCH (n:%s {tmdb_id: $tmdb_id})
 		MERGE (owner)-[rel:SAVED]->(n)
 		SET rel.saved_at = $saved_at
-	`, ownerType)
+	`, ownerType, titleLabel(mediaType))
 
 	return r.driver.RunWriteUnit(ctx, cypher, map[string]interface{}{
 		"owner_id": ownerID,
@@ -47,14 +56,14 @@ func (r *MovieRepository) SaveTitle(ctx context.Context, ownerID string, ownerTy
 
 // DismissTitle creates a DISMISSED relationship from an owner to a title.
 // Dismissed titles are excluded from future recommendations.
-func (r *MovieRepository) DismissTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int) error {
+func (r *MovieRepository) DismissTitle(ctx context.Context, ownerID string, ownerType string, tmdbID int, mediaType string) error {
 	cypher := fmt.Sprintf(`
 		MERGE (owner:%s {id: $owner_id})
 		WITH owner
-		MATCH (n) WHERE (n:Movie OR n:TVShow) AND n.tmdb_id = $tmdb_id
+		MATCH (n:%s {tmdb_id: $tmdb_id})
 		MERGE (owner)-[rel:DISMISSED]->(n)
 		SET rel.dismissed_at = $dismissed_at
-	`, ownerType)
+	`, ownerType, titleLabel(mediaType))
 
 	return r.driver.RunWriteUnit(ctx, cypher, map[string]interface{}{
 		"owner_id":     ownerID,
@@ -163,58 +172,43 @@ func (r *MovieRepository) GetSavedMovies(ctx context.Context, ownerType string, 
 	return saved, nil
 }
 
-// MergeSessionToUser re-assigns all interaction edges from a Session node to a User node.
-// This is called when an anonymous user completes signup or login.
-// After merging, the Session node is deleted.
-func (r *MovieRepository) MergeSessionToUser(ctx context.Context, sessionUUID string, userID string) error {
-	// Ensure the User node exists
-	if err := r.driver.RunWriteUnit(ctx, `
-		MERGE (u:User {id: $user_id})
-	`, map[string]interface{}{"user_id": userID}); err != nil {
-		return fmt.Errorf("MergeSessionToUser ensure user: %w", err)
+// MergeSessionsToUser moves the ratings, watchlist and dismissals of anonymous
+// sessions to a user and deletes the sessions. This is called when someone signs up
+// or signs in. If a title has several ratings, one of the user included, the latest
+// wins. The same goes for saves and dismissals.
+func (r *MovieRepository) MergeSessionsToUser(ctx context.Context, sessionUUIDs []string, userID string) error {
+	params := map[string]interface{}{"session_ids": sessionUUIDs, "user_id": userID}
+	if err := r.driver.RunWriteUnit(ctx, `MERGE (:User {id: $user_id})`, params); err != nil {
+		return fmt.Errorf("MergeSessionsToUser ensure user: %w", err)
 	}
 
-	// Re-assign RATED edges
-	if err := r.driver.RunWriteUnit(ctx, `
-		MATCH (s:Session {id: $session_id})-[old:RATED]->(n)
-		MERGE (u:User {id: $user_id})
-		MERGE (u)-[newRel:RATED]->(n)
-		SET newRel.score      = old.score,
-		    newRel.updated_at = old.updated_at
-		DELETE old
-	`, map[string]interface{}{"session_id": sessionUUID, "user_id": userID}); err != nil {
-		return fmt.Errorf("MergeSessionToUser rated: %w", err)
+	for _, rel := range []struct{ name, time string }{
+		{"RATED", "updated_at"}, {"SAVED", "saved_at"}, {"DISMISSED", "dismissed_at"},
+	} {
+		// The times are RFC 3339 in UTC, so they sort as text
+		if err := r.driver.RunWriteUnit(ctx, fmt.Sprintf(`
+			MATCH (s:Session)-[old:%[1]s]->(n)
+			WHERE s.id IN $session_ids
+			WITH n, old ORDER BY old.%[2]s
+			WITH n, collect(old) AS olds
+			WITH n, olds, last(olds) AS latest
+			MATCH (u:User {id: $user_id})
+			MERGE (u)-[merged:%[1]s]->(n)
+			SET merged += CASE
+			    WHEN merged.%[2]s IS NULL OR merged.%[2]s < latest.%[2]s THEN properties(latest)
+			    ELSE {}
+			END
+			FOREACH (o IN olds | DELETE o)
+		`, rel.name, rel.time), params); err != nil {
+			return fmt.Errorf("MergeSessionsToUser %s: %w", rel.name, err)
+		}
 	}
 
-	// Re-assign SAVED edges
 	if err := r.driver.RunWriteUnit(ctx, `
-		MATCH (s:Session {id: $session_id})-[old:SAVED]->(n)
-		MERGE (u:User {id: $user_id})
-		MERGE (u)-[newRel:SAVED]->(n)
-		SET newRel.saved_at = old.saved_at
-		DELETE old
-	`, map[string]interface{}{"session_id": sessionUUID, "user_id": userID}); err != nil {
-		return fmt.Errorf("MergeSessionToUser saved: %w", err)
-	}
-
-	// Re-assign DISMISSED edges
-	if err := r.driver.RunWriteUnit(ctx, `
-		MATCH (s:Session {id: $session_id})-[old:DISMISSED]->(n)
-		MERGE (u:User {id: $user_id})
-		MERGE (u)-[newRel:DISMISSED]->(n)
-		SET newRel.dismissed_at = old.dismissed_at
-		DELETE old
-	`, map[string]interface{}{"session_id": sessionUUID, "user_id": userID}); err != nil {
-		return fmt.Errorf("MergeSessionToUser dismissed: %w", err)
-	}
-
-	// Delete the now-empty Session node
-	if err := r.driver.RunWriteUnit(ctx, `
-		MATCH (s:Session {id: $session_id})
+		MATCH (s:Session) WHERE s.id IN $session_ids
 		DETACH DELETE s
-	`, map[string]interface{}{"session_id": sessionUUID}); err != nil {
-		return fmt.Errorf("MergeSessionToUser delete session: %w", err)
+	`, params); err != nil {
+		return fmt.Errorf("MergeSessionsToUser delete sessions: %w", err)
 	}
-
 	return nil
 }

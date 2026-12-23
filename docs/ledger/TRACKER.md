@@ -52,9 +52,14 @@ What is proven: Go build, vet and unit tests pass, and the new SQL and Cypher pa
 
 ### Found in the code, not in any issue
 
-- Saving a movie also saves the TV show with the same TMDB ID, if there is one, because `SaveTitle`, `RateTitle` and `DismissTitle` ignore `media_type`. The watchlist then shows a title nobody saved.
-- When a TMDB request fails, the logged error contains the full URL, including the API key (`internal/tmdb/client.go`).
-- Reels show debug overlays to users: `BUILD_VERSION` and a red state label.
+Fixed on 2026-12-23, in PR #114:
+
+- Saving, rating or dismissing a movie also hit the TV show with the same TMDB ID, because `media_type` was ignored. Shows saved that way can still be removed from the watchlist.
+- When a TMDB or YouTube request failed, the logged error contained the full URL, including the API key.
+- Reels showed debug overlays to users: a version label and a red state label.
+- Renewing a sign-in within a second of the last token failed with a 500, after the old token was already revoked. Found by running the real API.
+- Found by an independent review of the pull request, all in sign-in, notifications and the home feed: a short database fault or a lost answer signed users out; a reinstalled iOS app kept acting as the last account; a renewal that ended after sign-out brought the account back; every watched film was announced again after a pause of 14 days; alerts were lost while the Apple push key is missing, or reached the next person on the phone; signing in replaced newer ratings with older ones; the watchlist did not refresh; one failed row emptied the home feed.
+- The Maestro tab walk never left Home. iOS names the buttons "Reels, tab, 2 of 7", so the taps did not match and, being optional, were skipped.
 
 ## Recent session activity (2026-05-21)
 

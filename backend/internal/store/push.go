@@ -50,9 +50,16 @@ CREATE INDEX IF NOT EXISTS idx_push_alerts_pending ON push_alerts (created_at) W
 `
 
 // SavePushDevice registers a device or updates its owner and settings. A token
-// identifies one installed app, so it moves along when someone else signs in.
+// identifies one installed app, so it moves along when someone else signs in. The
+// previous owner's alerts are dropped, also sent ones: those become pending again
+// when they turn out to be undelivered.
 func (s *PostgresStore) SavePushDevice(ctx context.Context, d models.PushDevice) error {
 	_, err := s.pool.Exec(ctx, `
+		WITH dropped AS (
+		    DELETE FROM push_alerts a
+		    USING push_devices old
+		    WHERE a.token = $1 AND old.token = a.token AND old.owner_id <> $2
+		)
 		INSERT INTO push_devices (token, owner_id, owner_type, platform, country, streaming, recommendations)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (token) DO UPDATE
@@ -134,12 +141,12 @@ func (s *PostgresStore) AddPushAlert(ctx context.Context, a models.PushAlert) er
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return addPushAlert(ctx, tx, a) })
 }
 
-// addPushAlert inserts nothing if the device was removed in the meantime.
+// addPushAlert inserts nothing if the device was removed or changed hands in the meantime.
 func addPushAlert(ctx context.Context, tx pgx.Tx, a models.PushAlert) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO push_alerts (token, kind, tmdb_id, title, provider_name)
-		SELECT token, $2, $3, $4, $5 FROM push_devices WHERE token = $1
-	`, a.Token, a.Kind, a.TMDBID, a.Title, a.ProviderName)
+		SELECT token, $2, $3, $4, $5 FROM push_devices WHERE token = $1 AND owner_id = $6
+	`, a.Token, a.Kind, a.TMDBID, a.Title, a.ProviderName, a.OwnerID)
 	return err
 }
 
@@ -183,8 +190,19 @@ func (s *PostgresStore) MarkPushAlertsSent(ctx context.Context, ids []int64, tic
 	return err
 }
 
-// PrunePushAlerts deletes alerts created before the given time, sent or not.
-func (s *PostgresStore) PrunePushAlerts(ctx context.Context, before time.Time) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM push_alerts WHERE created_at < $1`, before)
+// RequeuePushAlerts makes alerts pending again that were accepted but not delivered.
+func (s *PostgresStore) RequeuePushAlerts(ctx context.Context, ticketIDs []string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE push_alerts SET sent_at = NULL, ticket_id = NULL WHERE ticket_id = ANY($1)
+	`, ticketIDs)
+	return err
+}
+
+// PrunePushAlerts deletes alerts created before the first time, and unsent ones
+// created before the second. Nobody got those, so they must not count as sent.
+func (s *PostgresStore) PrunePushAlerts(ctx context.Context, before, unsentBefore time.Time) error {
+	_, err := s.pool.Exec(ctx, `
+		DELETE FROM push_alerts WHERE created_at < $1 OR (sent_at IS NULL AND created_at < $2)
+	`, before, unsentBefore)
 	return err
 }
