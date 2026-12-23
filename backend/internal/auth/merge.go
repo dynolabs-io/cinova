@@ -7,12 +7,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// UserGraph is the part of the graph that belongs to people: ratings, watchlist and dismissals.
-type UserGraph interface {
-	MergeSessionsToUser(ctx context.Context, sessionUUIDs []string, userID string) error
-	DeleteOwners(ctx context.Context, ids []string) error
-}
-
 // sessionStore is the part of the Postgres store that anonymous sessions need.
 type sessionStore interface {
 	CreateAnonymousSession(ctx context.Context, sessionUUID, deviceID string) error
@@ -41,23 +35,20 @@ func anonymousSessionFor(ctx context.Context, pg sessionStore, deviceID string) 
 //
 // The sessions are claimed for the account first. The app forgets its device ID when
 // the user signs out, so after a failed merge nothing else would lead back to them.
-func mergeAnonymousSessions(ctx context.Context, pg sessionStore, graph UserGraph, clientID, userID string) error {
+func mergeAnonymousSessions(ctx context.Context, pg sessionStore, clientID, userID string) error {
 	if _, err := uuid.Parse(clientID); err != nil {
 		return fmt.Errorf("client session id is not a UUID: %w", err)
 	}
 	if err := pg.ClaimSessions(ctx, clientID, userID); err != nil {
 		return fmt.Errorf("claim sessions: %w", err)
 	}
-	return mergeClaimedSessions(ctx, pg, graph, userID)
+	return mergeClaimedSessions(ctx, pg, userID)
 }
 
 // mergeClaimedSessions merges the sessions that are claimed for an account and not
 // merged yet. All of them are merged together: older app versions started a new one
 // with every token renewal, so a device can have hundreds, and the app is waiting.
-//
-// The graph is merged first. That step is idempotent, and Postgres marks the
-// sessions as merged, so after a failure this can simply run again.
-func mergeClaimedSessions(ctx context.Context, pg sessionStore, graph UserGraph, userID string) error {
+func mergeClaimedSessions(ctx context.Context, pg sessionStore, userID string) error {
 	sessions, err := pg.ClaimedSessions(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("find claimed sessions: %w", err)
@@ -65,11 +56,5 @@ func mergeClaimedSessions(ctx context.Context, pg sessionStore, graph UserGraph,
 	if len(sessions) == 0 {
 		return nil
 	}
-	if err := graph.MergeSessionsToUser(ctx, sessions, userID); err != nil {
-		return fmt.Errorf("merge graph sessions: %w", err)
-	}
-	if err := pg.MergeAnonymousSessions(ctx, sessions, userID); err != nil {
-		return fmt.Errorf("merge postgres sessions: %w", err)
-	}
-	return nil
+	return pg.MergeAnonymousSessions(ctx, sessions, userID)
 }

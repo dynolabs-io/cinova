@@ -231,7 +231,7 @@ Rules:
 
 // Service is the AI film concierge chat service.
 type Service struct {
-	repo     *graph.MovieRepository
+	repo     *graph.PostgresRepository
 	pg       *store.PostgresStore
 	cfg      *config.Config
 	client   *http.Client
@@ -239,7 +239,7 @@ type Service struct {
 }
 
 // New creates a new chat Service.
-func New(repo *graph.MovieRepository, pg *store.PostgresStore, cfg *config.Config, models http.RoundTripper) *Service {
+func New(repo *graph.PostgresRepository, pg *store.PostgresStore, cfg *config.Config, models http.RoundTripper) *Service {
 	return &Service{
 		repo:   repo,
 		pg:     pg,

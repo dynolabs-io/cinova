@@ -356,7 +356,7 @@ func TestDeleteUser(t *testing.T) {
 	t.Cleanup(func() { must(t, s.DeleteUserCopies(ctx, time.Now().Add(time.Hour))) })
 
 	for range 2 { // it can be repeated
-		must(t, s.DeleteUser(ctx, people[0].user, []string{people[0].session}))
+		must(t, s.DeleteUser(ctx, people[0].user))
 	}
 	copies, err := s.ListUserCopies(ctx)
 	must(t, err)

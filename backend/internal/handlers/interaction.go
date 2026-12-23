@@ -15,13 +15,13 @@ import (
 
 // InteractionHandler handles user interaction endpoints (rate, save, dismiss, watchlist).
 type InteractionHandler struct {
-	repo  *graph.MovieRepository
+	repo  *graph.PostgresRepository
 	pg    *store.PostgresStore
 	redis *store.RedisStore
 }
 
 // NewInteractionHandler creates a new InteractionHandler.
-func NewInteractionHandler(repo *graph.MovieRepository, pg *store.PostgresStore, redis *store.RedisStore) *InteractionHandler {
+func NewInteractionHandler(repo *graph.PostgresRepository, pg *store.PostgresStore, redis *store.RedisStore) *InteractionHandler {
 	return &InteractionHandler{repo: repo, pg: pg, redis: redis}
 }
 

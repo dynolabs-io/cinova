@@ -52,7 +52,7 @@ type HomeHandler struct {
 }
 
 // NewHomeHandler creates a new HomeHandler.
-func NewHomeHandler(repo *graph.MovieRepository, redis *store.RedisStore) *HomeHandler {
+func NewHomeHandler(repo *graph.PostgresRepository, redis *store.RedisStore) *HomeHandler {
 	return &HomeHandler{repo: repo, cache: redis}
 }
 

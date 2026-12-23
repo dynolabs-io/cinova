@@ -56,9 +56,9 @@ type Handler struct {
 }
 
 // NewHandler creates a new search Handler.
-func NewHandler(neo *graph.Driver, redis *store.RedisStore, cfg *config.Config, models http.RoundTripper) *Handler {
+func NewHandler(titles *graph.PostgresRepository, redis *store.RedisStore, cfg *config.Config, models http.RoundTripper) *Handler {
 	return &Handler{
-		titles: graph.NewMovieRepository(neo),
+		titles: titles,
 		redis:  redis,
 		cfg:    cfg,
 		client: &http.Client{

@@ -118,7 +118,7 @@ func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 
 	type step func(p person) error
 	merge := func(p person) error { return s.MergeAnonymousSessions(ctx, []string{p.session}, p.account) }
-	remove := func(p person) error { return s.DeleteUser(ctx, p.account, nil) } // nobody told it about the session
+	remove := func(p person) error { return s.DeleteUser(ctx, p.account) }
 	accountRates := func(p person) error { return repo.RateTitle(ctx, p.account, "User", p.film+1, "movie", 1) }
 	accountSaves := func(p person) error { return repo.SaveTitle(ctx, p.account, "User", p.film+1, "movie") }
 	accountUnsaves := func(p person) error { return repo.UnsaveTitle(ctx, p.account, "User", p.film, "movie") }
@@ -251,7 +251,7 @@ func TestNothingConfirmedIsLost(t *testing.T) {
 		}
 		if deleted {
 			all.Add(1)
-			go change(func() error { return s.DeleteUser(ctx, p.account, nil) })
+			go change(func() error { return s.DeleteUser(ctx, p.account) })
 		}
 		all.Wait()
 
@@ -281,7 +281,7 @@ func TestDeletionWhileOldCopiesAreDeleted(t *testing.T) {
 	holder, release := hold(t, s, ctx, `SELECT 1 FROM user_copy_records WHERE owner_id = $1 FOR UPDATE`, other)
 	cleanUp := start(func() error { return s.DeleteUserCopies(ctx, takenAt.Add(time.Second)) })
 	middle := waitFor(t, s, ctx, holder, 1)[0]
-	remove := start(func() error { return s.DeleteUser(ctx, user, nil) })
+	remove := start(func() error { return s.DeleteUser(ctx, user) })
 	waitFor(t, s, ctx, middle, 1)
 	release()
 	must(t, <-cleanUp)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -296,8 +295,7 @@ func (s *PostgresStore) CreateAnonymousSession(ctx context.Context, uuid, device
 // MergeAnonymousSessions marks anonymous sessions as merged into the given user
 // account and moves what belongs to them there: chat messages, devices, ratings, watchlist and
 // dismissals. If a title has several ratings, one of the account included, the latest wins. The
-// same goes for saves and dismissals. The caller is responsible for also merging the ones in
-// Neo4j (see graph.MergeSessionsToUser).
+// same goes for saves and dismissals.
 func (s *PostgresStore) MergeAnonymousSessions(ctx context.Context, sessionUUIDs []string, userID string) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Merges into one account take turns, also with its deletion. Actions of the account go on
@@ -393,33 +391,24 @@ func (s *PostgresStore) UserExists(ctx context.Context, id string) (found bool, 
 	return found, err
 }
 
-// UserSessions returns all anonymous sessions of an account, also the merged ones.
-func (s *PostgresStore) UserSessions(ctx context.Context, userID string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uuid FROM anonymous_sessions WHERE user_id = $1`, userID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
 // DeleteUser deletes an account with everything that belongs to it, also in the copies of the
-// user data. sessions are its anonymous sessions, as far as the caller knows them.
-func (s *PostgresStore) DeleteUser(ctx context.Context, userID string, sessions []string) error {
+// user data.
+func (s *PostgresStore) DeleteUser(ctx context.Context, userID string) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Whoever saves something for this user now waits, and then finds no account
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
 			return err
 		}
-		// A session can have been claimed after the caller looked. From here on none can be
+		// From here on no other session can be claimed for the account
 		rows, err := tx.Query(ctx, `SELECT uuid FROM anonymous_sessions WHERE user_id = $1`, userID)
 		if err != nil {
 			return err
 		}
-		claimed, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		sessions, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
 			return err
 		}
-		owners := slices.Concat([]string{userID}, sessions, claimed)
+		owners := append(sessions, userID)
 		for _, stmt := range []string{
 			// The tables in the order of migrate, which can run at the same time
 			`DELETE FROM refresh_tokens WHERE user_id = ANY($1) OR session_id = ANY($1)`,

@@ -49,12 +49,11 @@ type Handler struct {
 	pg     *store.PostgresStore
 	redis  *store.RedisStore
 	jwtSvc *JWTService
-	graph  UserGraph
 }
 
 // NewHandler creates a new auth Handler.
-func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService, graph UserGraph) *Handler {
-	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc, graph: graph}
+func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService) *Handler {
+	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc}
 }
 
 // AnonymousHandler handles POST /api/v1/auth/anonymous.
@@ -203,7 +202,7 @@ func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
 	// The app gives up on a sign-in after 15 seconds
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := mergeAnonymousSessions(ctx, h.pg, h.graph, clientID, userID); err != nil {
+	if err := mergeAnonymousSessions(ctx, h.pg, clientID, userID); err != nil {
 		log.Error().Err(err).Str("user_id", userID).Msg("merge anonymous sessions, will be retried")
 	}
 }
@@ -212,7 +211,7 @@ func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
 func (h *Handler) finishMerge(ctx context.Context, userID string) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	if err := mergeClaimedSessions(ctx, h.pg, h.graph, userID); err != nil {
+	if err := mergeClaimedSessions(ctx, h.pg, userID); err != nil {
 		log.Error().Err(err).Str("user_id", userID).Msg("finish merge of anonymous sessions")
 	}
 }
@@ -267,7 +266,7 @@ func (h *Handler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !row.Anonymous {
-		// Not part of the answer: the app must not wait for the graph to renew a token
+		// Not part of the answer: the app must not wait for a merge to renew a token
 		go h.finishMerge(context.WithoutCancel(r.Context()), row.UserID)
 	}
 
@@ -323,17 +322,8 @@ func (h *Handler) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-// deleteAccount deletes the graph's part first: as long as the account exists the user can
-// repeat a deletion that failed halfway.
 func (h *Handler) deleteAccount(ctx context.Context, userID string) error {
-	sessions, err := h.pg.UserSessions(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if err := h.graph.DeleteOwners(ctx, append([]string{userID}, sessions...)); err != nil {
-		return err
-	}
-	if err := h.pg.DeleteUser(ctx, userID, sessions); err != nil {
+	if err := h.pg.DeleteUser(ctx, userID); err != nil {
 		return err
 	}
 	if err := h.redis.InvalidateRecommendations(ctx, userID); err != nil {
