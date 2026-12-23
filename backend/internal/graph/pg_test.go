@@ -159,7 +159,7 @@ func TestEveryFieldOfATitleInNeo4j(t *testing.T) {
 	wantShow.Providers = nil
 	wantShow.Creators, wantShow.Keywords = []models.Person{}, []models.Keyword{} // Neo4j does not return them
 	want(t, "show", *s, wantShow)
-	providers, err := r.GetStreamingProviders(ctx, 949, "US")
+	providers, err := r.GetStreamingProviders(ctx, 949, "movie", "US")
 	must(t, err)
 	want(t, "providers", len(providers), 2)
 }

@@ -73,16 +73,16 @@ func (r *PostgresRepository) GetTVShow(ctx context.Context, tmdbID int) (*models
 	return &s, nil
 }
 
-// GetStreamingProviders returns where a film can be seen in a country. A provider that offers it
+// GetStreamingProviders returns where a title can be seen in a country. A provider that offers it
 // in several ways is there once, with the best of them.
-func (r *PostgresRepository) GetStreamingProviders(ctx context.Context, tmdbID int, country string) ([]models.Provider, error) {
+func (r *PostgresRepository) GetStreamingProviders(ctx context.Context, tmdbID int, mediaType string, country string) ([]models.Provider, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT DISTINCT ON (p.display_priority, p.provider_id)
 		       p.provider_id, p.name, p.logo_path, x.type, x.country
 		FROM title_providers x JOIN providers p ON p.provider_id = x.provider_id
-		WHERE x.media_type = 'movie' AND x.tmdb_id = $1 AND x.country = $2
+		WHERE x.media_type = $1 AND x.tmdb_id = $2 AND x.country = $3
 		ORDER BY p.display_priority, p.provider_id, array_position(ARRAY['flatrate', 'free', 'rent', 'buy'], x.type)`,
-		tmdbID, clean(country))
+		mediaType, tmdbID, clean(country))
 	if err != nil {
 		return nil, fmt.Errorf("GetStreamingProviders query: %w", err)
 	}

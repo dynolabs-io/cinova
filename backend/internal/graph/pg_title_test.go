@@ -14,7 +14,7 @@ import (
 type titlePageRepo interface {
 	GetMovie(ctx context.Context, tmdbID int) (*models.Movie, error)
 	GetTVShow(ctx context.Context, tmdbID int) (*models.TVShow, error)
-	GetStreamingProviders(ctx context.Context, tmdbID int, country string) ([]models.Provider, error)
+	GetStreamingProviders(ctx context.Context, tmdbID int, mediaType string, country string) ([]models.Provider, error)
 	GetPerson(ctx context.Context, tmdbID int) (*personWithFilmography, error)
 	GetAwardWinners(ctx context.Context, wikidataID string) (*models.AwardWinners, error)
 }
@@ -155,13 +155,13 @@ func TestTitlePagesThatAreNotThere(t *testing.T) {
 				t.Errorf("without a database: got %v instead of %s", err, message)
 			}
 		}
-		if _, err := r.GetStreamingProviders(cancelled, 2, "US"); err == nil {
+		if _, err := r.GetStreamingProviders(cancelled, 2, "movie", "US"); err == nil {
 			t.Error("providers without a database: no error")
 		}
 	})
 }
 
-func TestProvidersOfAFilm(t *testing.T) {
+func TestProvidersOfATitle(t *testing.T) {
 	offer := func(id int64, name string, priority int, country string, kinds ...string) (out []models.Provider) {
 		for _, kind := range kinds {
 			out = append(out, models.Provider{ProviderID: id, ProviderName: name, LogoPath: "/" + name, DisplayPriority: priority, Type: kind, Country: country})
@@ -184,21 +184,24 @@ func TestProvidersOfAFilm(t *testing.T) {
 	}
 	forBoth(t, d, func(t *testing.T, ctx context.Context, r titlePageRepo) {
 		for _, tc := range []struct {
-			film    int
-			country string
-			want    []models.Provider
+			mediaType string
+			id        int
+			country   string
+			want      []models.Provider
 		}{
-			{949, "US", []models.Provider{shown(15, "Hulu", "US", "flatrate"), shown(8, "Netflix", "US", "flatrate"),
+			{"movie", 949, "US", []models.Provider{shown(15, "Hulu", "US", "flatrate"), shown(8, "Netflix", "US", "flatrate"),
 				shown(73, "Tubi", "US", "free"), shown(2, "Apple", "US", "rent"), shown(3, "Google", "US", "buy")}},
-			{949, "TR", []models.Provider{shown(9, "BluTV", "TR", "flatrate"), shown(8, "Netflix", "TR", "buy")}},
-			{949, "FR", []models.Provider{}},
-			{949, "us", []models.Provider{}},
-			{1, "US", []models.Provider{}},
-			{404, "US", []models.Provider{}},
+			{"tv", 949, "US", []models.Provider{shown(99, "Peacock", "US", "flatrate")}},
+			{"tv", 949, "TR", []models.Provider{}},
+			{"movie", 949, "TR", []models.Provider{shown(9, "BluTV", "TR", "flatrate"), shown(8, "Netflix", "TR", "buy")}},
+			{"movie", 949, "FR", []models.Provider{}},
+			{"movie", 949, "us", []models.Provider{}},
+			{"movie", 1, "US", []models.Provider{}},
+			{"movie", 404, "US", []models.Provider{}},
 		} {
-			got, err := r.GetStreamingProviders(ctx, tc.film, tc.country)
+			got, err := r.GetStreamingProviders(ctx, tc.id, tc.mediaType, tc.country)
 			must(t, err)
-			wantBody(t, "providers in "+tc.country, got, tc.want)
+			wantBody(t, "providers of the "+tc.mediaType+" in "+tc.country, got, tc.want)
 		}
 	})
 }
@@ -339,7 +342,7 @@ func TestTitlePagesInPostgres(t *testing.T) {
 	}
 	want(t, "films with the same title", ids, []int64{5, 7, 9})
 
-	providers, err := r.GetStreamingProviders(ctx, 5, "U\x00S\xff")
+	providers, err := r.GetStreamingProviders(ctx, 5, "movie", "U\x00S\xff")
 	must(t, err)
 	names := []string{}
 	for _, p := range providers {
