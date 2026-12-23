@@ -28,6 +28,8 @@ func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 	cfg.MaxConns = 20
 	cfg.MinConns = 2
 	cfg.MaxConnLifetime = 30 * time.Minute
+	// PostgreSQL would compile a query that looks expensive, which can take longer than to run it
+	cfg.ConnConfig.RuntimeParams["jit"] = "off"
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

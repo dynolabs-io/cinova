@@ -1,0 +1,126 @@
+package graph
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dynolabs-io/cinova/backend/internal/models"
+)
+
+// PostgresRepository has the methods of MovieRepository on PostgreSQL. When all of them are
+// here, it takes its place and its name (ADR 0002).
+type PostgresRepository struct {
+	pool *pgxpool.Pool
+}
+
+// NewPostgresRepository creates a PostgresRepository on the pool of the store.
+func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
+	return &PostgresRepository{pool: pool}
+}
+
+// The pieces that several queries share. In all of them t is a row of titles, and $1 is the
+// country where one is needed.
+const (
+	// movieColumns are what movieFields reads, in the same order.
+	movieColumns = `t.media_type, t.tmdb_id, t.imdb_id, t.wikidata_id, t.title, t.original_title,
+		t.tagline, t.overview, t.released, t.runtime, t.vote_average, t.vote_count, t.popularity,
+		t.budget, t.revenue, t.certification, t.trailer_youtube_key, t.poster_path, t.backdrop_path,
+		t.original_language, t.spoken_languages, t.collection_id, t.collection_name, t.adult,
+		t.cinova_score, t.imdb_score, t.rt_score, t.metacritic_score,
+		t.plot_summary, t.cinova_synopsis, t.cinova_editorial,
+		CASE t.vertical_trailer_youtube_key WHEN 'NOT_FOUND' THEN '' ELSE t.vertical_trailer_youtube_key END`
+
+	// showColumns are what showFields reads, in the same order.
+	showColumns = `t.media_type, t.tmdb_id, t.wikidata_id, t.title, t.original_title,
+		t.tagline, t.overview, t.released, t.last_air_date, t.number_of_seasons, t.number_of_episodes,
+		t.vote_average, t.vote_count, t.popularity, t.poster_path, t.backdrop_path,
+		t.original_language, t.status, t.cinova_score, t.trailer_youtube_key,
+		t.plot_summary, t.cinova_synopsis, t.cinova_editorial`
+
+	// titleGenres is a []models.Genre.
+	titleGenres = `(
+		SELECT jsonb_agg(jsonb_build_object('id', g.id, 'name', g.name) ORDER BY g.name, g.id)
+		FROM title_genres x JOIN genres g ON g.id = x.genre_id
+		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id)`
+
+	// titleProviders is a []models.Provider: those in the country $1.
+	titleProviders = `(
+		SELECT jsonb_agg(jsonb_build_object('provider_id', p.provider_id, 'provider_name', p.name,
+		                                    'logo_path', p.logo_path, 'type', x.type)
+		                 ORDER BY p.display_priority, p.provider_id, x.type)
+		FROM title_providers x JOIN providers p USING (provider_id)
+		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND x.country = $1)`
+
+	// A list query first chooses its page and then reads the details of these titles only:
+	//
+	//	WITH page AS (SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY ...) AS place
+	//	              FROM titles t WHERE ... ORDER BY place LIMIT ...) + pageTail
+	//
+	// A query that needs more per title puts it between pageColumns and pageJoin.
+	pageColumns = ` SELECT ` + movieColumns + `, ` + titleGenres + `, ` + titleProviders
+	pageJoin    = ` FROM page JOIN titles t USING (media_type, tmdb_id) ORDER BY page.place`
+	pageTail    = pageColumns + pageJoin
+
+	// available is the condition that a title can be streamed, rented or bought in the country $1.
+	available = `EXISTS (
+		SELECT 1 FROM title_providers a
+		WHERE a.media_type = t.media_type AND a.tmdb_id = t.tmdb_id AND a.country = $1)`
+
+	// agedScore ranks by quality with the age bias used across Discover and Home (lambda = 0.15
+	// per year). Titles without a usable date count as 2000.
+	agedScore = `(t.cinova_score * exp(-0.15 * (extract(year FROM now() AT TIME ZONE 'UTC')::float8
+		- CASE WHEN t.released ~ '^[0-9]{4}' THEN left(t.released, 4)::int ELSE 2000 END)))`
+)
+
+// movieFields are the places for movieColumns. A column that a query adds is one more place.
+func movieFields(m *models.Movie) []any {
+	return []any{
+		&m.MediaType, &m.TMDBID, &m.IMDbID, &m.WikidataID, &m.Title, &m.OriginalTitle,
+		&m.Tagline, &m.Overview, &m.ReleaseDate, &m.Runtime, &m.VoteAverage, &m.VoteCount, &m.Popularity,
+		&m.Budget, &m.Revenue, &m.Certification, &m.TrailerYouTubeKey, &m.PosterPath, &m.BackdropPath,
+		&m.OriginalLanguage, &m.SpokenLanguages, &m.CollectionID, &m.CollectionName, &m.Adult,
+		&m.CinovaScore, &m.IMDbScore, &m.RTScore, &m.MetacriticScore,
+		&m.PlotSummary, &m.CinovaSynopsis, &m.CinovaEditorial,
+		&m.VerticalTrailerYouTubeKey,
+	}
+}
+
+// showFields are the places for showColumns.
+func showFields(s *models.TVShow) []any {
+	return []any{
+		&s.MediaType, &s.TMDBID, &s.WikidataID, &s.Name, &s.OriginalName,
+		&s.Tagline, &s.Overview, &s.FirstAirDate, &s.LastAirDate, &s.NumberOfSeasons, &s.NumberOfEpisodes,
+		&s.VoteAverage, &s.VoteCount, &s.Popularity, &s.PosterPath, &s.BackdropPath,
+		&s.OriginalLanguage, &s.Status, &s.CinovaScore, &s.TrailerYouTubeKey,
+		&s.PlotSummary, &s.CinovaSynopsis, &s.CinovaEditorial,
+	}
+}
+
+// pageFields are the places for pageColumns.
+func pageFields(m *models.Movie) []any {
+	return append(movieFields(m), &m.Genres, &m.Providers)
+}
+
+// queryMovies runs a list query that ends in pageTail.
+func (r *PostgresRepository) queryMovies(ctx context.Context, sql string, args ...any) ([]models.Movie, error) {
+	rows, err := r.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (m models.Movie, err error) {
+		err = row.Scan(pageFields(&m)...)
+		return m, err
+	})
+}
+
+// checkMediaType returns an error for everything but "movie" and "tv". A statement that selects
+// from titles would find nothing for it, and nobody would notice.
+func checkMediaType(mediaType string) error {
+	if mediaType != "movie" && mediaType != "tv" {
+		return fmt.Errorf("unknown media type %q", mediaType)
+	}
+	return nil
+}
