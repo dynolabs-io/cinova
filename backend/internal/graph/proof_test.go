@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand"
 	"reflect"
@@ -46,7 +47,7 @@ const (
 // answer of Neo4j gets what the loaded data says, so a wrong value in PostgreSQL is still found.
 var onPurpose = []string{
 	"GetTVShow: Neo4j never returns the creators and the keywords of a show. Compared with the loaded data.",
-	"GetPerson: Neo4j never returns the year of a film. Compared with the loaded data.",
+	"GetPerson: Neo4j never returns the year of a film, and the films in no order. Compared with the loaded data.",
 	"GetMoviesWithoutSynopsis, GetTVShowsWithoutSynopsis: Neo4j does not return the keywords. Compared with the loaded data.",
 	"GetReels: Neo4j puts undated films first, PostgreSQL counts them as of the year 2000. The films are compared as a set.",
 }
@@ -60,6 +61,8 @@ var notCovered = []string{
 	"An action of an account that does not exist, or of a merged session: PostgreSQL gives an error, Neo4j makes a new owner (design 3.4).",
 	"A title dated after 2100, a mistake in the data: PostgreSQL ranks it as of 2100, Neo4j by its date.",
 	"Genres and people that a title loses: Neo4j keeps them, PostgreSQL does not (design 3.3).",
+	"A person who comes again without a picture, as the creators of a show do: Neo4j loses the known picture, PostgreSQL keeps it.",
+	"A keyword that gets another name: Neo4j changes it for all titles, PostgreSQL for each one when it is loaded again.",
 	"UpsertPerson and UpsertTVShowAward: nothing calls them. MissingTitles and RestoreUserRecords: needed only while there are two databases.",
 	"Many people at once, and a database with half a processor and 512 MB: the times are from the build host, one call after another.",
 }
@@ -122,13 +125,14 @@ func (m proofMethod) inOrder(fields ...string) proofMethod {
 // ---- The report ----
 
 type proof struct {
-	fast  time.Duration // a call that takes longer must not take longer than in Neo4j
+	fast  time.Duration       // a call that takes longer must not take longer than in Neo4j
+	inner map[string][]string // the order of the lists in an answer
 	lines []*proofLine
 	steps []string // what each step took
 	open  []string // why the result cannot be a pass
 }
 
-func newProof() *proof { return &proof{fast: 200 * time.Millisecond} }
+func newProof() *proof { return &proof{fast: 200 * time.Millisecond, inner: innerLists} }
 
 // proofLine is a line of the report.
 type proofLine struct {
@@ -308,9 +312,13 @@ func (p *proof) report() string {
 
 // ---- Comparing ----
 
-// innerLists have no order in Cypher. The tests of the methods look at that of PostgreSQL.
-var innerLists = map[string]bool{"genres": true, "keywords": true, "themes": true, "moods": true, "cast": true, "directors": true,
-	"creators": true, "providers": true, "awards": true, "filmography": true, "Shared": true, "Awards": true}
+// innerLists are lists in an answer that have no order in Cypher: compared as a set, and PostgreSQL
+// must follow these fields. The tests of the methods look at the ones without fields.
+var innerLists = map[string][]string{
+	"cast": {"order", "tmdb_id"}, "directors": {"tmdb_id"}, "creators": {"tmdb_id"}, "genres": {"name", "id"},
+	"themes": {"-score", "name"}, "moods": {"-score", "name"}, "awards": {"is_nomination", "-year", "award_name", "wikidata_id"},
+	"keywords": nil, "providers": nil, "Shared": nil, "Awards": nil,
+}
 
 // plain turns an answer into what a client reads.
 func plain(answer any) any {
@@ -333,7 +341,8 @@ func canonical(v any, anyOrder bool) any {
 			if value == nil && key != "" && key[0] >= 'A' && key[0] <= 'Z' {
 				value = []any{} // a field that only Go reads. For a client null is not an empty list
 			}
-			v[key] = canonical(value, innerLists[key] || anyOrder)
+			_, inner := innerLists[key]
+			v[key] = canonical(value, inner || anyOrder)
 		}
 	case []any:
 		for i := range v {
@@ -444,9 +453,7 @@ func brokenOrder(answer any, order []string) string {
 		a, b := list[i-1].(map[string]any), list[i].(map[string]any)
 		for _, field := range order {
 			name, down := strings.CutPrefix(field, "-")
-			x, _ := a[name].(float64) // 0 is left out
-			y, _ := b[name].(float64)
-			c := cmp.Compare(x, y)
+			c := compareFields(a[name], b[name])
 			if down {
 				c = -c
 			}
@@ -459,6 +466,41 @@ func brokenOrder(answer any, order []string) string {
 		}
 	}
 	return ""
+}
+
+// brokenInside does the same for the lists inside an answer.
+func brokenInside(answer any, orders map[string][]string) string {
+	switch v := answer.(type) {
+	case map[string]any:
+		for key, value := range v {
+			if broken := cmp.Or(brokenOrder(value, orders[key]), brokenInside(value, orders)); broken != "" {
+				return key + ": " + broken
+			}
+		}
+	case []any:
+		for _, value := range v {
+			if broken := brokenInside(value, orders); broken != "" {
+				return broken
+			}
+		}
+	}
+	return ""
+}
+
+// compareFields compares two values of an answer. 0, "" and false can be left out.
+func compareFields(x, y any) int {
+	number := func(v any) float64 {
+		if v == true {
+			return 1
+		}
+		n, _ := v.(float64)
+		return n
+	}
+	text := func(v any) string {
+		s, _ := v.(string)
+		return s
+	}
+	return cmp.Or(cmp.Compare(number(x), number(y)), cmp.Compare(text(x), text(y)))
 }
 
 // compare asks both databases the same, eight questions at once.
@@ -495,7 +537,7 @@ func (p *proof) compare(ctx context.Context, part string, methods []proofMethod,
 						found = append(found, "PostgreSQL: "+err.Error())
 					} else {
 						answer := plain(ours)
-						if broken := brokenOrder(answer, m.order); broken != "" {
+						if broken := cmp.Or(brokenOrder(answer, m.order), brokenInside(answer, p.inner)); broken != "" {
 							found = append(found, broken)
 						}
 						found = append(found, differences("answer", canonical(answer, m.anyOrder), expected)...)
@@ -674,6 +716,9 @@ func TestProofFindsMistakes(t *testing.T) {
 		return fakeTrending(func(country string, limit int) ([]models.Movie, error) {
 			list, err := neo.GetTrending(ctx, country, limit)
 			slices.SortFunc(list, func(a, b models.Movie) int { return cmp.Compare(b.CinovaScore, a.CinovaScore) })
+			for _, m := range list {
+				slices.SortFunc(m.Genres, func(a, b models.Genre) int { return cmp.Compare(a.Name, b.Name) })
+			}
 			if len(list) > 2 {
 				list = change(list)
 			}
@@ -693,6 +738,7 @@ func TestProofFindsMistakes(t *testing.T) {
 		"another text":      {changed(func(list films) films { list[2].Overview += " "; return list }), time.Second, "FAILED", "DIFFERENT"},
 		"a genre missing":   {changed(func(list films) films { list[1].Genres = list[1].Genres[1:]; return list }), time.Second, "FAILED", "DIFFERENT"},
 		"another service":   {changed(func(list films) films { list[1].Providers[0].Type = "free"; return list }), time.Second, "FAILED", "DIFFERENT"},
+		"genres backwards":  {changed(func(list films) films { slices.Reverse(list[1].Genres); return list }), time.Second, "FAILED", "DIFFERENT"},
 		"wrong order":       {changed(func(list films) films { list[0], list[1] = list[1], list[0]; return list }), time.Second, "FAILED", "DIFFERENT"},
 		"one film missing":  {changed(func(list films) films { return list[:len(list)-1] }), time.Second, "FAILED", "DIFFERENT"},
 		"one film twice":    {changed(func(list films) films { return append(list[:len(list)-1], list[0]) }), time.Second, "FAILED", "DIFFERENT"},
@@ -766,6 +812,7 @@ func TestProofFindsMistakes(t *testing.T) {
 	// Neo4j on both sides: every kind of answer goes through the comparison, and only what differs
 	// on purpose is a difference
 	p = newProof()
+	p.inner = nil // it has no order there
 	must(t, p.compare(ctx, "itself", slices.Concat(readingMethods(d, 20), jobMethods(d)), neo, neo))
 	different := []string{}
 	for _, l := range p.lines {
@@ -860,7 +907,7 @@ func proveCatalogue(t *testing.T, p *proof) {
 	p.steps = append(p.steps, machine(context.Background(), pg, neo))
 
 	repo, methods := withUsers(t, pg), readingMethods(d, 100)
-	p.step("catalogue: answers, 8 questions at once", 240*time.Second, func(ctx context.Context) error {
+	p.step("catalogue: answers, 8 questions at once", 360*time.Second, func(ctx context.Context) error {
 		return p.compare(ctx, part, methods, repo, neo)
 	})
 	p.step("catalogue: order of the random lists", 20*time.Second, func(ctx context.Context) error {
@@ -1245,8 +1292,17 @@ func proveWriting(t *testing.T, p *proof) {
 			}
 		}
 		actions, state := actionWrites(d, rand.New(rand.NewSource(4)))
+		var began time.Time
+		if err := pg.pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&began); err != nil {
+			return err
+		}
 		if err := p.write(ctx, part, actions, writer, neo); err != nil {
 			return err
+		}
+		if inPostgres {
+			if err := p.checkTimes(ctx, state, began, pg); err != nil {
+				return err
+			}
 		}
 		// Neo4j stores whole seconds, and many actions happen in one. For "the latest wins" each one
 		// needs its own
@@ -1329,8 +1385,9 @@ func (p *proof) write(ctx context.Context, part string, writes []proofWrite, pg,
 }
 
 // titleWrites writes the titles in the ways of the jobs: a fifth is loaded twice, a fifth comes
-// with doubles, a fifth gets its texts later, a fifth gets other services in between. At the end
-// everything must be as in d. Each list of calls begins when the one before is done.
+// with doubles, a fifth gets its texts later, a fifth gets other services in between. The people,
+// genres, services and awards of a few titles get their names only when these are loaded again. At
+// the end everything must be as in d. Each list of calls begins when the one before is done.
 func titleWrites(d *proofData) (steps [][]proofWrite) {
 	var out []proofWrite
 	of := "" // the title
@@ -1381,6 +1438,59 @@ func titleWrites(d *proofData) (steps [][]proofWrite) {
 	}
 	again := map[string]func(){} // after the influence of the directors, which must stay
 
+	// What everything in the first titles was called before. The new name must count in all titles
+	const renamed = 10
+	latest, had := []func(){}, map[string]bool{}
+	former := func(kind string, id any, name, detail *string) bool {
+		old := had[fmt.Sprint(kind, id)]
+		if old {
+			*name = "Formerly " + *name
+			if *detail != "" { // PostgreSQL keeps a picture when none comes
+				*detail = "/former.jpg"
+			}
+		}
+		return old
+	}
+	formerPeople := func(list []models.Person) []models.Person {
+		list = slices.Clone(list)
+		for i := range list {
+			former("person", list[i].TMDBID, &list[i].Name, &list[i].ProfilePath)
+		}
+		return list
+	}
+	formerGenres := func(list []models.Genre) []models.Genre {
+		list = slices.Clone(list)
+		for i := range list {
+			former("genre", list[i].ID, &list[i].Name, new(string))
+		}
+		return list
+	}
+	formerServices := func(list []models.Provider) []models.Provider {
+		list = slices.Clone(list)
+		for i := range list {
+			if former("service", list[i].ProviderID, &list[i].ProviderName, &list[i].LogoPath) {
+				list[i].DisplayPriority += 50
+			}
+		}
+		return list
+	}
+	for _, t := range slices.Concat(d.titles()[:renamed], d.titles()[len(d.movies):][:renamed]) {
+		for _, x := range slices.Concat(t.cast, t.directors) {
+			had[fmt.Sprint("person", x.TMDBID)] = true
+		}
+		for _, x := range t.genres {
+			had[fmt.Sprint("genre", x.ID)] = true
+		}
+		for _, x := range t.providers {
+			had[fmt.Sprint("service", x.ProviderID)] = true
+		}
+	}
+	for _, m := range d.movies[:renamed] {
+		for _, x := range m.Awards {
+			had[fmt.Sprint("award", x.WikidataID)] = true
+		}
+	}
+
 	for i, m := range d.movies {
 		first := m
 		of = fmt.Sprint("movie ", m.TMDBID)
@@ -1415,15 +1525,31 @@ func titleWrites(d *proofData) (steps [][]proofWrite) {
 		case 3:
 			again[of] = func() { otherServices("movie", m.TMDBID, m.Providers) }
 		}
-		add("UpsertMovie", m.TMDBID, func(ctx context.Context, w proofWriter) error { return w.UpsertMovie(ctx, &first) })
+		before := first
+		before.Cast, before.Directors = formerPeople(first.Cast), formerPeople(first.Directors)
+		before.Genres, before.Providers = formerGenres(first.Genres), formerServices(first.Providers)
+		add("UpsertMovie", m.TMDBID, func(ctx context.Context, w proofWriter) error { return w.UpsertMovie(ctx, &before) })
 		tags(i, "movie", m.TMDBID, m.Themes, m.Moods)
+		award := func(x models.Award) {
+			add("UpsertMovieAward", x.WikidataID, func(ctx context.Context, w proofWriter) error { return w.UpsertMovieAward(ctx, m.TMDBID, x) })
+		}
 		for _, x := range m.Awards {
+			former("award", x.WikidataID, &x.AwardName, &x.CeremonyName)
 			if i%5 == 0 {
 				other := x
 				other.Year, other.RecipientName = 1950, "Somebody else"
-				add("UpsertMovieAward", x.WikidataID, func(ctx context.Context, w proofWriter) error { return w.UpsertMovieAward(ctx, m.TMDBID, other) })
+				award(other)
 			}
-			add("UpsertMovieAward", x.WikidataID, func(ctx context.Context, w proofWriter) error { return w.UpsertMovieAward(ctx, m.TMDBID, x) })
+			award(x)
+		}
+		if i < renamed {
+			latest = append(latest, func() {
+				of = fmt.Sprint("movie ", m.TMDBID)
+				add("UpsertMovie", m.TMDBID, func(ctx context.Context, w proofWriter) error { return w.UpsertMovie(ctx, &first) })
+				for _, x := range m.Awards {
+					award(x)
+				}
+			})
 		}
 		if m.VerticalTrailerYouTubeKey != "" {
 			add("SetVerticalTrailerKey", m.TMDBID, func(ctx context.Context, w proofWriter) error {
@@ -1456,8 +1582,21 @@ func titleWrites(d *proofData) (steps [][]proofWrite) {
 		case 3:
 			again[of] = func() { otherServices("tv", s.TMDBID, s.Providers) }
 		}
-		add("UpsertTVShow", s.TMDBID, func(ctx context.Context, w proofWriter) error { return w.UpsertTVShow(ctx, &first) })
+		before := first
+		before.Cast, before.Creators = formerPeople(first.Cast), formerPeople(first.Creators)
+		before.Genres, before.Providers = formerGenres(first.Genres), formerServices(first.Providers)
+		add("UpsertTVShow", s.TMDBID, func(ctx context.Context, w proofWriter) error { return w.UpsertTVShow(ctx, &before) })
 		tags(i, "tv", s.TMDBID, s.Themes, s.Moods)
+		if i < renamed {
+			latest = append(latest, func() {
+				of = fmt.Sprint("tv ", s.TMDBID)
+				add("UpsertTVShow", s.TMDBID, func(ctx context.Context, w proofWriter) error { return w.UpsertTVShow(ctx, &first) })
+			})
+		}
+	}
+	done()
+	for _, f := range latest {
+		f()
 	}
 	done()
 	for _, pair := range append(slices.Clone(d.influences), d.influences[0]) {
@@ -1541,17 +1680,39 @@ func actionKey(a userAction) userAction {
 	return a
 }
 
-// actionWrites are 2,000 random actions of all accounts and sessions, and what they leave.
+// actionWrites are 2,000 random actions of most accounts and sessions, those of the others, who
+// have favourite themes, and what they leave.
 func actionWrites(d *proofData, rnd *rand.Rand) (out []proofWrite, state map[userAction]userAction) {
 	const unknown = 99999999
 	state = map[userAction]userAction{}
+	second := func(i int) time.Time { return proofToday.AddDate(0, 0, -1).Add(time.Duration(i) * time.Second) }
+	do := func(a userAction) {
+		method, call := "RateTitle", func(ctx context.Context, w proofWriter) error {
+			return w.RateTitle(ctx, a.ownerID, a.ownerType, int(a.tmdbID), a.mediaType, a.score)
+		}
+		switch a.kind {
+		case "SAVED":
+			method, call = "SaveTitle", func(ctx context.Context, w proofWriter) error {
+				return w.SaveTitle(ctx, a.ownerID, a.ownerType, int(a.tmdbID), a.mediaType)
+			}
+		case "DISMISSED":
+			method, call = "DismissTitle", func(ctx context.Context, w proofWriter) error {
+				return w.DismissTitle(ctx, a.ownerID, a.ownerType, int(a.tmdbID), a.mediaType)
+			}
+		}
+		out = append(out, proofWrite{a.ownerID, method, fmt.Sprint(a), call})
+		if a.tmdbID != unknown {
+			state[actionKey(a)] = a
+		}
+	}
 	all, saved := d.titles(), []userAction{}
+	users, sessions := d.users[:36], d.sessions[:37]
 	for i := range 2000 {
-		a := userAction{ownerType: "User", mediaType: "movie", tmdbID: unknown, at: proofToday.AddDate(0, 0, -1).Add(time.Duration(i) * time.Second)}
-		if n := rnd.Intn(len(d.users) + len(d.sessions)); n < len(d.users) {
-			a.ownerID = d.users[n]
+		a := userAction{ownerType: "User", mediaType: "movie", tmdbID: unknown, at: second(i)}
+		if n := rnd.Intn(len(users) + len(sessions)); n < len(users) {
+			a.ownerID = users[n]
 		} else {
-			a.ownerType, a.ownerID = "Session", d.sessions[n-len(d.users)]
+			a.ownerType, a.ownerID = "Session", sessions[n-len(users)]
 		}
 		if i%50 != 0 { // sometimes a title that is not there. Half of the others is one that many like
 			x := all[rnd.Intn(len(all))]
@@ -1563,20 +1724,11 @@ func actionWrites(d *proofData, rnd *rand.Rand) (out []proofWrite, state map[use
 		switch n := rnd.Intn(10); {
 		case n < 4:
 			a.kind, a.score = "RATED", []float64{1, 1, -1}[rnd.Intn(3)]
-			out = append(out, proofWrite{a.ownerID, "RateTitle", fmt.Sprint(a), func(ctx context.Context, w proofWriter) error {
-				return w.RateTitle(ctx, a.ownerID, a.ownerType, int(a.tmdbID), a.mediaType, a.score)
-			}})
 		case n < 7:
 			a.kind = "SAVED"
 			saved = append(saved, a)
-			out = append(out, proofWrite{a.ownerID, "SaveTitle", fmt.Sprint(a), func(ctx context.Context, w proofWriter) error {
-				return w.SaveTitle(ctx, a.ownerID, a.ownerType, int(a.tmdbID), a.mediaType)
-			}})
 		case n < 8:
 			a.kind = "DISMISSED"
-			out = append(out, proofWrite{a.ownerID, "DismissTitle", fmt.Sprint(a), func(ctx context.Context, w proofWriter) error {
-				return w.DismissTitle(ctx, a.ownerID, a.ownerType, int(a.tmdbID), a.mediaType)
-			}})
 		default: // one that was saved, and perhaps is no longer
 			if len(saved) > 0 {
 				a = saved[rnd.Intn(len(saved))]
@@ -1588,15 +1740,27 @@ func actionWrites(d *proofData, rnd *rand.Rand) (out []proofWrite, state map[use
 			}})
 			continue
 		}
-		if a.tmdbID != unknown {
-			state[actionKey(a)] = a
-		}
+		do(a)
+	}
+
+	fan := (&generator{Rand: rnd}).fans(d)
+	fans := []userAction{}
+	for _, id := range d.users[len(users):] {
+		fans = append(fans, fan("User", id)...)
+	}
+	for _, id := range d.sessions[len(sessions):] {
+		fans = append(fans, fan("Session", id)...)
+	}
+	for i, a := range fans {
+		a.at = second(2000 + i)
+		do(a)
 	}
 	return out, state
 }
 
 // ownerWrites are 20 merges, most of them of two sessions, one merge a second time, and the
-// deletion of 5 accounts with their sessions. It changes state as the databases should.
+// deletion of 5 accounts with their merged sessions and of 3 whose sessions still have what was
+// done there. It changes state as the databases should.
 func ownerWrites(d *proofData, state map[userAction]userAction) (out []proofWrite) {
 	merge := func(user string, sessions []string) {
 		out = append(out, proofWrite{user, "MergeSessionsToUser", fmt.Sprint(user, " ", sessions), func(ctx context.Context, w proofWriter) error {
@@ -1612,7 +1776,28 @@ func ownerWrites(d *proofData, state map[userAction]userAction) (out []proofWrit
 			}
 		}
 	}
-	sessions := func(i int) []string { // ten of the forty stay anonymous
+	remove := func(user string, sessions []string, claimed ...string) {
+		owners := slices.Concat([]string{user}, sessions, claimed)
+		out = append(out, proofWrite{user, "DeleteOwners", fmt.Sprint(owners), func(ctx context.Context, w proofWriter) error {
+			r, ok := w.(postgresUsers)
+			if !ok {
+				return w.DeleteOwners(ctx, owners)
+			}
+			// The account has these sessions, and the caller does not know it yet
+			for _, session := range claimed {
+				if err := r.users.ClaimSessions(ctx, session, user); err != nil {
+					return err
+				}
+			}
+			return r.DeleteOwners(ctx, append([]string{user}, sessions...))
+		}})
+		for key := range state {
+			if slices.Contains(owners, key.ownerID) {
+				delete(state, key)
+			}
+		}
+	}
+	sessions := func(i int) []string { // ten of the forty are not merged
 		if i < 10 {
 			return []string{d.sessions[i], d.sessions[20+i]}
 		}
@@ -1623,15 +1808,45 @@ func ownerWrites(d *proofData, state map[userAction]userAction) (out []proofWrit
 	}
 	merge(d.users[0], sessions(0))
 	for i := range 5 {
-		owners := append([]string{d.users[7+i]}, sessions(7+i)...)
-		out = append(out, proofWrite{owners[0], "DeleteOwners", fmt.Sprint(owners), func(ctx context.Context, w proofWriter) error { return w.DeleteOwners(ctx, owners) }})
-		for key := range state {
-			if slices.Contains(owners, key.ownerID) {
-				delete(state, key)
-			}
-		}
+		remove(d.users[7+i], sessions(7+i))
+	}
+	for i := range 3 {
+		remove(d.users[25+i], []string{d.sessions[30+2*i]}, d.sessions[31+2*i])
 	}
 	return out
+}
+
+// checkTimes looks at when PostgreSQL says that things were done: after began, and for each
+// account and session in the order of state.
+func (p *proof) checkTimes(ctx context.Context, state map[userAction]userAction, began time.Time, pg *PostgresRepository) error {
+	rows, err := pg.pool.Query(ctx, `SELECT owner_id, kind, media_type, tmdb_id, acted_at, clock_timestamp() FROM user_titles`)
+	if err != nil {
+		return err
+	}
+	stored := map[userAction]time.Time{}
+	var x userAction
+	var at, now time.Time
+	if _, err = pgx.ForEachRow(rows, []any{&x.ownerID, &x.kind, &x.mediaType, &x.tmdbID, &at, &now}, func() error {
+		stored[x] = at
+		return nil
+	}); err != nil {
+		return err
+	}
+	last, wrong := map[string]time.Time{}, []string{}
+	for _, a := range slices.SortedFunc(maps.Values(state), func(a, b userAction) int { return a.at.Compare(b.at) }) {
+		key := actionKey(a)
+		key.ownerType = "" // it is not stored
+		at, before := stored[key], last[a.ownerID]
+		if before.IsZero() {
+			before = began
+		}
+		if !at.After(before) || at.After(now) {
+			wrong = append(wrong, fmt.Sprintf("%v was done between %v and %v, and is stored with %v", key, before, now, at))
+		}
+		last[a.ownerID] = at
+	}
+	p.check("writing", "when people did it, in PostgreSQL", len(state), wrong)
+	return nil
 }
 
 // setTimes gives each action the time it has in state, in both databases.

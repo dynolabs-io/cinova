@@ -3,6 +3,7 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/rand"
@@ -30,7 +31,7 @@ type proofSize struct {
 	providers, awards, awarded    int // awarded: percent of the films
 	influences, reels             int
 	accounts, sessions, actions   int // actions: per account and per session
-	fans                          int // accounts and sessions whose favourite themes have different counts
+	fans                          int // accounts and sessions with favourite themes
 }
 
 var (
@@ -410,11 +411,14 @@ func generate(size proofSize, seed int64) *proofData {
 	}
 	d.addSearchTestTitles()
 
-	// Directors influence each other. One in five influencers is in no film
+	// Directors influence each other. One in five influencers is in no film, and neither is the one
+	// who influenced the most
 	pairs, crew := map[[2]string]bool{}, d.titles()
 	for len(pairs) < size.influences {
 		director, influencer := crew[g.Intn(len(crew))].directors[0].Name, "Nobody "+g.name(1, 1)
-		if g.percent(80) {
+		if len(pairs) < size.influences/4 {
+			influencer = "Nobody Else"
+		} else if g.percent(80) {
 			influencer = crew[g.skewed(len(crew))].directors[0].Name
 		}
 		if pair := [2]string{director, influencer}; director != influencer && !pairs[pair] {
@@ -535,58 +539,68 @@ func (d *proofData) addSearchTestTitles() {
 		Genres: []models.Genre{both}, Creators: []models.Person{person(11, "Mark Fergus", "")}})
 }
 
-// addActions lets every account and session rate, save and dismiss titles, each at another
-// minute.
-func (g *generator) addActions(d *proofData, size proofSize) {
-	all := d.titles()
-	byTheme := map[string][]int{}
+func (g *generator) action(ownerType, owner string, t proofTitle, kind string) userAction {
+	a := userAction{ownerType: ownerType, ownerID: owner, kind: kind, mediaType: t.mediaType, tmdbID: t.id}
+	if kind == "RATED" {
+		a.score = []float64{1, 1, 1, -1}[g.Intn(4)]
+	}
+	return a
+}
+
+// fans makes what somebody with favourite themes does: rate and save 11, 9, 7, 5 and 3 films of
+// five themes, so that their order is clear, and dismiss a dozen of the last one, which must not
+// make it the first.
+func (g *generator) fans(d *proofData) func(ownerType, owner string) []userAction {
+	all, byTheme := d.titles(), map[string][]int{}
 	for i, t := range all[:len(d.movies)] {
 		for _, x := range t.themes {
 			byTheme[x.Name] = append(byTheme[x.Name], i)
 		}
 	}
-	names := []string{} // of the themes with enough films for a fan
+	names := []string{}
 	for name, films := range byTheme {
-		if len(films) >= 12 {
+		if len(films) >= 15 {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
-
-	action := func(ownerType, owner string, t proofTitle, kind string) userAction {
-		a := userAction{ownerType: ownerType, ownerID: owner, kind: kind, mediaType: t.mediaType, tmdbID: t.id}
-		if kind == "RATED" {
-			a.score = []float64{1, 1, 1, -1}[g.Intn(4)]
+	return func(ownerType, owner string) (out []userAction) {
+		for !hasClearThemes(all, out) {
+			out = nil
+			seen := map[int]bool{}
+			do := func(list []int, films int, kinds ...string) {
+				for _, k := range g.Perm(len(list))[:films] {
+					if !seen[list[k]] {
+						seen[list[k]] = true
+						out = append(out, g.action(ownerType, owner, all[list[k]], kinds[g.Intn(len(kinds))]))
+					}
+				}
+			}
+			var last []int
+			for _, films := range []int{11, 9, 7, 5, 3} {
+				last = byTheme[names[g.Intn(len(names))]]
+				do(last, films, "RATED", "SAVED")
+			}
+			do(last, 15, "DISMISSED")
 		}
-		return a
+		return out
 	}
+}
+
+// addActions lets every account and session rate, save and dismiss titles, each at another
+// minute.
+func (g *generator) addActions(d *proofData, size proofSize) {
+	all, fan := d.titles(), g.fans(d)
 	kinds := []string{"RATED", "RATED", "RATED", "RATED", "SAVED", "SAVED", "SAVED", "DISMISSED", "DISMISSED"}
 	ordinary := func(ownerType, owner string) (out []userAction) {
 		seen := map[userAction]bool{}
 		for len(out) < size.actions {
-			a := action(ownerType, owner, all[g.Intn(len(all))], kinds[g.Intn(len(kinds))])
+			a := g.action(ownerType, owner, all[g.Intn(len(all))], kinds[g.Intn(len(kinds))])
 			key := a
 			key.score = 0
 			if !seen[key] {
 				seen[key] = true
 				out = append(out, a)
-			}
-		}
-		return out
-	}
-	// A fan rates and saves 11, 9, 7, 5 and 3 films of five themes
-	fan := func(ownerType, owner string) (out []userAction) {
-		for !hasClearThemes(all, out) {
-			out = nil
-			seen := map[int]bool{}
-			for _, films := range []int{11, 9, 7, 5, 3} {
-				list := byTheme[names[g.Intn(len(names))]]
-				for _, k := range g.Perm(len(list))[:films] {
-					if !seen[list[k]] {
-						seen[list[k]] = true
-						out = append(out, action(ownerType, owner, all[list[k]], kinds[g.Intn(7)]))
-					}
-				}
 			}
 		}
 		return out
@@ -788,7 +802,8 @@ func repeated[A any](n int, next func(i int) A) []A {
 type asker struct {
 	*rand.Rand
 	d            *proofData
-	n            int // titles, owners, awards and so on; all of them if there are fewer
+	n            int     // titles, owners, awards and so on; all of them if there are fewer
+	best         []int64 // the films with the highest scores
 	films, shows []proofTitle
 	film         map[int64]*models.Movie
 	show         map[int64]*models.TVShow
@@ -804,6 +819,9 @@ func newAsker(d *proofData, n int) *asker {
 	for i := range d.shows {
 		a.show[d.shows[i].TMDBID] = &d.shows[i]
 	}
+	best := slices.Clone(a.films)
+	slices.SortFunc(best, func(x, y proofTitle) int { return cmp.Compare(y.score, x.score) })
+	a.best = mapped(best[:40], func(t proofTitle) int64 { return t.id })
 	return a
 }
 
@@ -872,7 +890,7 @@ func (a *asker) search(t proofTitle, country string) (f SearchFilter) {
 func (a *asker) chat(t proofTitle, country string) (f ChatFilters) {
 	f.MinScore = t.score * a.Float64()
 	for range 1 + a.Intn(3) {
-		switch kind := a.Intn(8); {
+		switch kind := a.Intn(10); {
 		case kind == 0 && len(t.genres) > 0:
 			f.Genres = []string{one(a, t.genres).Name, "Western"}
 		case kind == 1 && len(t.themes) > 0:
@@ -892,6 +910,11 @@ func (a *asker) chat(t proofTitle, country string) (f ChatFilters) {
 			f.MaxYear = 2030
 			fmt.Sscan(t.released[:min(4, len(t.released))], &f.MaxYear)
 			f.MaxRuntime = t.runtime
+		case kind == 8 && len(t.released) > 4:
+			fmt.Sscan(t.released[:4], &f.MinYear)
+			f.MinYear -= a.Intn(3)
+		case kind == 9:
+			f.ExcludeIDs = slices.DeleteFunc(sampled(a.Rand, a.best, 20), func(id int64) bool { return id == t.id })
 		}
 	}
 	return f
@@ -1018,6 +1041,11 @@ func readingMethods(d *proofData, n int) []proofMethod {
 		Limit   int
 	}
 	recommend := func(o proofOwner) recommendation { return recommendation{o, a.country(), 20} }
+	toRecommend := mapped(sampled(a.Rand, liked, n), recommend)
+	for _, x := range toRecommend[:len(toRecommend)/5] { // more than the 300 titles have, so that the lowest score shows
+		x.Limit = 500
+		toRecommend = append(toRecommend, x)
+	}
 	type releases struct {
 		Country, Since, Until string
 		Limit                 int
@@ -1066,7 +1094,8 @@ func readingMethods(d *proofData, n int) []proofMethod {
 		return candidates{a.chat(one(a, a.films), country), country}
 	})
 	otherChats := []candidates{{ChatFilters{MinScore: 60}, "US"}, {ChatFilters{Providers: []string{"Disney+"}}, "US"}, {ChatFilters{Providers: []string{"+"}}, "US"},
-		{ChatFilters{Genres: []string{"drama"}}, "US"}, {ChatFilters{MaxYear: 1950}, "US"}}
+		{ChatFilters{Genres: []string{"drama"}}, "US"}, {ChatFilters{MaxYear: 1950}, "US"}, {ChatFilters{MinYear: 2015}, "US"},
+		{ChatFilters{MinYear: 1990, MaxYear: 1999}, "US"}, {ChatFilters{MinYear: 2000, Genres: []string{"Drama"}}, "US"}, {ChatFilters{ExcludeIDs: a.best}, "US"}}
 	for _, s := range hostile {
 		otherChats = append(otherChats, candidates{ChatFilters{Genres: []string{s}, Language: s}, "US"}, candidates{ChatFilters{Themes: []string{s}}, "US"},
 			candidates{ChatFilters{Moods: []string{s}}, "US"}, candidates{ChatFilters{Directors: []string{s}}, "US"}, candidates{ChatFilters{Actors: []string{s}}, "US"})
@@ -1136,12 +1165,17 @@ func readingMethods(d *proofData, n int) []proofMethod {
 	person := proofOf("GetPerson", 100, persons, []int{-1, 0, 1, 2, 3, 99999999},
 		func(ctx context.Context, r asksPerson, id int) (any, error) { return r.GetPerson(ctx, id) })
 	person.expected = func(answer any) any {
-		for _, x := range answer.(map[string]any)["filmography"].([]any) {
-			entry := x.(map[string]any)
-			if date := a.film[int64(entry["tmdb_id"].(float64))].ReleaseDate; date != "" {
-				entry["year"] = date[:4]
+		list := answer.(map[string]any)["filmography"].([]any)
+		released := func(entry any) string { return a.film[int64(entry.(map[string]any)["tmdb_id"].(float64))].ReleaseDate }
+		for _, x := range list {
+			if date := released(x); date != "" {
+				x.(map[string]any)["year"] = date[:4]
 			}
 		}
+		slices.SortFunc(list, func(x, y any) int {
+			one, other := x.(map[string]any), y.(map[string]any)
+			return cmp.Or(cmp.Compare(released(y), released(x)), compareFields(one["tmdb_id"], other["tmdb_id"]), compareFields(one["role"], other["role"]))
+		})
 		return answer
 	}
 	reels := proofOf("GetReels", 100, allReels, nil, func(ctx context.Context, r asksReels, p page) (any, error) {
@@ -1183,7 +1217,7 @@ func readingMethods(d *proofData, n int) []proofMethod {
 		proofOf("GetDiscoverMosaic with a filter", 80, mosaics, noMosaics, func(ctx context.Context, r asksMosaic, m mosaic) (any, error) {
 			return r.GetDiscoverMosaic(ctx, m.Country, m.DiscoverFilter, m.Limit, m.Offset)
 		}),
-		proofOf("GetRecommendations", 90, mapped(sampled(a.Rand, liked, n), recommend), mapped(idle, recommend),
+		proofOf("GetRecommendations", 90, toRecommend, mapped(idle, recommend),
 			func(ctx context.Context, r asksRecommendations, x recommendation) (any, error) {
 				return r.GetRecommendations(ctx, x.Owner.id, x.Owner.kind, x.Country, x.Limit)
 			}).inOrder("-cinova_score", "-popularity", "tmdb_id"),

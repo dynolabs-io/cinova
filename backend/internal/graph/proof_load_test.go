@@ -35,7 +35,7 @@ func loadProofPostgres(t *testing.T, r *PostgresRepository, d *proofData) {
 	_, err = r.pool.CopyFrom(ctx, pgx.Identifier{"scoring_profiles"},
 		[]string{"user_id", "preset", "audience", "critic", "award", "prestige", "commercial"}, pgx.CopyFromRows(profiles))
 	must(t, err)
-	_, err = r.pool.Exec(ctx, `ANALYZE`)
+	_, err = r.pool.Exec(ctx, `VACUUM (ANALYZE)`) // as after the real move
 	must(t, err)
 }
 
