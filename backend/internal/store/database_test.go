@@ -233,6 +233,26 @@ func TestRefreshTokenChain(t *testing.T) {
 	}
 }
 
+func TestFirstRequestsOfADeviceShareASession(t *testing.T) {
+	s, ctx := testStore(t)
+	deviceID, got := uuid.NewString(), make(chan string, 8)
+	for range cap(got) {
+		go func() {
+			id, err := s.ResumeSession(ctx, uuid.NewString(), deviceID)
+			if err != nil {
+				id = err.Error()
+			}
+			got <- id
+		}()
+	}
+	first := <-got
+	for range cap(got) - 1 {
+		if id := <-got; id != first || uuid.Validate(id) != nil {
+			t.Fatalf("two sessions for one device: %s and %s", first, id)
+		}
+	}
+}
+
 func TestMergeMovesChatAndDevices(t *testing.T) {
 	s, ctx := testStore(t)
 	deviceID, session, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
@@ -247,15 +267,15 @@ func TestMergeMovesChatAndDevices(t *testing.T) {
 	d.OwnerType = "Session"
 	must(t, s.SavePushDevice(ctx, d))
 
-	found, err := s.FindUnclaimedSessions(ctx, deviceID)
+	resumed, err := s.ResumeSession(ctx, uuid.NewString(), deviceID)
 	must(t, err)
-	if !reflect.DeepEqual(found, []string{session}) {
-		t.Fatalf("sessions of the device = %v", found)
+	if resumed != session {
+		t.Fatalf("resumed %s, want %s", resumed, session)
 	}
 	must(t, s.ClaimSessions(ctx, deviceID, user))
 	must(t, s.ClaimSessions(ctx, deviceID, newUser(t, s, ctx))) // too late
-	if found, _ := s.FindUnclaimedSessions(ctx, deviceID); len(found) != 0 {
-		t.Fatalf("still unclaimed: %v", found)
+	if resumed, _ := s.ResumeSession(ctx, uuid.NewString(), deviceID); resumed == session {
+		t.Fatal("an anonymous client continues a session that belongs to an account")
 	}
 	claimed, err := s.ClaimedSessions(ctx, user)
 	must(t, err)

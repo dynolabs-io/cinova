@@ -14,7 +14,7 @@ Signup and login also lost anonymous data. The app sends its device ID as `sessi
 
 ## Decision
 
-- `POST /auth/anonymous` returns the device's latest session that belongs to no account. It creates one only when there is none.
+- `POST /auth/anonymous` returns the device's latest session that belongs to no account. It creates one only when there is none. Requests of one device take turns, because the app sends two at its first start.
 - Signup and login first claim every such session of the device for the account, in Postgres. Then they merge them, Neo4j first, then Postgres. A merge that fails is retried at the next login and with every token renewal. The claim is needed for that, because the app forgets its device ID at sign-out. If a title was rated, saved or dismissed more than once, the latest wins.
 - The app stores the refresh token of signed-in users and renews with it. It falls back to an anonymous session only when the server rejects that token.
 - A refresh token stays valid until its replacement is used for the first time. Then it is revoked, together with any other replacement. The answer to a renewal can get lost on a phone, and revoking at once would sign the user out.

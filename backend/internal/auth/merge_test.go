@@ -26,8 +26,11 @@ func (f *fakeSessions) CreateAnonymousSession(_ context.Context, sessionUUID, de
 	return nil
 }
 
-func (f *fakeSessions) FindUnclaimedSessions(_ context.Context, clientID string) ([]string, error) {
-	return f.unmerged[clientID], nil
+func (f *fakeSessions) ResumeSession(ctx context.Context, newUUID, clientID string) (string, error) {
+	if s := f.unmerged[clientID]; len(s) > 0 {
+		return s[len(s)-1], nil
+	}
+	return newUUID, f.CreateAnonymousSession(ctx, newUUID, clientID)
 }
 
 func (f *fakeSessions) ClaimSessions(_ context.Context, clientID, _ string) error {

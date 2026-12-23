@@ -59,6 +59,7 @@ Fixed on 2026-12-23, in PR #114:
 - Reels showed debug overlays to users: a version label and a red state label.
 - Renewing a sign-in within a second of the last token failed with a 500, after the old token was already revoked. Found by running the real API.
 - Found by an independent review of the pull request, all in sign-in, notifications and the home feed: a short database fault or a lost answer signed users out; a reinstalled iOS app kept acting as the last account; a renewal that ended after sign-out brought the account back; every watched film was announced again after a pause of 14 days; alerts were lost while the Apple push key is missing, or reached the next person on the phone; signing in replaced newer ratings with older ones; the watchlist did not refresh; one failed row emptied the home feed.
+- Found by walking through the app on a simulator: at its first start the app got two anonymous sessions, so early ratings seemed to vanish after 15 minutes. A film without a wide picture left the top of Home black.
 - The Maestro tab walk never left Home. iOS names the buttons "Reels, tab, 2 of 7", so the taps did not match and, being optional, were skipped.
 
 ## Recent session activity (2026-05-21)

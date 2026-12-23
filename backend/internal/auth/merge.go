@@ -15,7 +15,7 @@ type GraphMerger interface {
 // sessionStore is the part of the Postgres store that anonymous sessions need.
 type sessionStore interface {
 	CreateAnonymousSession(ctx context.Context, sessionUUID, deviceID string) error
-	FindUnclaimedSessions(ctx context.Context, clientID string) ([]string, error)
+	ResumeSession(ctx context.Context, newUUID, clientID string) (string, error)
 	ClaimSessions(ctx context.Context, clientID, userID string) error
 	ClaimedSessions(ctx context.Context, userID string) ([]string, error)
 	MergeAnonymousSessions(ctx context.Context, sessionUUIDs []string, userID string) error
@@ -24,18 +24,12 @@ type sessionStore interface {
 // anonymousSessionFor returns the device's latest session that belongs to no account, or creates one.
 // Device IDs that are not UUIDs are shared placeholders, so they always get a new session.
 func anonymousSessionFor(ctx context.Context, pg sessionStore, deviceID string) (string, error) {
-	if _, err := uuid.Parse(deviceID); err == nil {
-		sessions, err := pg.FindUnclaimedSessions(ctx, deviceID)
-		if err != nil {
-			return "", fmt.Errorf("find sessions: %w", err)
-		}
-		if len(sessions) > 0 {
-			return sessions[len(sessions)-1], nil
-		}
-	}
 	sessionUUID := uuid.New().String()
+	if _, err := uuid.Parse(deviceID); err == nil {
+		return pg.ResumeSession(ctx, sessionUUID, deviceID)
+	}
 	if err := pg.CreateAnonymousSession(ctx, sessionUUID, deviceID); err != nil {
-		return "", fmt.Errorf("create session: %w", err)
+		return "", err
 	}
 	return sessionUUID, nil
 }

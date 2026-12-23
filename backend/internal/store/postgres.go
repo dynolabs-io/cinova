@@ -301,20 +301,32 @@ func (s *PostgresStore) MergeAnonymousSessions(ctx context.Context, sessionUUIDs
 	return err
 }
 
-// FindUnclaimedSessions returns the UUIDs of anonymous sessions that belong to a
-// client and to no account yet, oldest first. The app identifies itself by
-// the device ID it sent to /auth/anonymous, and gets a new session UUID each
-// time its token is renewed, so one device can have several.
-func (s *PostgresStore) FindUnclaimedSessions(ctx context.Context, clientID string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT uuid FROM anonymous_sessions
-		WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL AND user_id IS NULL
-		ORDER BY created_at
-	`, clientID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+// ResumeSession returns the latest session of a client that belongs to no account. If
+// there is none, it creates one with the given UUID. The app asks twice at the same
+// moment when it starts for the first time, and must get the same session both times,
+// so requests of one client take turns.
+//
+// The app identifies itself by the device ID it sends to /auth/anonymous. Older versions
+// got a new session with each token renewal, so one device can have several.
+func (s *PostgresStore) ResumeSession(ctx context.Context, newUUID, clientID string) (string, error) {
+	var id string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, clientID); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `
+			SELECT uuid FROM anonymous_sessions
+			WHERE (uuid = $1 OR device_id = $1) AND merged_at IS NULL AND user_id IS NULL
+			ORDER BY created_at DESC LIMIT 1
+		`, clientID).Scan(&id)
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		id = newUUID
+		_, err = tx.Exec(ctx, `INSERT INTO anonymous_sessions (uuid, device_id) VALUES ($1, $2)`, newUUID, clientID)
+		return err
+	})
+	return id, err
 }
 
 // ClaimSessions assigns a client's unclaimed sessions to an account. They still
