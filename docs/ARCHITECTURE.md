@@ -9,7 +9,7 @@
 Cinova is a mobile-first AI-powered movie and TV discovery app. The product surfaces:
 
 - **CinovaScore** — a Bayesian-weighted rating blended with graph prestige signals, scored 0–100.
-- **Natural-language search** — ask "a slow-burn thriller set in Scandinavia" and get results via Axon (Claude) NL-to-Cypher translation.
+- **Natural-language search** — ask "a slow-burn thriller set in Scandinavia" and get results. Axon (Claude) turns the request into a filter: genres, topics, people, years and so on.
 - **Influence Graph** — a Neo4j knowledge graph mapping director influences sourced from Wikidata, connecting Kubrick to his descendants, Kurosawa to his.
 - **AI Enrichment** — themes, moods, and discovery tags extracted by Claude (via Axon) from plot summaries.
 - **Streaming Availability** — real-time watch-provider data with deep links to apps and JustWatch fallback.
@@ -50,7 +50,7 @@ cinova/
 │   │   ├── langfuse/               # Langfuse tracing for LLM calls
 │   │   ├── models/                 # Shared domain types
 │   │   ├── scoring/                # CinovaScore computation
-│   │   ├── search/                 # NL search → Cypher translation
+│   │   ├── search/                 # NL search → checked filter
 │   │   ├── store/                  # PostgreSQL + Valkey stores
 │   │   ├── streaming/              # Watch-provider data + deep links
 │   │   ├── tmdb/                   # TMDB API client
@@ -109,7 +109,7 @@ cinova/
 └──────────────────────────────────────────────────────────┘
            ▲
            │  Axon (Claude)
-           │  NL → Cypher translation
+           │  request → search filter
            │  Theme/Mood extraction
            ▼
 ┌──────────────────────────────────────────────────────────┐
