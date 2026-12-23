@@ -24,7 +24,7 @@ import { useRouter, Link } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
 import { login } from '../../services/api';
-import { saveToken, getSessionId } from '../../services/session';
+import { saveUserTokens, getSessionId } from '../../services/session';
 import { useAppStore } from '../../store/useAppStore';
 
 export default function LoginScreen() {
@@ -52,7 +52,7 @@ export default function LoginScreen() {
       const response = await login(email.trim().toLowerCase(), password, sessionId ?? '');
 
       // Persist token securely
-      await saveToken(response.access_token);
+      await saveUserTokens(response);
 
       // Update store
       setUser({ id: response.user_id, email: email.trim().toLowerCase(), country: 'US', isPremium: false, createdAt: '', stats: { saved: 0, rated: 0, dismissed: 0 } });

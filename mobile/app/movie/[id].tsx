@@ -1,11 +1,11 @@
 /**
  * Movie detail screen
  *
- * Full-screen hero backdrop → gradient → scrollable content
- * Floating action bar: Save · Rate · Dismiss
- * Sections: title, metadata, CinovaScore, genres, themes, streaming,
- *           synopsis, cast, similar movies
- * Trailer plays fullscreen via expo-av
+ * Inline trailer pinned on top (landscape = full screen), or a static backdrop
+ * hero when there is no playable trailer → scrollable content
+ * Action bar: Save · Rate · Share · Dismiss
+ * Sections: title, metadata, scores, genres, themes, streaming,
+ *           synopsis, awards, cast, similar movies
  */
 
 import React, { useState, useCallback } from 'react';
@@ -16,21 +16,22 @@ import {
   TouchableOpacity,
   Pressable,
   StyleSheet,
-  Dimensions,
   FlatList,
   ActivityIndicator,
   Alert,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import CinovaScore from '../../components/ui/CinovaScore';
 import MovieCard from '../../components/ui/MovieCard';
 import StreamingBadge from '../../components/ui/StreamingBadge';
-import TrailerPlayer from '../../components/ui/TrailerPlayer';
+import InlineTrailer from '../../components/ui/InlineTrailer';
+import RatingSheet from '../../components/ui/RatingSheet';
 import { getMovie, saveTitle, rateTitle, dismissTitle, getRecommendations } from '../../services/api';
 import { shareMovie } from '../../services/sharing';
 import { useAppStore } from '../../store/useAppStore';
@@ -40,11 +41,11 @@ import {
   Spacing,
   Radius,
   Shadows,
+  Layout,
 } from '../../constants/theme';
-import type { Award, CastMember, Movie, WatchProvider } from '../../types';
+import type { Award, CastMember, ChatContext, Movie, WatchProvider } from '../../types';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-const HERO_HEIGHT = SCREEN_HEIGHT * 0.55;
+const HERO_HEIGHT = 0.35; // share of the window height
 const TMDB_IMAGE = 'https://image.tmdb.org/t/p';
 
 function backdropUri(path: string | null): string {
@@ -66,12 +67,15 @@ export default function MovieDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const country = useAppStore((s) => s.country);
+  const setChatContext = useAppStore((s) => s.setChatContext);
 
   const [isSaved, setIsSaved] = useState(false);
   const [userRating, setUserRating] = useState<number | null>(null);
+  const [isRating, setIsRating] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
-  const [showTrailer, setShowTrailer] = useState(false);
+  const [trailerFailed, setTrailerFailed] = useState(false);
 
   const { data: movie, isLoading, isError, refetch } = useQuery({
     queryKey: ['movie', id, country],
@@ -84,6 +88,23 @@ export default function MovieDetailScreen() {
     queryFn: () => getRecommendations(country),
     enabled: !!movie,
   });
+
+  // Tell the AI assistant which movie is on screen
+  const tmdbId = movie?.tmdbId;
+  const title = movie?.title;
+  useFocusEffect(
+    useCallback(() => {
+      if (tmdbId == null || title == null) return;
+      const context: ChatContext = { source: 'movie', tmdbId, title };
+      setChatContext(context);
+      return () => {
+        // A movie opened on top of this one may have set its own context already
+        if (useAppStore.getState().chatContext === context) setChatContext(null);
+      };
+    }, [tmdbId, title, setChatContext])
+  );
+
+  const handleTrailerError = useCallback(() => setTrailerFailed(true), []);
 
   const saveMutation = useMutation({
     mutationFn: () => saveTitle(movie!.tmdbId),
@@ -99,24 +120,15 @@ export default function MovieDetailScreen() {
     },
   });
 
-  const handleRate = useCallback(() => {
-    if (!movie) return;
-    Alert.alert(
-      'Rate this movie',
-      'How would you rate it?',
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => ({
-        text: `${score}/10`,
-        onPress: async () => {
-          try {
-            await rateTitle(movie.tmdbId, score);
-            setUserRating(score);
-          } catch {
-            Alert.alert('Error', 'Could not save rating.');
-          }
-        },
-      }))
-    );
-  }, [movie]);
+  const submitRating = async (score: number) => {
+    setIsRating(false);
+    try {
+      await rateTitle(movie!.tmdbId, score);
+      setUserRating(score);
+    } catch {
+      Alert.alert('Error', 'Could not save rating.');
+    }
+  };
 
   if (isLoading) {
     return (
@@ -146,52 +158,47 @@ export default function MovieDetailScreen() {
   const themeTags = movie.themes ?? [];
   const moodTags = movie.moods ?? [];
 
-  const trailerKey = movie.trailer?.key ?? movie.trailerYoutubeKey ?? null;
-  const hasTrailer = !!trailerKey;
+  const externalScores: string[] = [];
+  if (movie.imdbScore != null) externalScores.push(`IMDb ${movie.imdbScore.toFixed(1)}`);
+  if (movie.rtScore != null) externalScores.push(`RT ${Math.round(movie.rtScore)}%`);
+  if (movie.metacriticScore != null) externalScores.push(`MC ${Math.round(movie.metacriticScore)}`);
+
+  const trailerKey = trailerFailed ? null : (movie.trailer?.key ?? movie.trailerYoutubeKey ?? null);
+  const isTrailerFullScreen = !!trailerKey && windowWidth > windowHeight;
 
   return (
     <View style={styles.container}>
-      {/* Full-screen trailer modal */}
-      {showTrailer && trailerKey && (
-        <TrailerPlayer
+      {/* Outside the ScrollView: stays pinned, and covers the screen in landscape */}
+      {trailerKey ? (
+        <InlineTrailer
           youtubeKey={trailerKey}
           title={movie.title}
-          primaryProvider={movie.providers?.[0] ?? null}
-          tmdbId={movie.tmdbId}
-          onClose={() => setShowTrailer(false)}
+          backdropUri={backdropUri(movie.backdropPath)}
+          primaryProvider={movie.providers[0] ?? null}
+          onError={handleTrailerError}
         />
-      )}
+      ) : null}
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + Layout.chatButtonClearance }}
       >
-        {/* Hero — backdrop image */}
-        <View style={[styles.hero, { height: HERO_HEIGHT }]}>
-          <Image
-            source={{ uri: backdropUri(movie.backdropPath) }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            transition={300}
-          />
-          <LinearGradient
-            colors={['transparent', 'rgba(0,0,0,0.3)', Colors.background]}
-            locations={[0, 0.55, 1]}
-            style={StyleSheet.absoluteFill}
-          />
-          {hasTrailer && (
-            <TouchableOpacity
-              style={styles.trailerBtn}
-              onPress={() => setShowTrailer(true)}
-              activeOpacity={0.85}
-            >
-              <View style={styles.trailerPlay}>
-                <Text style={styles.trailerPlayIcon}>▶</Text>
-              </View>
-              <Text style={styles.trailerLabel}>Watch Trailer</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        {/* Hero — backdrop image, when there is no trailer to play */}
+        {!trailerKey && (
+          <View style={{ height: windowHeight * HERO_HEIGHT }}>
+            <Image
+              source={{ uri: backdropUri(movie.backdropPath) }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              transition={300}
+            />
+            <LinearGradient
+              colors={['transparent', 'rgba(0,0,0,0.3)', Colors.background]}
+              locations={[0, 0.55, 1]}
+              style={StyleSheet.absoluteFill}
+            />
+          </View>
+        )}
 
         {/* Back button — positioned absolutely over hero */}
         <View
@@ -211,7 +218,7 @@ export default function MovieDetailScreen() {
             icon="★"
             label={userRating ? `${userRating}/10` : 'Rate'}
             active={userRating != null}
-            onPress={handleRate}
+            onPress={() => setIsRating(true)}
           />
           <ActionBtn
             icon="↑"
@@ -253,15 +260,28 @@ export default function MovieDetailScreen() {
             )}
           </View>
 
-          {/* CinovaScore */}
-          {movie.cinovaScore != null && (
+          {/* CinovaScore and third-party scores */}
+          {(movie.cinovaScore != null || externalScores.length > 0) && (
             <View style={styles.scoreSection}>
-              <CinovaScore score={movie.cinovaScore} size="lg" />
+              {movie.cinovaScore != null && (
+                <CinovaScore score={movie.cinovaScore} size="lg" />
+              )}
               <View style={styles.scoreLabels}>
-                <Text style={styles.scoreLabelTitle}>Cinova Score</Text>
-                <Text style={styles.scoreLabelSubtitle}>
-                  Based on quality, availability & relevance
-                </Text>
+                {movie.cinovaScore != null && (
+                  <>
+                    <Text style={styles.scoreLabelTitle}>Cinova Score</Text>
+                    <Text style={styles.scoreLabelSubtitle}>
+                      Based on quality, availability & relevance
+                    </Text>
+                  </>
+                )}
+                {externalScores.length > 0 && (
+                  <View style={styles.externalScores}>
+                    {externalScores.map((label) => (
+                      <MetaPill key={label} label={label} />
+                    ))}
+                  </View>
+                )}
               </View>
             </View>
           )}
@@ -305,6 +325,7 @@ export default function MovieDetailScreen() {
                     <StreamingBadge
                       key={`${p.providerId}-${i}`}
                       provider={p}
+                      title={movie.title}
                       variant="full"
                     />
                   ))}
@@ -370,16 +391,26 @@ export default function MovieDetailScreen() {
         </View>
       </ScrollView>
 
-      {/* Back button — absolute, overlays hero */}
-      <TouchableOpacity
-        style={[styles.backBtn, { top: insets.top + 10 }]}
-        onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
-        activeOpacity={0.85}
-      >
-        <BlurView intensity={60} tint="dark" style={styles.backBlur}>
-          <Text style={styles.backIcon}>‹</Text>
-        </BlurView>
-      </TouchableOpacity>
+      <RatingSheet
+        visible={isRating}
+        title={movie.title}
+        current={userRating}
+        onRate={submitRating}
+        onClose={() => setIsRating(false)}
+      />
+
+      {/* Back button — absolute, overlays hero. Full screen has its own close button. */}
+      {!isTrailerFullScreen && (
+        <TouchableOpacity
+          style={[styles.backBtn, { top: insets.top + 10 }]}
+          onPress={() => router.canGoBack() ? router.back() : router.replace('/(tabs)')}
+          activeOpacity={0.85}
+        >
+          <BlurView intensity={60} tint="dark" style={styles.backBlur}>
+            <Text style={styles.backIcon}>‹</Text>
+          </BlurView>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -424,9 +455,16 @@ function AwardSection({ awards }: { awards: Award[] }) {
 }
 
 function AwardRow({ award, isWin }: { award: Award; isWin: boolean }) {
+  const router = useRouter();
+  const { wikidataId } = award;
   const label = [award.awardName, award.category].filter(Boolean).join(' — ');
   return (
-    <View style={awardStyles.row}>
+    <TouchableOpacity
+      style={awardStyles.row}
+      onPress={() => router.push(`/award/${wikidataId}`)}
+      disabled={!wikidataId}
+      activeOpacity={0.6}
+    >
       <Text style={awardStyles.icon}>{isWin ? '🏆' : '🎖️'}</Text>
       <View style={awardStyles.info}>
         <Text style={awardStyles.name} numberOfLines={2}>{label}</Text>
@@ -434,7 +472,8 @@ function AwardRow({ award, isWin }: { award: Award; isWin: boolean }) {
           <Text style={awardStyles.year}>{award.year}</Text>
         ) : null}
       </View>
-    </View>
+      {wikidataId ? <Text style={awardStyles.chevron}>›</Text> : null}
+    </TouchableOpacity>
   );
 }
 
@@ -564,41 +603,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  hero: {
-    width: SCREEN_WIDTH,
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    paddingBottom: Spacing[8],
-  },
-  trailerBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing[2],
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    borderRadius: Radius.full,
-    paddingHorizontal: Spacing[5],
-    paddingVertical: Spacing[3],
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.4)',
-  },
-  trailerPlay: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: Colors.primary,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  trailerPlayIcon: {
-    color: '#fff',
-    fontSize: 10,
-    marginLeft: 2,
-  },
-  trailerLabel: {
-    color: Colors.textPrimary,
-    fontSize: Typography.sm,
-    fontWeight: Typography.semibold,
-  },
   backBtnContainer: {
     position: 'absolute',
     left: 0,
@@ -673,6 +677,12 @@ const styles = StyleSheet.create({
   scoreLabelSubtitle: {
     color: Colors.textSecondary,
     fontSize: Typography.xs,
+  },
+  externalScores: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing[2],
+    marginTop: Spacing[1],
   },
   section: {
     gap: Spacing[3],
@@ -795,6 +805,11 @@ const awardStyles = StyleSheet.create({
   year: {
     color: Colors.textMuted,
     fontSize: Typography.xs,
+  },
+  chevron: {
+    alignSelf: 'center',
+    color: Colors.textMuted,
+    fontSize: Typography.xl,
   },
 });
 

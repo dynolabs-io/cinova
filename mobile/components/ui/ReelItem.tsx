@@ -14,18 +14,17 @@ import {
   StyleSheet,
   Dimensions,
   TouchableOpacity,
-  Linking,
-  Platform,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { WebView } from 'react-native-webview';
 import { useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import CinovaScore from './CinovaScore';
 import StreamingBadge from './StreamingBadge';
-import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
-import { getProviderById } from '../../constants/providers';
+import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
+import { openProvider } from '../../services/deeplinks';
 import { hapticSuccess, hapticMedium } from '../../services/haptics';
-import type { Movie, WatchProvider } from '../../types';
+import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const EMBED_BASE = 'https://api.cinova.openova.io/api/v1/embed';
@@ -46,19 +45,6 @@ function getVideoKey(movie: Movie): string | null {
   return k && k !== 'NOT_FOUND' ? k : null;
 }
 
-async function watchOnProvider(provider: WatchProvider, movieId: number): Promise<void> {
-  const known = getProviderById(provider.providerId);
-  if (known) {
-    const deepLink = known.buildDeepLink(movieId);
-    const canOpen = await Linking.canOpenURL(deepLink);
-    if (canOpen) { await Linking.openURL(deepLink); return; }
-    const store = Platform.OS === 'ios' ? known.storeUrl.ios : known.storeUrl.android;
-    await Linking.openURL(store);
-    return;
-  }
-  if (provider.link) await Linking.openURL(provider.link);
-}
-
 export default React.memo(function ReelItem({
   movie,
   isActive = false,
@@ -70,6 +56,9 @@ export default React.memo(function ReelItem({
   userRating,
 }: ReelItemProps) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  // Each reel is as tall as the screen, so its bottom edge is behind the tab bar
+  const chromeHeight = Layout.tabBarHeight + insets.bottom;
   const webViewRef = useRef<WebView>(null);
   const readyRef = useRef(false);
   const [debugState, setDebugState] = useState('INIT');
@@ -83,8 +72,8 @@ export default React.memo(function ReelItem({
   }, [movie.id, router]);
 
   const handleWatch = useCallback(async () => {
-    if (primaryProvider) await watchOnProvider(primaryProvider, movie.tmdbId);
-  }, [primaryProvider, movie.tmdbId]);
+    if (primaryProvider) await openProvider(primaryProvider, movie.title);
+  }, [primaryProvider, movie.title]);
 
   // Play/pause + mute/unmute when isActive changes
   useEffect(() => {
@@ -171,15 +160,27 @@ export default React.memo(function ReelItem({
         style={StyleSheet.absoluteFill}
       />
 
-      {/* CinovaScore top-right */}
-      {movie.cinovaScore != null && (
-        <View style={styles.scoreContainer}>
-          <CinovaScore score={movie.cinovaScore} size="md" />
-        </View>
-      )}
+      {/* CinovaScore + detail link, top-right */}
+      <View style={styles.topRight} pointerEvents="box-none">
+        {movie.cinovaScore != null && (
+          <View style={styles.scoreContainer}>
+            <CinovaScore score={movie.cinovaScore} size="md" />
+          </View>
+        )}
+        <TouchableOpacity
+          onPress={handleTap}
+          activeOpacity={0.75}
+          style={styles.infoPill}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="button"
+          accessibilityLabel={`More info about ${movie.title}`}
+        >
+          <Text style={styles.infoPillText}>ⓘ More info</Text>
+        </TouchableOpacity>
+      </View>
 
       {/* Right-side action column */}
-      <View style={styles.actionColumn}>
+      <View style={[styles.actionColumn, { bottom: chromeHeight + Layout.chatButtonClearance }]}>
         <ActionButton
           label={isSaved ? '✓' : '+'}
           sublabel="Save"
@@ -203,15 +204,17 @@ export default React.memo(function ReelItem({
       </View>
 
       {/* Bottom content */}
-      <View style={styles.bottomContent} pointerEvents="box-none">
+      <View style={[styles.bottomContent, { paddingBottom: chromeHeight + Spacing[4] }]} pointerEvents="box-none">
         {movie.providers.length > 0 && (
           <View style={styles.providerRow}>
             {movie.providers.slice(0, 4).map((p, i) => (
-              <StreamingBadge key={`${p.providerId}-${i}`} provider={p} variant="icon" size={32} />
+              <StreamingBadge key={`${p.providerId}-${i}`} provider={p} title={movie.title} variant="icon" size={44} />
             ))}
           </View>
         )}
-        <Text style={styles.title} numberOfLines={2}>{movie.title}</Text>
+        <TouchableOpacity onPress={handleTap} activeOpacity={0.75}>
+          <Text style={styles.title} numberOfLines={2}>{movie.title}</Text>
+        </TouchableOpacity>
         <Text style={styles.meta}>
           {[movie.year, genreLabel, runtimeLabel].filter(Boolean).join(' · ')}
         </Text>
@@ -261,10 +264,27 @@ const styles = StyleSheet.create({
     left: 0, right: 0, bottom: 0,
     height: SCREEN_HEIGHT * 0.7,
   },
-  scoreContainer: {
+  topRight: {
     position: 'absolute',
     top: 60,
     right: Spacing[4],
+    alignItems: 'flex-end',
+    gap: Spacing[2],
+  },
+  infoPill: {
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.3)',
+    paddingHorizontal: Spacing[3],
+    paddingVertical: Spacing[1.5],
+  },
+  infoPillText: {
+    color: Colors.textPrimary,
+    fontSize: Typography.xs,
+    fontWeight: Typography.semibold,
+  },
+  scoreContainer: {
     backgroundColor: 'rgba(0,0,0,0.6)',
     borderRadius: Radius.full,
     padding: Spacing[1.5],
@@ -272,7 +292,6 @@ const styles = StyleSheet.create({
   actionColumn: {
     position: 'absolute',
     right: Spacing[3],
-    bottom: 180,
     alignItems: 'center',
     gap: Spacing[5],
   },
@@ -304,7 +323,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 72,
     paddingHorizontal: Spacing[4],
-    paddingBottom: Spacing[10],
   },
   providerRow: {
     flexDirection: 'row',

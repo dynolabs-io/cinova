@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { User } from '../types';
+import type { ChatContext, User } from '../types';
 
 interface AppState {
   // Auth
@@ -24,6 +24,9 @@ interface AppState {
   reelsInitialKey: string | null;
   reelsActiveKey: string | null;
   reelsPlaying: boolean;
+
+  // Title on screen, pre-fills the AI assistant (non-persisted)
+  chatContext: ChatContext | null;
 }
 
 interface AppActions {
@@ -36,6 +39,7 @@ interface AppActions {
   setReelsInitialKey: (key: string | null) => void;
   setReelsActiveKey: (key: string | null) => void;
   setReelsPlaying: (playing: boolean) => void;
+  setChatContext: (context: ChatContext | null) => void;
 }
 
 const initialState: AppState = {
@@ -48,6 +52,7 @@ const initialState: AppState = {
   reelsInitialKey: null,
   reelsActiveKey: null,
   reelsPlaying: false,
+  chatContext: null,
 };
 
 export const useAppStore = create<AppState & AppActions>()(
@@ -79,6 +84,7 @@ export const useAppStore = create<AppState & AppActions>()(
       setReelsInitialKey: (key) => set({ reelsInitialKey: key }),
       setReelsActiveKey: (key) => set({ reelsActiveKey: key }),
       setReelsPlaying: (playing) => set({ reelsPlaying: playing }),
+      setChatContext: (chatContext) => set({ chatContext }),
     }),
     {
       name: 'cinova-app-store',

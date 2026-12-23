@@ -1,31 +1,25 @@
 /**
  * StreamingBadge — Tappable streaming provider badge
  *
- * Shows the provider logo. On tap, attempts the provider's deep link
- * and falls back to the appropriate app store URL.
+ * Shows the provider logo, or its name on the brand colour when there is no
+ * logo. On tap, opens the provider's app (see services/deeplinks).
  */
 
-import React, { useCallback } from 'react';
-import {
-  TouchableOpacity,
-  Text,
-  View,
-  StyleSheet,
-  Platform,
-  Linking,
-} from 'react-native';
+import React, { useCallback, useState } from 'react';
+import { TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
-import {
-  getProviderById,
-  PROVIDER_LOGOS,
-  StreamingProvider,
-} from '../../constants/providers';
+import { getProviderById } from '../../constants/providers';
+import { openProvider } from '../../services/deeplinks';
 import { Colors, Radius, Spacing, Typography } from '../../constants/theme';
 import type { WatchProvider } from '../../types';
+
+const LOGO_BASE = 'https://image.tmdb.org/t/p/w92';
 
 interface StreamingBadgeProps {
   /** TMDB watch provider object from API */
   provider: WatchProvider;
+  /** Film title, for the search fallback when the provider has no known app */
+  title: string;
   /** 'icon' — logo only (for cards), 'full' — logo + name (for detail page) */
   variant?: 'icon' | 'full';
   /** Override size in pixels (icon variant) */
@@ -33,48 +27,26 @@ interface StreamingBadgeProps {
   onPress?: (provider: WatchProvider) => void;
 }
 
-async function openProvider(
-  knownProvider: StreamingProvider | undefined,
-  fallbackLink: string,
-  tmdbId: number
-): Promise<void> {
-  if (knownProvider) {
-    const deepLink = knownProvider.buildDeepLink(tmdbId);
-    const canOpen = await Linking.canOpenURL(deepLink);
-    if (canOpen) {
-      await Linking.openURL(deepLink);
-      return;
-    }
-    // Fall back to app store
-    const storeUrl =
-      Platform.OS === 'ios'
-        ? knownProvider.storeUrl.ios
-        : knownProvider.storeUrl.android;
-    await Linking.openURL(storeUrl);
-    return;
-  }
-
-  // Unknown provider — use JustWatch link from API
-  if (fallbackLink) {
-    await Linking.openURL(fallbackLink);
-  }
+/** Black or white, whichever reads better on a #RRGGBB brand colour. */
+function labelColorOn(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? Colors.textInverse : Colors.textPrimary;
 }
 
 export default function StreamingBadge({
   provider,
+  title,
   variant = 'icon',
   size = 36,
   onPress,
 }: StreamingBadgeProps) {
   const known = getProviderById(provider.providerId);
-  // Prefer TMDB logo path (always available and resolves correctly).
-  // Fall back to assets.cinova.app CDN only if TMDB path is absent.
-  const logoUri = provider.logoPath
-    ? `https://image.tmdb.org/t/p/w92${provider.logoPath}`
-    : known
-    ? PROVIDER_LOGOS[known.logoKey]
-    : PROVIDER_LOGOS.unknown;
+  const name = known?.name ?? provider.providerName;
+  const [failedLogo, setFailedLogo] = useState<string | null>(null);
+  // Some providers have no logo in the catalogue: those show their name instead
+  const logoPath = provider.logoPath && provider.logoPath !== failedLogo ? provider.logoPath : null;
 
+  const brandColor = known?.color ?? Colors.elevated;
   const borderColor = known?.color ?? Colors.border;
 
   const handlePress = useCallback(async () => {
@@ -82,8 +54,8 @@ export default function StreamingBadge({
       onPress(provider);
       return;
     }
-    await openProvider(known, provider.link, provider.providerId);
-  }, [known, onPress, provider]);
+    await openProvider(provider, title);
+  }, [onPress, provider, title]);
 
   if (variant === 'full') {
     return (
@@ -92,14 +64,17 @@ export default function StreamingBadge({
         activeOpacity={0.75}
         style={[styles.fullBadge, { borderColor }]}
       >
-        <Image
-          source={{ uri: logoUri }}
-          style={styles.fullLogo}
-          contentFit="contain"
-          transition={150}
-        />
+        {logoPath && (
+          <Image
+            source={{ uri: `${LOGO_BASE}${logoPath}` }}
+            style={styles.fullLogo}
+            contentFit="contain"
+            transition={150}
+            onError={() => setFailedLogo(logoPath)}
+          />
+        )}
         <Text style={styles.fullName} numberOfLines={1}>
-          {known?.name ?? provider.providerName}
+          {name}
         </Text>
       </TouchableOpacity>
     );
@@ -117,14 +92,30 @@ export default function StreamingBadge({
           borderRadius: size * 0.2,
           borderColor,
         },
+        !logoPath && { backgroundColor: brandColor },
       ]}
+      accessibilityRole="button"
+      accessibilityLabel={`Watch on ${name}`}
     >
-      <Image
-        source={{ uri: logoUri }}
-        style={{ width: size - 8, height: size - 8 }}
-        contentFit="contain"
-        transition={150}
-      />
+      {logoPath ? (
+        <Image
+          source={{ uri: `${LOGO_BASE}${logoPath}` }}
+          style={{ width: size - 8, height: size - 8 }}
+          contentFit="contain"
+          transition={150}
+          onError={() => setFailedLogo(logoPath)}
+        />
+      ) : (
+        <Text
+          style={[styles.iconLabel, { color: labelColorOn(brandColor) }]}
+          numberOfLines={size >= 40 ? 2 : 1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.6}
+        >
+          {/* Small badges on cards only have room for an initial */}
+          {size >= 40 ? name.toUpperCase() : name.charAt(0).toUpperCase()}
+        </Text>
+      )}
     </TouchableOpacity>
   );
 }
@@ -136,6 +127,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
+  },
+  iconLabel: {
+    fontSize: Typography.xs,
+    fontWeight: Typography.extrabold,
+    textAlign: 'center',
+    paddingHorizontal: 2,
   },
   fullBadge: {
     flexDirection: 'row',

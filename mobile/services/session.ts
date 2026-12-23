@@ -19,6 +19,7 @@ async function fetchAnonymousToken(deviceId: string): Promise<string> {
 
 const KEY_SESSION_ID = 'cinova_session_id';
 const KEY_JWT = 'cinova_jwt';
+const KEY_REFRESH = 'cinova_refresh_token';
 
 // ── Web localStorage fallback ─────────────────────────────────────────────────
 
@@ -60,6 +61,15 @@ function uuidv4(): string {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
+/** Returns the UUID session ID, creating it on first use and after sign-out. */
+export async function ensureSessionId(): Promise<string> {
+  const existing = await storeGet(KEY_SESSION_ID);
+  if (existing) return existing;
+  const sessionId = uuidv4();
+  await storeSet(KEY_SESSION_ID, sessionId);
+  return sessionId;
+}
+
 /**
  * Initialise session on first launch:
  *   1. Generate UUID and persist to SecureStore / localStorage
@@ -70,13 +80,7 @@ function uuidv4(): string {
  * existing session ID.
  */
 export async function initSession(): Promise<string> {
-  let sessionId = await storeGet(KEY_SESSION_ID);
-
-  if (!sessionId) {
-    sessionId = uuidv4();
-    await storeSet(KEY_SESSION_ID, sessionId);
-  }
-
+  const sessionId = await ensureSessionId();
   const existingToken = await storeGet(KEY_JWT);
 
   if (!existingToken) {
@@ -101,14 +105,27 @@ export async function getToken(): Promise<string | null> {
   return storeGet(KEY_JWT);
 }
 
-/** Persist a new JWT (called after login / signup / token refresh). */
+/** Persist a new anonymous JWT. */
 export async function saveToken(token: string): Promise<void> {
   await storeSet(KEY_JWT, token);
 }
 
-/** Remove JWT only (keeps session UUID). Called on 401 refresh failure. */
-export async function clearToken(): Promise<void> {
-  await storeDel(KEY_JWT);
+/** Persist the tokens of a signed-in user (after login, signup and each renewal). */
+export async function saveUserTokens(tokens: { access_token: string; refresh_token: string }): Promise<void> {
+  await Promise.all([
+    storeSet(KEY_JWT, tokens.access_token),
+    storeSet(KEY_REFRESH, tokens.refresh_token),
+  ]);
+}
+
+/** Returns the refresh token of the signed-in user, or null for anonymous sessions. */
+export async function getRefreshToken(): Promise<string | null> {
+  return storeGet(KEY_REFRESH);
+}
+
+/** Remove the refresh token once the server no longer accepts it. */
+export async function clearRefreshToken(): Promise<void> {
+  await storeDel(KEY_REFRESH);
 }
 
 /**
@@ -116,5 +133,5 @@ export async function clearToken(): Promise<void> {
  * The session UUID is cleared so the next initSession() generates a fresh one.
  */
 export async function clearSession(): Promise<void> {
-  await Promise.all([storeDel(KEY_SESSION_ID), storeDel(KEY_JWT)]);
+  await Promise.all([storeDel(KEY_SESSION_ID), storeDel(KEY_JWT), storeDel(KEY_REFRESH)]);
 }

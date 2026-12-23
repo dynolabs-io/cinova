@@ -7,6 +7,8 @@
  *  - QueryClientProvider (react-query)
  *  - Load CinovaIcons font (Ionicons TTF under a unique name to avoid Expo Go conflict)
  *  - Anonymous session initialisation on first mount
+ *  - Portrait lock (app.config.ts allows landscape, for the movie trailer only)
+ *  - Floating AI assistant button above every screen
  *
  * Icon strategy:
  *  TabIcon uses pure View-drawn icons — no font dependency, no @expo/vector-icons.
@@ -19,9 +21,11 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import * as SplashScreen from 'expo-splash-screen';
 import { initSession } from '../services/session';
 import { useAppStore } from '../store/useAppStore';
+import ChatFAB from '../components/chat/ChatFAB';
 import { Colors } from '../constants/theme';
 
 // Keep splash visible until fonts + session are ready
@@ -60,6 +64,13 @@ export default function RootLayout() {
     bootstrap();
   }, [setSessionId]);
 
+  // iOS already starts in portrait (config plugin). Android has no such setting.
+  useEffect(() => {
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch((error) =>
+      console.warn('[RootLayout] could not lock the screen to portrait', error)
+    );
+  }, []);
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
@@ -83,6 +94,7 @@ export default function RootLayout() {
               options={{ headerShown: false, animation: 'slide_from_right' }}
             />
           </Stack>
+          <ChatFAB />
         </QueryClientProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

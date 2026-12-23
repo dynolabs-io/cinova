@@ -3,7 +3,7 @@
  *
  * Three sizes:
  *   sm  — 100 px wide poster only + CinovaScore badge
- *   md  — 140 px wide poster + title + streaming badge
+ *   md  — 140 px wide poster + title + streaming badge, plus movie.reason when set
  *   lg  — full-width card with backdrop + gradient + all info
  */
 
@@ -108,13 +108,18 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
           )}
           {primaryProvider && (
             <View style={styles.mdProviderBadge}>
-              <StreamingBadge provider={primaryProvider} variant="icon" size={26} />
+              <StreamingBadge provider={primaryProvider} title={movie.title} variant="icon" size={26} />
             </View>
           )}
         </View>
         <Text style={styles.mdTitle} numberOfLines={2}>
           {movie.title}
         </Text>
+        {movie.reason ? (
+          <Text style={styles.mdReason} numberOfLines={2}>
+            {movie.reason}
+          </Text>
+        ) : null}
         <Text style={styles.mdYear}>{movie.year}</Text>
       </TouchableOpacity>
     );
@@ -147,7 +152,7 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
       {/* Provider bottom left */}
       {primaryProvider && (
         <View style={styles.lgProviderBadge}>
-          <StreamingBadge provider={primaryProvider} variant="icon" size={28} />
+          <StreamingBadge provider={primaryProvider} title={movie.title} variant="icon" size={28} />
         </View>
       )}
       {/* Info overlay */}
@@ -220,6 +225,12 @@ const styles = StyleSheet.create({
     fontWeight: Typography.semibold,
     marginTop: Spacing[1.5],
     lineHeight: Typography.sm * Typography.snug,
+  },
+  mdReason: {
+    color: Colors.textMuted,
+    fontSize: Typography.xs,
+    marginTop: 2,
+    lineHeight: Typography.xs * Typography.snug,
   },
   mdYear: {
     color: Colors.textMuted,

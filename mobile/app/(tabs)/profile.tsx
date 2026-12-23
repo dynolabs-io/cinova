@@ -29,6 +29,7 @@ import {
   Spacing,
   Radius,
   Shadows,
+  Layout,
 } from '../../constants/theme';
 import type { ScoringPresetDescription } from '../../types';
 
@@ -110,7 +111,7 @@ export default function ProfileScreen() {
   return (
     <ScrollView
       style={[styles.container, { paddingTop: insets.top }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + Layout.chatButtonClearance }]}
       showsVerticalScrollIndicator={false}
     >
       {/* Header */}

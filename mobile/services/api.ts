@@ -7,8 +7,32 @@ import axios, {
   AxiosRequestConfig,
   InternalAxiosRequestConfig,
 } from 'axios';
-import { getToken, saveToken, clearToken, getSessionId } from './session';
-import type { Movie, TVShow, Person, AuthResponse, SearchResult, WatchProvider, ScoringProfile } from '../types';
+import {
+  getToken,
+  saveToken,
+  saveUserTokens,
+  getRefreshToken,
+  clearRefreshToken,
+  getSessionId,
+  ensureSessionId,
+} from './session';
+import { useAppStore } from '../store/useAppStore';
+import type {
+  Movie,
+  TVShow,
+  Person,
+  AuthResponse,
+  SearchResult,
+  WatchProvider,
+  ScoringProfile,
+  DiscoverFilter,
+  HomeFeed,
+  HomeRow,
+  AwardWinner,
+  AwardWinners,
+  ChatSession,
+  ChatHistoryMessage,
+} from '../types';
 
 export const BASE_URL = 'https://api.cinova.openova.io';
 
@@ -69,62 +93,74 @@ api.interceptors.request.use(
   (err) => Promise.reject(err)
 );
 
-// Response interceptor: refresh JWT on 401
-let isRefreshing = false;
-let failedQueue: { resolve: (t: string) => void; reject: (e: unknown) => void }[] = [];
+/**
+ * Gets a new access token when the current one has expired (they last 15 minutes).
+ * Signed-in users renew with their refresh token. Anonymous users ask for a token
+ * with their device's session ID, which keeps the same server session.
+ *
+ * Uses plain axios: a 401 here must not start another renewal.
+ */
+async function requestNewToken(): Promise<string> {
+  const refreshToken = await getRefreshToken();
+  if (refreshToken) {
+    try {
+      const { data } = await axios.post<AuthResponse>(
+        `${BASE_URL}/api/v1/auth/refresh`,
+        { refresh_token: refreshToken },
+        { timeout: 15_000 }
+      );
+      await saveUserTokens(data);
+      return data.access_token;
+    } catch (e) {
+      // Only a rejected token ends the sign-in. Offline or server errors keep it.
+      if (!axios.isAxiosError(e) || e.response?.status !== 401) throw e;
+      await clearRefreshToken();
+    }
+  }
 
-function processQueue(error: unknown, token: string | null = null) {
-  failedQueue.forEach(({ resolve, reject }) => (error ? reject(error) : resolve(token!)));
-  failedQueue = [];
+  // No valid sign-in: show the user as signed out, not as an account without data
+  if (useAppStore.getState().user) useAppStore.getState().logout();
+  const { data } = await axios.post<AuthResponse>(
+    `${BASE_URL}/api/v1/auth/anonymous`,
+    { device_id: await ensureSessionId() },
+    { timeout: 15_000 }
+  );
+  await saveToken(data.access_token);
+  return data.access_token;
 }
 
+// Requests that fail together share one renewal: a refresh token works only once
+let renewal: Promise<string> | null = null;
+
+function renewAccessToken(): Promise<string> {
+  renewal ??= requestNewToken().finally(() => { renewal = null; });
+  return renewal;
+}
+
+// Response interceptor: renew the JWT on 401 and retry once
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
-    const req: AxiosRequestConfig & { _retry?: boolean } = error.config;
-    if (error.response?.status !== 401 || req._retry) return Promise.reject(error);
-    if (isRefreshing) {
-      return new Promise<string>((resolve, reject) => failedQueue.push({ resolve, reject }))
-        .then((token) => { if (req.headers) req.headers.Authorization = `Bearer ${token}`; return api(req); });
+    const req: (AxiosRequestConfig & { _retry?: boolean }) | undefined = error.config;
+    // A 401 from an auth route means wrong credentials, not an expired token
+    if (error.response?.status !== 401 || !req || req._retry || req.url?.startsWith('/api/v1/auth/')) {
+      return Promise.reject(error);
     }
     req._retry = true;
-    isRefreshing = true;
-    try {
-      const sessionId = await getSessionId();
-      const res = await authAnonymous(sessionId ?? undefined);
-      await saveToken(res.access_token);
-      processQueue(null, res.access_token);
-      if (req.headers) req.headers.Authorization = `Bearer ${res.access_token}`;
-      return api(req);
-    } catch (e) {
-      processQueue(e, null);
-      await clearToken();
-      return Promise.reject(e);
-    } finally {
-      isRefreshing = false;
-    }
+    await renewAccessToken();
+    return api(req); // the request interceptor attaches the new token
   }
 );
 
 // ── Auth ─────────────────────────────────────────────────────────────────────
 
-export async function authAnonymous(deviceId?: string): Promise<AuthResponse> {
-  const { data } = await api.post<AuthResponse>('/api/v1/auth/anonymous', { device_id: deviceId ?? 'unknown' });
-  return data;
-}
-
 export async function authSignup(email: string, password: string, username: string, sessionUuid?: string): Promise<AuthResponse> {
-  const { data } = await api.post<AuthResponse>('/api/v1/auth/signup', { email, password, username, session_uuid: sessionUuid });
+  const { data } = await api.post<AuthResponse>('/api/v1/auth/signup', { email, password, display_name: username, session_uuid: sessionUuid });
   return data;
 }
 
 export async function authLogin(email: string, password: string, sessionUuid?: string): Promise<AuthResponse> {
   const { data } = await api.post<AuthResponse>('/api/v1/auth/login', { email, password, session_uuid: sessionUuid });
-  return data;
-}
-
-export async function authRefresh(refreshToken: string): Promise<AuthResponse> {
-  const { data } = await api.post<AuthResponse>('/api/v1/auth/refresh', { refresh_token: refreshToken });
   return data;
 }
 
@@ -145,9 +181,25 @@ export async function getDiscoverFeed(country = 'US', page = 1): Promise<Movie[]
   return (data.reels ?? []).map(normalizeMedia) as Movie[];
 }
 
-export async function getDiscoverMosaicFeed(country = 'US', page = 1, limit = 20): Promise<Movie[]> {
-  const { data } = await api.get<{ movies: Movie[]; total: number }>('/api/v1/discover/mosaic', { params: { country, page, limit } });
+export async function getDiscoverMosaicFeed(country = 'US', page = 1, limit = 20, filter: DiscoverFilter = {}): Promise<Movie[]> {
+  // axios drops undefined params, so an empty filter requests the default feed
+  const { genre, theme, mood, provider } = filter;
+  const { data } = await api.get<{ movies: Movie[]; total: number }>('/api/v1/discover/mosaic', {
+    params: { country, page, limit, genre, theme, mood, provider },
+  });
   return (data.movies ?? []).map(normalizeMedia) as Movie[];
+}
+
+/** Home "For You" feed: personalised rows for signed-in users, editorial rows otherwise. */
+export async function getHomeFeed(country = 'US'): Promise<HomeFeed> {
+  const { data } = await api.get<{ personalized: boolean; rows: (Omit<HomeRow, 'items'> & { items: unknown[] })[] }>(
+    '/api/v1/home',
+    { params: { country } }
+  );
+  return {
+    personalized: data.personalized,
+    rows: (data.rows ?? []).map((row) => ({ ...row, items: row.items.map(normalizeMedia) as Movie[] })),
+  };
 }
 
 export async function getRecommendations(country = 'US', limit = 20): Promise<Movie[]> {
@@ -177,6 +229,17 @@ export async function getPerson(id: number): Promise<Person> {
   const c = camelizeKeys(data) as any;
   // Backend wraps response as { person: {...}, filmography: [...] } — flatten it
   return { ...(c.person ?? c), filmography: c.filmography ?? [] } as unknown as Person;
+}
+
+/** Every film that won, or was nominated for, an award. Newest award year first. */
+export async function getAwardWinners(wikidataId: string): Promise<AwardWinners> {
+  const { data } = await api.get<{ award: unknown; winners: unknown[] }>(
+    `/api/v1/award/${encodeURIComponent(wikidataId)}/winners`
+  );
+  return {
+    award: camelizeKeys(data.award) as AwardWinners['award'],
+    winners: (data.winners ?? []).map(normalizeMedia) as AwardWinner[],
+  };
 }
 
 // ── Search ────────────────────────────────────────────────────────────────────
@@ -223,16 +286,6 @@ export async function dismissTitle(tmdbId: number, mediaType: 'movie' | 'tv' = '
 export async function getWatchlist(page = 1, limit = 20): Promise<Movie[]> {
   const { data } = await api.get<{ results: Movie[] | null; total: number }>('/api/v1/me/watchlist', { params: { page, limit } });
   return (data.results ?? []).map(normalizeMedia) as Movie[];
-}
-
-/** Alias used by home screen — maps to /api/v1/popular */
-export async function getNewOnNetflix(country = 'US', limit = 20): Promise<Movie[]> {
-  return getPopular(country, limit);
-}
-
-/** Alias used by home screen — maps to /api/v1/trending */
-export async function getTopRated(country = 'US', limit = 20): Promise<Movie[]> {
-  return getTrending(country, limit);
 }
 
 /** Alias used by search screen */
@@ -287,6 +340,20 @@ export async function sendChatMessage(
   return camelizeKeys(data) as unknown as ChatApiResponse;
 }
 
+/** Past conversations of the current user or anonymous session, most recent first. */
+export async function getChatSessions(): Promise<ChatSession[]> {
+  const { data } = await api.get<{ sessions: unknown[] }>('/api/v1/me/chat/sessions');
+  return camelizeKeys(data.sessions ?? []) as ChatSession[];
+}
+
+/** Messages of one past conversation, oldest first. */
+export async function getChatSessionMessages(convId: string): Promise<ChatHistoryMessage[]> {
+  const { data } = await api.get<{ messages: unknown[] }>(
+    `/api/v1/me/chat/sessions/${encodeURIComponent(convId)}/messages`
+  );
+  return camelizeKeys(data.messages ?? []) as ChatHistoryMessage[];
+}
+
 /**
  * SSE streaming chat — fires callbacks as events arrive.
  * Returns an abort function.
@@ -304,12 +371,23 @@ export function streamChatMessage(
   const xhr = new XMLHttpRequest();
   let lastLen = 0;
   let aborted = false;
+  let finished = false; // exactly one of onDone and onError is called
+
+  const fail = (err: Error) => {
+    if (finished || aborted) return;
+    finished = true;
+    onError(err);
+  };
 
   const processChunk = (responseText: string) => {
-    const newText = responseText.slice(lastLen);
-    lastLen = responseText.length;
+    // Read whole lines only: a chunk can end in the middle of an event
+    const end = responseText.lastIndexOf('\n') + 1;
+    if (end <= lastLen) return;
+    const newText = responseText.slice(lastLen, end);
+    lastLen = end;
     const lines = newText.split('\n');
     for (const line of lines) {
+      if (finished) return;
       if (!line.startsWith('data: ')) continue;
       const data = line.slice(6).trim();
       if (!data) continue;
@@ -322,7 +400,10 @@ export function streamChatMessage(
         } else if (event.type === 'suggestions') {
           const items = (event.items ?? []).map(normalizeMedia) as unknown as ChatSuggestion[];
           onSuggestions(items, event.conv_id ?? '');
+        } else if (event.type === 'error') {
+          fail(new Error(event.text ?? 'Chat failed'));
         } else if (event.type === 'done') {
+          finished = true;
           onDone();
         }
       } catch { /* ignore malformed chunk */ }
@@ -347,26 +428,26 @@ export function streamChatMessage(
     req.onprogress = () => processChunk(req.responseText);
     req.onload = async () => {
       if (req.status === 401 && !retry) {
-        // Token expired — refresh anonymously then retry once
+        // Token expired — renew it, then retry once
         try {
-          const sid = await getSessionId();
-          const res = await authAnonymous(sid ?? undefined);
-          await saveToken(res.access_token);
+          await renewAccessToken();
           await doRequest(true);
         } catch (e) {
-          onError(e instanceof Error ? e : new Error('Auth refresh failed'));
+          fail(e instanceof Error ? e : new Error('Auth refresh failed'));
         }
         return;
       }
       processChunk(req.responseText);
+      // An error status, or a stream cut off before its 'done' event
+      fail(new Error(`Chat ended early (HTTP ${req.status})`));
     };
-    req.onerror = () => onError(new Error('Network error'));
-    req.ontimeout = () => onError(new Error('Request timed out'));
+    req.onerror = () => fail(new Error('Network error'));
+    req.ontimeout = () => fail(new Error('Request timed out'));
 
     req.send(JSON.stringify({ message, conv_id: convId ?? '' }));
   };
 
-  doRequest().catch(onError);
+  doRequest().catch(fail);
   return () => { aborted = true; xhr.abort(); };
 }
 
@@ -391,19 +472,6 @@ export async function transcribeAudio(fileUri: string): Promise<string | null> {
     return (res.data as { transcript?: string }).transcript ?? null;
   } catch {
     return null;
-  }
-}
-
-/** Returns the native aspect ratio (width/height) of a YouTube video.
- *  Falls back to 16/9 if the API is unavailable or the video is not found. */
-export async function getVideoAspectRatio(youtubeKey: string): Promise<number> {
-  try {
-    const res = await api.get<{ aspect_ratio: number }>('/api/v1/video-info', {
-      params: { youtube_key: youtubeKey },
-    });
-    return res.data.aspect_ratio ?? 16 / 9;
-  } catch {
-    return 16 / 9;
   }
 }
 

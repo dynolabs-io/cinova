@@ -1,70 +1,83 @@
 /**
- * Home screen — IMDB-style cinematic homepage
+ * Home screen — "For You" feed
  *
  * Layout:
- *   HeroCarousel (65% screen height, auto-scrolling trending)
- *   ↓ Horizontal carousels:
- *       Trending Now · New on Netflix · Top Rated · Recommended for You
+ *   HeroCarousel (auto-scrolling trending)
+ *   ↓ Horizontal carousels, one per row of the home feed. The backend picks the
+ *     rows, their titles and the reason on each card: personalised for signed-in
+ *     users, editorial for anonymous ones.
+ *
+ * Hero and feed load and fail independently of each other.
  */
 
-import React, { useCallback } from 'react';
+import React, { useCallback, useState, useSyncExternalStore } from 'react';
 import {
   ScrollView,
   View,
   Text,
   FlatList,
+  TouchableOpacity,
   StyleSheet,
   RefreshControl,
   ActivityIndicator,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import HeroCarousel from '../../components/ui/HeroCarousel';
+import { useQuery } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
+import HeroCarousel, { HERO_HEIGHT } from '../../components/ui/HeroCarousel';
 import MovieCard from '../../components/ui/MovieCard';
-import {
-  getTrending,
-  getNewOnNetflix,
-  getTopRated,
-  getRecommendations,
-  saveTitle,
-} from '../../services/api';
+import { getTrending, getHomeFeed, saveTitle } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
-import { Colors, Typography, Spacing } from '../../constants/theme';
-import type { Movie } from '../../types';
+import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
+import type { HomeRow, Movie } from '../../types';
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const country = useAppStore((s) => s.country);
-  const queryClient = useQueryClient();
+  const userId = useAppStore((s) => s.user?.id ?? 'anon');
+  // The store restores the user and country from AsyncStorage after first render.
+  // Fetching before that would first load a feed for the wrong user and country.
+  const userRestored = useSyncExternalStore(
+    useAppStore.persist.onFinishHydration,
+    useAppStore.persist.hasHydrated,
+    () => false
+  );
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const { data: trending, isLoading: trendingLoading } = useQuery({
+  const {
+    data: trending,
+    isError: trendingFailed,
+    refetch: refetchTrending,
+  } = useQuery({
     queryKey: ['trending', country],
     queryFn: () => getTrending(country),
   });
 
-  const { data: netflix } = useQuery({
-    queryKey: ['new-on-netflix', country],
-    queryFn: () => getNewOnNetflix(country),
+  const {
+    data: feed,
+    isError: feedFailed,
+    refetch: refetchFeed,
+  } = useQuery({
+    queryKey: ['home-feed', country, userId],
+    queryFn: () => getHomeFeed(country),
+    enabled: userRestored,
+    // When a sign-in has expired, the API client signs the user out and repeats
+    // the request as anonymous. Do not keep that editorial feed under the user's
+    // key, or it would still be shown after signing in again.
+    gcTime: 0,
   });
 
-  const { data: topRated } = useQuery({
-    queryKey: ['top-rated', country],
-    queryFn: () => getTopRated(country),
-  });
+  const refetchAll = useCallback(
+    () => Promise.all([refetchTrending(), refetchFeed()]),
+    [refetchTrending, refetchFeed]
+  );
 
-  const { data: recommended } = useQuery({
-    queryKey: ['recommendations', country],
-    queryFn: () => getRecommendations(country),
-  });
-
-  const isRefreshing = false;
-
-  const handleRefresh = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ['trending', country] });
-    queryClient.invalidateQueries({ queryKey: ['new-on-netflix', country] });
-    queryClient.invalidateQueries({ queryKey: ['top-rated', country] });
-    queryClient.invalidateQueries({ queryKey: ['recommendations', country] });
-  }, [country, queryClient]);
+  // refetch() resolves on failure too, so the spinner always stops
+  const handleRefresh = useCallback(async () => {
+    setIsRefreshing(true);
+    await refetchAll();
+    setIsRefreshing(false);
+  }, [refetchAll]);
 
   const handleSave = useCallback(async (movie: Movie) => {
     try {
@@ -74,18 +87,29 @@ export default function HomeScreen() {
     }
   }, []);
 
-  if (trendingLoading) {
+  // Nothing to show yet: one spinner, or one message, for the whole screen
+  if (!trending && !feed) {
     return (
       <View style={[styles.loadingContainer, { paddingTop: insets.top }]}>
-        <ActivityIndicator color={Colors.primary} size="large" />
+        {trendingFailed && feedFailed ? (
+          <LoadError message="Could not load your home feed" onRetry={refetchAll} />
+        ) : (
+          <ActivityIndicator color={Colors.primary} size="large" />
+        )}
       </View>
     );
   }
 
+  // The hero runs under the status bar; anything else has to start below it
+  const hasHero = !!trending && trending.length > 0;
+
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={{ paddingBottom: insets.bottom + Spacing[4] }}
+      contentContainerStyle={{
+        paddingTop: hasHero ? 0 : insets.top,
+        paddingBottom: insets.bottom + Layout.chatButtonClearance,
+      }}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
@@ -97,26 +121,24 @@ export default function HomeScreen() {
       }
     >
       {/* Hero carousel — trending movies */}
-      {trending && trending.length > 0 && (
+      {trending ? (
         <HeroCarousel movies={trending.slice(0, 8)} onSave={handleSave} />
+      ) : trendingFailed ? (
+        <LoadError message="Could not load trending titles" onRetry={() => refetchTrending()} />
+      ) : (
+        <View style={styles.heroLoading}>
+          <ActivityIndicator color={Colors.primary} size="large" />
+        </View>
       )}
 
-      {/* Content carousels */}
-      <View style={[styles.carousels, { paddingTop: Spacing[5] }]}>
-        {trending && trending.length > 0 && (
-          <CarouselRow title="Trending Now" movies={trending} />
-        )}
-
-        {netflix && netflix.length > 0 && (
-          <CarouselRow title="New on Netflix" movies={netflix} />
-        )}
-
-        {topRated && topRated.length > 0 && (
-          <CarouselRow title="Top Rated" movies={topRated} />
-        )}
-
-        {recommended && recommended.length > 0 && (
-          <CarouselRow title="Recommended for You" movies={recommended} />
+      {/* Home feed carousels */}
+      <View style={styles.carousels}>
+        {feed ? (
+          feed.rows.map((row) => <CarouselRow key={row.id} row={row} />)
+        ) : feedFailed ? (
+          <LoadError message="Could not load your recommendations" onRetry={() => refetchFeed()} />
+        ) : (
+          <ActivityIndicator color={Colors.primary} size="large" />
         )}
       </View>
     </ScrollView>
@@ -125,17 +147,31 @@ export default function HomeScreen() {
 
 // ── Carousel row ──────────────────────────────────────────────────────────────
 
-interface CarouselRowProps {
-  title: string;
-  movies: Movie[];
-}
+function CarouselRow({ row }: { row: HomeRow }) {
+  const router = useRouter();
+  const { title, filter, items } = row;
 
-function CarouselRow({ title, movies }: CarouselRowProps) {
   return (
     <View style={styles.row}>
-      <Text style={styles.rowTitle}>{title}</Text>
+      <View style={styles.rowHeader}>
+        <Text style={styles.rowTitle} numberOfLines={2}>
+          {title}
+        </Text>
+        {filter && (
+          <TouchableOpacity
+            // expo-router URL-encodes params given as an object
+            onPress={() => router.push({ pathname: '/(tabs)/discover', params: { ...filter } })}
+            activeOpacity={0.7}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityRole="link"
+            accessibilityLabel={`See all: ${title}`}
+          >
+            <Text style={styles.seeAll}>See all</Text>
+          </TouchableOpacity>
+        )}
+      </View>
       <FlatList
-        data={movies}
+        data={items}
         keyExtractor={(item, index) => `${item.tmdbId ?? item.id ?? index}-${index}`}
         renderItem={({ item }) => <MovieCard movie={item} size="md" />}
         horizontal
@@ -145,6 +181,19 @@ function CarouselRow({ title, movies }: CarouselRowProps) {
         maxToRenderPerBatch={5}
         removeClippedSubviews
       />
+    </View>
+  );
+}
+
+// ── Load error ────────────────────────────────────────────────────────────────
+
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <View style={styles.error}>
+      <Text style={styles.errorText}>{message}</Text>
+      <TouchableOpacity onPress={onRetry} activeOpacity={0.85} style={styles.retryBtn}>
+        <Text style={styles.retryBtnText}>Retry</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -160,20 +209,59 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  heroLoading: {
+    height: HERO_HEIGHT,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   carousels: {
+    paddingTop: Spacing[5],
     gap: Spacing[6],
   },
   row: {
     gap: Spacing[3],
   },
+  rowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[3],
+    paddingHorizontal: Spacing[4],
+  },
   rowTitle: {
+    flex: 1,
     color: Colors.textPrimary,
     fontSize: Typography.lg,
     fontWeight: Typography.bold,
-    paddingHorizontal: Spacing[4],
+  },
+  seeAll: {
+    color: Colors.primary,
+    fontSize: Typography.sm,
+    fontWeight: Typography.semibold,
   },
   rowList: {
     paddingHorizontal: Spacing[4],
     paddingBottom: Spacing[1],
+  },
+  error: {
+    alignItems: 'center',
+    gap: Spacing[4],
+    paddingHorizontal: Spacing[4],
+    paddingVertical: Spacing[6],
+  },
+  errorText: {
+    color: Colors.textSecondary,
+    fontSize: Typography.base,
+    textAlign: 'center',
+  },
+  retryBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing[6],
+    paddingVertical: Spacing[3],
+  },
+  retryBtnText: {
+    color: Colors.textPrimary,
+    fontSize: Typography.base,
+    fontWeight: Typography.semibold,
   },
 });

@@ -21,7 +21,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import MovieCard from '../../components/ui/MovieCard';
 import { getWatchlist, unsaveTitle } from '../../services/api';
-import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
+import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -139,7 +139,7 @@ export default function WatchlistScreen() {
           keyExtractor={(item, index) => `${item.tmdbId ?? item.id ?? index}-${index}`}
           renderItem={renderItem}
           numColumns={2}
-          contentContainerStyle={styles.grid}
+          contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + Layout.chatButtonClearance }]}
           columnWrapperStyle={styles.gridRow}
           showsVerticalScrollIndicator={false}
         />
