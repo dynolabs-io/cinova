@@ -140,7 +140,7 @@ mobile/scripts/ios-build.sh --simulator   # build/App.app, a Release build for t
 | `EXPO_PUBLIC_API_URL` | Address of the back-end, without a slash at the end. The default is in `mobile/constants/api.ts`. Everybody can read it in the app |
 
 - Exit code 0 means that the result is there and holds `io.dynolabs.cinova`. Each run builds everything again and replaces `mobile/ios` and `mobile/build`.
-- The Mac needs Xcode with the SDK of iOS 26 or newer. If Node 22 is missing, the script downloads it for that one build. If CocoaPods is missing, it installs it with Homebrew. It never asks for a password.
+- The Mac needs Xcode with the SDK and the platform of iOS 26 or newer, and a checkout path without a space. If Node 22 is missing, the script downloads it for that one build. If CocoaPods is missing, it installs it with Homebrew. It never asks for a password.
 - The archive is not signed, so it has no entitlements. Whoever signs it has to add those of `App.entitlements`, or push notifications do not work.
 - Expo writes two commands into `mobile/package.json` during the build. Do not commit them.
 

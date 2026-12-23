@@ -48,7 +48,10 @@ open('ios/Podfile', 'w').write(new)
 print('Podfile patched')
 PY
 
-(cd ios && pod install)
+# Not in a subshell: the bash of macOS goes on when one fails.
+cd ios
+pod install
+cd ..
 
 # The pods bring schemes too. The one of the app has the name of the workspace.
 SCHEME=$(basename ios/*.xcworkspace .xcworkspace)
