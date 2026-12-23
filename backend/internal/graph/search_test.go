@@ -39,9 +39,9 @@ func TestSearchTitles(t *testing.T) {
 	for _, m := range []models.Movie{
 		{TMDBID: 1, Title: "Heat", Overview: "A thief plans a last job.", ReleaseDate: "1995-12-15", Runtime: 170, VoteAverage: 7.9, CinovaScore: 85, Genres: []models.Genre{crime}, Cast: []models.Person{pacino, deniro}, Providers: []models.Provider{netflix}},
 		{TMDBID: 2, Title: "Ocean's Eleven", Overview: "Eleven friends rob a casino.", ReleaseDate: "2001-12-07", Runtime: 117, VoteAverage: 7.4, CinovaScore: 80, Genres: []models.Genre{crime}},
-		{TMDBID: 3, Title: "Alien Resurrection", ReleaseDate: "1997-11-12", Runtime: 109, VoteAverage: 6.1, CinovaScore: 60, Genres: []models.Genre{scifi}, Directors: []models.Person{jeunet}},
+		{TMDBID: 3, Title: "Alien Resurrection", ReleaseDate: "1997-11-12", Runtime: 109, VoteAverage: 6.1, CinovaScore: 60, Genres: []models.Genre{scifi}, Directors: []models.Person{jeunet}, Providers: []models.Provider{{ProviderID: 350, ProviderName: "Apple TV", Type: "flatrate", Country: "US"}}},
 		{TMDBID: 4, Title: "Undated"},
-		{TMDBID: 5, Title: "İstanbul Hatırası", Overview: "He trains again and again.", ReleaseDate: "1980-01-01", CinovaScore: 10, Directors: []models.Person{{TMDBID: 7, Name: "Krzysztof Kieślowski"}, {TMDBID: 8, Name: "İbrahim Çelikkol"}}, Providers: []models.Provider{{ProviderID: 337, ProviderName: "Disney Plus", Type: "flatrate", Country: "US"}}},
+		{TMDBID: 5, Title: "İstanbul Hatırası", Overview: "He trains again and again, a coming-of-age story.", ReleaseDate: "1980-01-01", CinovaScore: 10, Directors: []models.Person{{TMDBID: 7, Name: "Krzysztof Kieślowski"}, {TMDBID: 8, Name: "İbrahim Çelikkol"}}, Providers: []models.Provider{{ProviderID: 337, ProviderName: "Disney Plus", Type: "flatrate", Country: "US"}}},
 	} {
 		do(r.UpsertMovie(ctx, &m))
 	}
@@ -57,6 +57,11 @@ func TestSearchTitles(t *testing.T) {
 	}{
 		"part of a title":          {SearchFilter{Title: "HEA"}, []string{"Heat"}},
 		"title with apostrophe":    {SearchFilter{Title: "ocean's"}, []string{"Ocean's Eleven"}},
+		"title typed on a phone":   {SearchFilter{Title: "Ocean’s"}, []string{"Ocean's Eleven"}},
+		"title without a letter":   {SearchFilter{Title: "\u0301"}, nil},
+		"person without a letter":  {SearchFilter{People: []string{"Al Pacino", "\u0301"}}, nil},
+		"provider without a name":  {SearchFilter{Providers: []string{"+"}}, nil},
+		"topic without a letter":   {SearchFilter{Topics: []string{"-"}}, nil},
 		"title of a show":          {SearchFilter{Title: "expanse"}, []string{"The Expanse"}},
 		"theme or text":            {SearchFilter{Topics: []string{"heist", "casino"}}, []string{"Heat", "Ocean's Eleven"}},
 		"mood":                     {SearchFilter{Topics: []string{"Playful"}}, []string{"Ocean's Eleven"}},
@@ -66,10 +71,12 @@ func TestSearchTitles(t *testing.T) {
 		"all people":               {SearchFilter{People: []string{"Al Pacino", "de niro"}}, []string{"Heat"}},
 		"short topic, whole word":  {SearchFilter{Topics: []string{"ai"}}, []string{"Alien Resurrection"}},
 		"start of a word":          {SearchFilter{Topics: []string{"rain", "job", "frien"}}, []string{"Heat", "Ocean's Eleven"}},
+		"topic with hyphens":       {SearchFilter{Topics: []string{"coming of age"}}, []string{"İstanbul Hatırası"}},
 		"topic is no pattern":      {SearchFilter{Topics: []string{".*", "h.ist", "(", "\\E.*"}}, nil},
 		"Turkish title":            {SearchFilter{Title: "İSTANBUL HATI"}, []string{"İstanbul Hatırası"}},
 		"title without accents":    {SearchFilter{Title: "istanbul hatirasi"}, []string{"İstanbul Hatırası"}},
 		"Polish and Turkish name":  {SearchFilter{People: []string{"Krzysztof Kieślowski", "ibrahim celikkol"}}, []string{"İstanbul Hatırası"}},
+		"Apple TV+ is Apple TV":    {SearchFilter{Providers: []string{"Apple TV+"}}, []string{"Alien Resurrection"}},
 		"provider with a plus":     {SearchFilter{Providers: []string{"Disney+"}}, []string{"İstanbul Hatırası"}},
 		"accents in a name":        {SearchFilter{People: []string{"Jéunet"}}, []string{"Alien Resurrection"}},
 		"provider":                 {SearchFilter{Providers: []string{"netflix"}}, []string{"Heat"}},

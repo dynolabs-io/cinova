@@ -14,6 +14,7 @@ var foldPairs = []string{
 	"\u0300", "", "\u0301", "", "\u0302", "", "\u0303", "", "\u0304", "", "\u0306", "", "\u0307", "", "\u0308", "",
 	"\u0309", "", "\u030a", "", "\u030b", "", "\u030c", "", "\u031b", "", "\u0323", "", "\u0326", "", "\u0327", "", "\u0328", "",
 	"ı", "i", "ß", "ss", "æ", "ae", "œ", "oe", "ø", "o", "ł", "l", "đ", "d", "ð", "d", "þ", "th", "ς", "σ",
+	"’", "'", "‘", "'", // phones type these for an apostrophe
 }
 
 var foldReplacer = strings.NewReplacer(foldPairs...)
@@ -23,10 +24,17 @@ func fold(s string) string {
 	return foldReplacer.Replace(norm.NFD.String(strings.ToLower(s)))
 }
 
+// foldAll leaves out what folds to nothing, such as a lone accent: every name contains it.
 func foldAll(ss []string) []string {
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = fold(s)
+	return mapNonEmpty(ss, fold)
+}
+
+func mapNonEmpty(ss []string, f func(string) string) []string {
+	out := []string{}
+	for _, s := range ss {
+		if s = f(s); s != "" {
+			out = append(out, s)
+		}
 	}
 	return out
 }
@@ -40,21 +48,17 @@ func foldCypher(expr string) string {
 	return expr
 }
 
-// providerKey makes names of streaming services comparable. People write "Disney+", TMDB
-// has "Disney Plus" and "Apple TV+".
+// providerKey makes names of streaming services comparable. The plus is written in many
+// ways: "Disney+" and "Disney Plus", "Apple TV+" and "Apple TV".
 func providerKey(s string) string {
-	return strings.NewReplacer("+", "plus", " ", "").Replace(strings.ToLower(s))
+	return strings.NewReplacer("+", "", "plus", "", " ", "").Replace(strings.ToLower(s))
 }
 
 func providerKeys(ss []string) []string {
-	out := make([]string, len(ss))
-	for i, s := range ss {
-		out[i] = providerKey(s)
-	}
-	return out
+	return mapNonEmpty(ss, providerKey)
 }
 
 // providerKeyCypher is providerKey as a Cypher expression.
 func providerKeyCypher(expr string) string {
-	return "replace(replace(toLower(" + expr + "), '+', 'plus'), ' ', '')"
+	return "replace(replace(replace(toLower(" + expr + "), '+', ''), 'plus', ''), ' ', '')"
 }
