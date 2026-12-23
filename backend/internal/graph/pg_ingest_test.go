@@ -5,16 +5,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
+	"net"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
@@ -196,7 +202,7 @@ func allRows(t *testing.T, r *PostgresRepository) []string {
 	t.Helper()
 	out := lines(t, r, `SELECT 'tag ' || (to_jsonb(x) - 'tag_id' || (to_jsonb(g) - 'id'))::text FROM title_tags x JOIN tags g ON g.id = x.tag_id ORDER BY 1`)
 	for _, table := range []string{"titles", "title_search", "genres", "title_genres", "people", "title_people", "awards", "title_awards",
-		"providers", "title_providers", "influences"} {
+		"providers", "title_providers", "influences", "full_loads"} {
 		out = append(out, lines(t, r, `SELECT '`+table+` ' || to_jsonb(x)::text FROM `+table+` x ORDER BY 1`)...)
 	}
 	return out
@@ -531,6 +537,7 @@ func TestAStopInTheMiddleLeavesTheOldTitle(t *testing.T) {
 
 func TestEightWritersAtOnce(t *testing.T) {
 	r := postgresWith(t, testData{})
+	repeatOnlyFor(t, 0) // a deadlock must show here
 	ctx := context.Background()
 	var genres []models.Genre
 	var people []models.Person
@@ -597,6 +604,7 @@ func TestEightWritersAtOnce(t *testing.T) {
 
 func TestProvidersFromSeveralWritersAtOnce(t *testing.T) {
 	r := postgresWith(t, testData{movies: []models.Movie{fullMovie}})
+	repeatOnlyFor(t, 0)
 	ctx := context.Background()
 	for range 10 {
 		var writers sync.WaitGroup
@@ -619,6 +627,243 @@ func shuffled[T any](rnd *rand.Rand, list []T) []T {
 	out := slices.Clone(list)
 	rnd.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
+}
+
+func repeatOnlyFor(t *testing.T, limit time.Duration) {
+	before := repeatFor
+	repeatFor = limit
+	t.Cleanup(func() { repeatFor = before })
+}
+
+// outage takes the database away from the repositories that connect through it.
+type outage struct {
+	down  atomic.Bool
+	mu    sync.Mutex
+	conns []net.Conn
+}
+
+func (o *outage) begin() {
+	o.down.Store(true)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, c := range o.conns {
+		_ = c.Close()
+	}
+}
+
+func (o *outage) end() { o.down.Store(false) }
+
+// connect returns a repository with the database of r and a pool of its own.
+func (o *outage) connect(t *testing.T, r *PostgresRepository) *PostgresRepository {
+	t.Helper()
+	cfg := r.pool.Config()
+	cfg.MinConns = 0
+	dial := cfg.ConnConfig.DialFunc
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if o.down.Load() {
+			return nil, errors.New("refused by the test")
+		}
+		c, err := dial(ctx, network, address)
+		if err == nil {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			o.conns = append(o.conns, c)
+		}
+		return c, err
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	must(t, err)
+	t.Cleanup(pool.Close)
+	return NewPostgresRepository(pool)
+}
+
+func TestALoadGoesOnAfterAnOutage(t *testing.T) {
+	var away outage
+	direct := postgresWith(t, testData{})
+	r := away.connect(t, direct)
+	var begun atomic.Int64
+	var workers sync.WaitGroup
+	end := make(chan struct{})
+	for range 3 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for {
+				select {
+				case <-end:
+					return
+				default:
+				}
+				film := fullMovie
+				film.TMDBID = begun.Add(1)
+				if err := r.UpsertMovie(context.Background(), &film); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	time.Sleep(300 * time.Millisecond)
+	away.begin()
+	time.Sleep(2 * time.Second)
+	away.end()
+	close(end) // each worker still has the film that it could not store
+	workers.Wait()
+	want(t, "films", lines(t, direct, `SELECT count(*)::text FROM titles`), []string{fmt.Sprint(begun.Load())})
+}
+
+func TestEveryJobWaitsForTheDatabase(t *testing.T) {
+	var away outage
+	r := away.connect(t, postgresWith(t, testData{movies: []models.Movie{fullMovie, bareMovie}, shows: []models.TVShow{fullShow, bareShow}}))
+	ctx, now := context.Background(), time.Now()
+	jobs := []struct {
+		name string
+		do   func() error
+	}{
+		{"UpsertMovie", func() error { return r.UpsertMovie(ctx, &fullMovie) }},
+		{"UpsertTVShow", func() error { return r.UpsertTVShow(ctx, &fullShow) }},
+		{"UpsertProvider", func() error { return r.UpsertProvider(ctx, 949, "movie", []models.Provider{rentUS}, "US") }},
+		{"UpsertTheme", func() error { return r.UpsertTheme(ctx, 949, "Space", 0.5, "tv") }},
+		{"UpsertMood", func() error { return r.UpsertMood(ctx, 949, "calm", 0.5, "movie") }},
+		{"UpsertMovieAward", func() error {
+			return r.UpsertMovieAward(ctx, 949, models.Award{WikidataID: "Q2", AwardName: "Best Sound"})
+		}},
+		{"UpdateMovieEnrichmentText", func() error { return r.UpdateMovieEnrichmentText(ctx, 949, "s", "e") }},
+		{"UpdateTVShowEnrichmentText", func() error { return r.UpdateTVShowEnrichmentText(ctx, 949, "s", "e") }},
+		{"UpsertInfluenceRelationship", func() error { return r.UpsertInfluenceRelationship(ctx, "Refn", "Michael Mann") }},
+		{"AddDirectorInfluence", func() error { return r.AddDirectorInfluence(ctx, 0.10) }},
+		{"MarkEnrichmentTried", func() error { return r.MarkEnrichmentTried(ctx, "movie", []int64{1}, now) }},
+		{"SaveLoadPosition", func() error { return r.SaveLoadPosition(ctx, "movie", now, 500) }},
+		{"ForgetLoads", func() error { return r.ForgetLoads(ctx, []string{"tv"}) }},
+		{"SetVerticalTrailerKey", func() error { return r.SetVerticalTrailerKey(ctx, 949, "key") }},
+		{"UpdateMoviePlotSummary", func() error { return r.UpdateMoviePlotSummary(ctx, 949, "plot 2") }},
+		{"GetMoviesWithoutSynopsis", func() error { _, err := r.GetMoviesWithoutSynopsis(ctx, now, 5); return err }},
+		{"GetTVShowsWithoutSynopsis", func() error { _, err := r.GetTVShowsWithoutSynopsis(ctx, now, 5); return err }},
+		{"GetMoviesWithoutVerticalTrailer", func() error { _, err := r.GetMoviesWithoutVerticalTrailer(ctx, 5); return err }},
+		{"GetMoviesWithoutPlot", func() error { _, err := r.GetMoviesWithoutPlot(ctx, 5); return err }},
+		{"LoadPosition", func() error { _, _, err := r.LoadPosition(ctx, "movie", now); return err }},
+	}
+	away.begin()
+	var running sync.WaitGroup
+	for _, job := range jobs {
+		running.Add(1)
+		go func() {
+			defer running.Done()
+			if err := job.do(); err != nil {
+				t.Errorf("%s: %v", job.name, err)
+			}
+		}()
+	}
+	time.Sleep(300 * time.Millisecond)
+	away.end()
+	running.Wait()
+
+	// The answer can get lost after the work was done
+	for _, job := range jobs {
+		must(t, job.do())
+		once := allRows(t, r)
+		must(t, job.do())
+		wantLines(t, job.name+" twice", allRows(t, r), once)
+	}
+}
+
+func TestWhenRepeatingEnds(t *testing.T) {
+	var away outage
+	r := away.connect(t, postgresWith(t, testData{}))
+	away.begin()
+	check := func(what string, ctx context.Context, atLeast, atMost time.Duration) {
+		t.Helper()
+		start := time.Now()
+		err := r.SaveLoadPosition(ctx, "movie", start, 1)
+		if took := time.Since(start); err == nil || took < atLeast || took > atMost {
+			t.Errorf("%s: %v after %s", what, err, took)
+		}
+	}
+	short, stop := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer stop()
+	check("the context ends", short, 100*time.Millisecond, 5*time.Second)
+	repeatOnlyFor(t, time.Second)
+	check("the time is over", context.Background(), 300*time.Millisecond, 5*time.Second)
+}
+
+func TestAFormerPrimary(t *testing.T) {
+	var direct outage
+	r := direct.connect(t, postgresWith(t, testData{}))
+	repeatOnlyFor(t, 5*time.Second)
+	ctx := context.Background()
+	_, err := r.pool.Exec(ctx, `SET default_transaction_read_only = on`) // in the only connection of the pool
+	must(t, err)
+	must(t, r.SaveLoadPosition(ctx, "movie", time.Now(), 500))
+	want(t, "position", lines(t, r, `SELECT last_id::text FROM full_loads`), []string{"500"})
+}
+
+// hangUp is a connection that the other side can end.
+type hangUp struct {
+	net.Conn
+	now *atomic.Bool
+}
+
+func (c hangUp) Read(b []byte) (int, error) {
+	if c.now.Load() {
+		return 0, io.EOF
+	}
+	return c.Conn.Read(b)
+}
+
+func TestWhichErrorsAreRepeated(t *testing.T) {
+	check := func(what string, err error, repeated bool) {
+		t.Helper()
+		if err == nil || passes(fmt.Errorf("wrapped: %w", err)) != repeated {
+			t.Errorf("%s: repeated should be %v: %v", what, repeated, err)
+		}
+	}
+	for _, code := range []string{"08000", "08006", "25006", "40001", "40P01", "57P01", "57P02", "57P03"} {
+		check(code, &pgconn.PgError{Code: code}, true)
+	}
+	for _, code := range []string{"22003", "23505", "25P02", "42P01", "53300", "57014", "57P04"} {
+		check(code, &pgconn.PgError{Code: code}, false)
+	}
+	check("connection reset", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, true)
+	check("another error", errors.New("failed to encode"), false)
+
+	// The errors that pgx really gives
+	r := postgresWith(t, testData{})
+	ctx := context.Background()
+	_, err := pgx.Connect(ctx, "postgres://127.0.0.1:1/nobody-is-here")
+	check("refused connection", err, true)
+	cfg := r.pool.Config().ConnConfig
+	cfg.Database = "no such database"
+	_, err = pgx.ConnectConfig(ctx, cfg)
+	check("unknown database", err, false)
+
+	conn, err := pgx.ConnectConfig(ctx, r.pool.Config().ConnConfig)
+	must(t, err)
+	_, err = r.pool.Exec(ctx, `SELECT pg_terminate_backend($1, 5000)`, conn.PgConn().PID())
+	must(t, err)
+	_, err = conn.Exec(ctx, `SELECT 1`)
+	check("ended connection", err, true)
+	_, err = conn.Exec(ctx, `SELECT 1`)
+	check("closed connection", err, true)
+
+	var now atomic.Bool
+	cfg = r.pool.Config().ConnConfig
+	dial := cfg.DialFunc
+	cfg.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		c, err := dial(ctx, network, address)
+		return hangUp{c, &now}, err
+	}
+	conn, err = pgx.ConnectConfig(ctx, cfg)
+	must(t, err)
+	now.Store(true)
+	_, err = conn.Exec(ctx, `SELECT 1`)
+	check("connection without an answer", err, true)
+
+	start := time.Now()
+	check("a number that does not fit", r.UpsertMovie(ctx, &models.Movie{TMDBID: 1, Title: "Film", Runtime: 1 << 40}), false)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("an error that stays was repeated for %s", took)
+	}
+	r.pool.Close()
+	check("closed pool", r.ForgetLoads(ctx, nil), false)
 }
 
 func TestTriesForASynopsis(t *testing.T) {

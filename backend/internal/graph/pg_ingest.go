@@ -4,14 +4,81 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
+
+// repeatFor is as long as the driver of Neo4j repeats a write.
+var repeatFor = 30 * time.Second
+
+// repeated does the work of a job again while the database is away for a moment. That is "at least
+// once": an answer can get lost after the work was done, so do must be something that can be
+// repeated. It is not for methods that answer a person: there a quick error is better.
+func (r *PostgresRepository) repeated(ctx context.Context, do func() error) error {
+	start := time.Now()
+	for pause := 100 * time.Millisecond; ; pause = min(2*pause, 4*time.Second) {
+		err := do()
+		if err == nil || !passes(err) || time.Since(start)+pause > repeatFor {
+			return err
+		}
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "25006" {
+			r.pool.Reset() // or it would go on with its connections to the former primary
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(pause/2 + rand.N(pause)):
+		}
+	}
+}
+
+// passes tells whether an error goes away by itself: the connection is lost or refused, the
+// database starts, stops or is a former primary, or it ended the transaction because of another.
+func passes(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "08") ||
+			slices.Contains([]string{"25006", "40001", "40P01", "57P01", "57P02", "57P03"}, pgErr.Code)
+	}
+	var refused *pgconn.ConnectError
+	var lost net.Error
+	return errors.As(err, &refused) || errors.As(err, &lost) || errors.Is(err, io.ErrUnexpectedEOF) || pgconn.SafeToRetry(err)
+}
+
+// exec runs one statement, repeated.
+func (r *PostgresRepository) exec(ctx context.Context, sql string, args ...any) error {
+	return r.repeated(ctx, func() error {
+		_, err := r.pool.Exec(ctx, sql, args...)
+		return err
+	})
+}
+
+// send runs the statements of a batch in one transaction, repeated.
+func (r *PostgresRepository) send(ctx context.Context, statements *pgx.Batch) error {
+	return r.repeated(ctx, func() error {
+		// pgx notes in a batch what it has prepared, and that is gone with the connection
+		var b pgx.Batch
+		for _, q := range statements.QueuedQueries {
+			b.Queue(q.SQL, q.Arguments...)
+		}
+		return r.pool.SendBatch(ctx, &b).Close()
+	})
+}
+
+// inTx does something in one transaction, repeated.
+func (r *PostgresRepository) inTx(ctx context.Context, do func(tx pgx.Tx) error) error {
+	return r.repeated(ctx, func() error { return pgx.BeginFunc(ctx, r.pool, do) })
+}
 
 // UpsertMovie stores a film as TMDB describes it now, all of it or nothing. What TMDB and
 // Wikidata leave out does not erase what is known: lists, critic scores, the plot and our own
@@ -62,8 +129,7 @@ func (r *PostgresRepository) UpsertMovie(ctx context.Context, m *models.Movie) e
 	queueGenres(&b, "movie", m.TMDBID, m.Genres)
 	queuePeople(&b, "movie", m.TMDBID, m.Cast, m.Directors, nil)
 	queueProviders(&b, "movie", m.TMDBID, countries(m.Providers), m.Providers)
-	// A batch is one transaction
-	if err := r.pool.SendBatch(ctx, &b).Close(); err != nil {
+	if err := r.send(ctx, &b); err != nil {
 		return fmt.Errorf("UpsertMovie %d: %w", m.TMDBID, err)
 	}
 	return nil
@@ -106,7 +172,7 @@ func (r *PostgresRepository) UpsertTVShow(ctx context.Context, s *models.TVShow)
 	queueGenres(&b, "tv", s.TMDBID, s.Genres)
 	queuePeople(&b, "tv", s.TMDBID, s.Cast, nil, s.Creators)
 	queueProviders(&b, "tv", s.TMDBID, countries(s.Providers), s.Providers)
-	if err := r.pool.SendBatch(ctx, &b).Close(); err != nil {
+	if err := r.send(ctx, &b); err != nil {
 		return fmt.Errorf("UpsertTVShow %d: %w", s.TMDBID, err)
 	}
 	return nil
@@ -259,7 +325,7 @@ func countries(offers []models.Provider) []string {
 func (r *PostgresRepository) UpsertProvider(ctx context.Context, tmdbID int, mediaType string, providers []models.Provider, country string) error {
 	err := checkMediaType(mediaType)
 	if err == nil {
-		err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		err = r.inTx(ctx, func(tx pgx.Tx) error {
 			// The lock makes others who write the providers of this title wait
 			title, err := tx.Exec(ctx, `SELECT FROM titles WHERE media_type = $1 AND tmdb_id = $2 FOR NO KEY UPDATE`, mediaType, tmdbID)
 			if err != nil || title.RowsAffected() == 0 {
@@ -311,7 +377,7 @@ func (r *PostgresRepository) upsertTag(ctx context.Context, kind string, tmdbID 
 		SELECT t.media_type, t.tmdb_id, g.id, $5::float8 FROM titles t, tags g
 		WHERE t.media_type = $1 AND t.tmdb_id = $2 AND g.kind = $3 AND g.name = $4
 		ON CONFLICT (media_type, tmdb_id, tag_id) DO UPDATE SET score = excluded.score`, mediaType, tmdbID, kind, name, score)
-	return r.pool.SendBatch(ctx, &b).Close()
+	return r.send(ctx, &b)
 }
 
 // UpsertMovieAward stores an award that a film won or was nominated for.
@@ -328,7 +394,7 @@ func (r *PostgresRepository) UpsertMovieAward(ctx context.Context, tmdbID int64,
 		ON CONFLICT (media_type, tmdb_id, award_id, is_nomination)
 		DO UPDATE SET year = excluded.year, recipient_name = excluded.recipient_name`,
 		cleanValues(tmdbID, award.WikidataID, award.IsNomination, award.Year, award.RecipientName)...)
-	if err := r.pool.SendBatch(ctx, &b).Close(); err != nil {
+	if err := r.send(ctx, &b); err != nil {
 		return fmt.Errorf("UpsertMovieAward: %w", err)
 	}
 	return nil
@@ -345,7 +411,7 @@ func (r *PostgresRepository) UpdateTVShowEnrichmentText(ctx context.Context, tmd
 }
 
 func (r *PostgresRepository) updateEnrichmentText(ctx context.Context, mediaType string, tmdbID int64, synopsis, editorial string) error {
-	_, err := r.pool.Exec(ctx, `
+	err := r.exec(ctx, `
 		UPDATE titles SET cinova_synopsis = $3, cinova_editorial = $4 WHERE media_type = $1 AND tmdb_id = $2`,
 		cleanValues(mediaType, tmdbID, synopsis, editorial)...)
 	if err != nil {
@@ -357,7 +423,7 @@ func (r *PostgresRepository) updateEnrichmentText(ctx context.Context, mediaType
 // UpsertInfluenceRelationship stores that somebody influenced a director. Both are known by
 // name only.
 func (r *PostgresRepository) UpsertInfluenceRelationship(ctx context.Context, directorName, influencerName string) error {
-	_, err := r.pool.Exec(ctx, `
+	err := r.exec(ctx, `
 		INSERT INTO influences (influencer_name, director_name) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
 		cleanValues(influencerName, directorName)...)
 	if err != nil {
@@ -370,7 +436,7 @@ func (r *PostgresRepository) UpsertInfluenceRelationship(ctx context.Context, di
 // director is worth: weight x 100 points for the director who influenced the most people, and
 // a share of that for the others (ADR 0004). It can run again at any time.
 func (r *PostgresRepository) AddDirectorInfluence(ctx context.Context, weight float64) error {
-	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+	err := r.inTx(ctx, func(tx pgx.Tx) error {
 		// Who else writes titles waits for these seconds. Two statements that change many titles
 		// in different orders would end in a deadlock. Reading goes on.
 		if _, err := tx.Exec(ctx, `LOCK TABLE titles IN SHARE ROW EXCLUSIVE MODE`); err != nil {
@@ -402,15 +468,19 @@ func (r *PostgresRepository) AddDirectorInfluence(ctx context.Context, weight fl
 
 // readMovies returns films with their keywords, without what is in the other tables. rest is
 // what follows FROM titles t.
-func (r *PostgresRepository) readMovies(ctx context.Context, rest string, args ...any) ([]models.Movie, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+movieColumns+`, t.keywords FROM titles t `+rest, args...)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (m models.Movie, err error) {
-		err = row.Scan(append(movieFields(&m), &m.Keywords)...)
-		return m, err
+func (r *PostgresRepository) readMovies(ctx context.Context, rest string, args ...any) (movies []models.Movie, err error) {
+	err = r.repeated(ctx, func() error {
+		rows, err := r.pool.Query(ctx, `SELECT `+movieColumns+`, t.keywords FROM titles t `+rest, args...)
+		if err != nil {
+			return err
+		}
+		movies, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (m models.Movie, err error) {
+			err = row.Scan(append(movieFields(&m), &m.Keywords)...)
+			return m, err
+		})
+		return err
 	})
+	return movies, err
 }
 
 // withoutSynopsis is the end of a query for titles t of the type $1 that need a synopsis and can
@@ -432,14 +502,17 @@ func (r *PostgresRepository) GetMoviesWithoutSynopsis(ctx context.Context, tried
 }
 
 // GetTVShowsWithoutSynopsis is GetMoviesWithoutSynopsis for shows.
-func (r *PostgresRepository) GetTVShowsWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) ([]models.TVShow, error) {
-	rows, err := r.pool.Query(ctx, `SELECT `+showColumns+`, t.keywords FROM titles t `+withoutSynopsis, "tv", timeOrNull(triedBefore), limit)
-	if err != nil {
-		return nil, fmt.Errorf("GetTVShowsWithoutSynopsis: %w", err)
-	}
-	shows, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (s models.TVShow, err error) {
-		err = row.Scan(append(showFields(&s), &s.Keywords)...)
-		return s, err
+func (r *PostgresRepository) GetTVShowsWithoutSynopsis(ctx context.Context, triedBefore time.Time, limit int) (shows []models.TVShow, err error) {
+	err = r.repeated(ctx, func() error {
+		rows, err := r.pool.Query(ctx, `SELECT `+showColumns+`, t.keywords FROM titles t `+withoutSynopsis, "tv", timeOrNull(triedBefore), limit)
+		if err != nil {
+			return err
+		}
+		shows, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (s models.TVShow, err error) {
+			err = row.Scan(append(showFields(&s), &s.Keywords)...)
+			return s, err
+		})
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("GetTVShowsWithoutSynopsis: %w", err)
@@ -453,7 +526,7 @@ func (r *PostgresRepository) MarkEnrichmentTried(ctx context.Context, mediaType 
 	err := checkMediaType(mediaType)
 	if err == nil {
 		// Two jobs at once must lock the titles in the same order
-		_, err = r.pool.Exec(ctx, `
+		err = r.exec(ctx, `
 			UPDATE titles SET enrich_tried_at = $3 WHERE media_type = $1 AND tmdb_id = ANY(ARRAY(
 			    SELECT tmdb_id FROM titles WHERE media_type = $1 AND tmdb_id = ANY($2) AND cinova_synopsis = ''
 			    ORDER BY tmdb_id FOR NO KEY UPDATE))`,
@@ -475,8 +548,10 @@ func timeOrNull(t time.Time) *time.Time {
 // LoadPosition returns the last ID that a full load has done and when it began, or 0 if there
 // is none since the given time. load names what is loaded, with all its settings.
 func (r *PostgresRepository) LoadPosition(ctx context.Context, load string, since time.Time) (lastID int, startedAt time.Time, err error) {
-	err = r.pool.QueryRow(ctx, `SELECT last_id, started_at FROM full_loads WHERE load = $1 AND started_at >= $2`, load, since).
-		Scan(&lastID, &startedAt)
+	err = r.repeated(ctx, func() error {
+		return r.pool.QueryRow(ctx, `SELECT last_id, started_at FROM full_loads WHERE load = $1 AND started_at >= $2`, load, since).
+			Scan(&lastID, &startedAt)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, time.Time{}, nil
 	}
@@ -488,7 +563,7 @@ func (r *PostgresRepository) LoadPosition(ctx context.Context, load string, sinc
 
 // SaveLoadPosition stores that the load which began at startedAt has done all IDs up to lastID.
 func (r *PostgresRepository) SaveLoadPosition(ctx context.Context, load string, startedAt time.Time, lastID int) error {
-	_, err := r.pool.Exec(ctx, `
+	err := r.exec(ctx, `
 		INSERT INTO full_loads (load, last_id, started_at) VALUES ($1, $2, $3)
 		ON CONFLICT (load) DO UPDATE SET last_id = excluded.last_id, started_at = excluded.started_at`, load, lastID, startedAt)
 	if err != nil {
@@ -499,7 +574,7 @@ func (r *PostgresRepository) SaveLoadPosition(ctx context.Context, load string, 
 
 // ForgetLoads removes the positions of complete loads, so that the next ones start again.
 func (r *PostgresRepository) ForgetLoads(ctx context.Context, loads []string) error {
-	if _, err := r.pool.Exec(ctx, `DELETE FROM full_loads WHERE load = ANY($1)`, orEmpty(loads)); err != nil {
+	if err := r.exec(ctx, `DELETE FROM full_loads WHERE load = ANY($1)`, orEmpty(loads)); err != nil {
 		return fmt.Errorf("ForgetLoads: %w", err)
 	}
 	return nil
@@ -646,7 +721,7 @@ func (r *PostgresRepository) GetMoviesWithoutVerticalTrailer(ctx context.Context
 
 // SetVerticalTrailerKey stores the vertical trailer of a film, or NOT_FOUND.
 func (r *PostgresRepository) SetVerticalTrailerKey(ctx context.Context, tmdbID int, verticalKey string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE titles SET vertical_trailer_youtube_key = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
+	err := r.exec(ctx, `UPDATE titles SET vertical_trailer_youtube_key = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
 		cleanValues(tmdbID, verticalKey)...)
 	if err != nil {
 		return fmt.Errorf("SetVerticalTrailerKey: %w", err)
@@ -667,7 +742,7 @@ func (r *PostgresRepository) GetMoviesWithoutPlot(ctx context.Context, limit int
 
 // UpdateMoviePlotSummary stores the plot of a film.
 func (r *PostgresRepository) UpdateMoviePlotSummary(ctx context.Context, tmdbID int64, plotSummary string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE titles SET plot_summary = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
+	err := r.exec(ctx, `UPDATE titles SET plot_summary = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
 		cleanValues(tmdbID, plotSummary)...)
 	if err != nil {
 		return fmt.Errorf("UpdateMoviePlotSummary: %w", err)
