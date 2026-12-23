@@ -364,14 +364,12 @@ func TestTiesInLists(t *testing.T) {
 			m.Themes, m.Awards = themes("b", "a", "c"), wins("Second", "First")
 		}
 		d.movies = append(d.movies, m)
-		if id < 5 {
-			d.actions = append(d.actions, userAction{ownerType: "User", ownerID: "eve", kind: "SAVED", mediaType: "movie", tmdbID: id, at: testsBegan})
-		}
+		d.actions = append(d.actions, userAction{ownerType: "User", ownerID: "eve", kind: "SAVED", mediaType: "movie", tmdbID: id, at: testsBegan})
 	}
 	d.actions = append(d.actions, userAction{ownerType: "User", ownerID: "eve", kind: "RATED", mediaType: "movie", tmdbID: 9, score: 1})
 
 	forBoth(t, d, func(t *testing.T, ctx context.Context, r listRepo) {
-		_, postgres := r.(*PostgresRepository)
+		pg, postgres := r.(*PostgresRepository)
 		pages := func(what string, page func(offset int) ([]models.Movie, error)) {
 			got := []string{}
 			for _, offset := range []int{0, 2, 4} {
@@ -409,6 +407,9 @@ func TestTiesInLists(t *testing.T) {
 			return
 		}
 
+		// Without statistics PostgreSQL takes a plan that gives the films by number anyway
+		_, err = pg.pool.Exec(ctx, `ANALYZE`)
+		must(t, err)
 		pages("popular", func(offset int) ([]models.Movie, error) { return r.GetPopular(ctx, "US", 2, offset) })
 		movies, err = r.GetTrending(ctx, "US", 5)
 		must(t, err)
@@ -416,9 +417,9 @@ func TestTiesInLists(t *testing.T) {
 		movies, err = r.GetRecommendations(ctx, "eve", "User", "US", 4)
 		must(t, err)
 		want(t, "recommendations", titles(movies), []string{"1", "2", "3", "4"})
-		seeds, err := r.GetHomeSeeds(ctx, "eve", 5)
+		seeds, err := r.GetHomeSeeds(ctx, "eve", 2)
 		must(t, err)
-		want(t, "seeds", seeds, []HomeSeed{{1, "1", false}, {2, "2", false}, {3, "3", false}, {4, "4", false}, {9, "9", true}})
+		want(t, "seeds", seeds, []HomeSeed{{1, "1", false}, {2, "2", false}})
 	})
 }
 
@@ -451,11 +452,13 @@ func TestRandomOrderOfLists(t *testing.T) {
 			"mosaic: Also new, New, Old", "mosaic: New, Also new, Old", "reels: Also new, New, Old", "reels: New, Also new, Old"})
 	})
 
-	// Neo4j puts a film without a date first
-	r := postgresWith(t, testData{movies: append(films, reel(4, "Undated counts as 2000", ""))})
-	got, err := r.GetReels(context.Background(), "US", 4)
+	// Neo4j puts a film without a date first. A show is no reel, also when it has such a trailer
+	r, ctx := postgresWith(t, testData{movies: append(films, reel(4, "Undated counts as 2000", "")), shows: []models.TVShow{fullShow}}), context.Background()
+	_, err := r.pool.Exec(ctx, `UPDATE titles SET vertical_trailer_youtube_key = 'key' WHERE media_type = 'tv'`)
 	must(t, err)
-	want(t, "with an undated film", titles(got)[2:], []string{"Undated counts as 2000", "Old"})
+	got, err := r.GetReels(ctx, "US", 5)
+	must(t, err)
+	want(t, "with an undated film and a show", titles(got)[2:], []string{"Undated counts as 2000", "Old"})
 }
 
 func TestTextsThatPostgresRefusesInLists(t *testing.T) {

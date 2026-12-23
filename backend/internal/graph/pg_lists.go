@@ -249,6 +249,8 @@ func (r *PostgresRepository) GetTopNames(ctx context.Context, dimension, userID,
 	if !ok {
 		return nil, fmt.Errorf("GetTopNames: unknown dimension %q", dimension)
 	}
+	// With a prepared statement PostgreSQL would soon use one plan for everybody. It reads the whole
+	// catalogue also for a person with ten films. In this mode it makes a plan for each call.
 	rows, _ := r.pool.Query(ctx, `
 		WITH films AS (
 		    SELECT t.tmdb_id FROM titles t
@@ -262,7 +264,7 @@ func (r *PostgresRepository) GetTopNames(ctx context.Context, dimension, userID,
 		WHERE x.media_type = 'movie'
 		GROUP BY n.name
 		ORDER BY count(DISTINCT tmdb_id) DESC, n.name
-		LIMIT $3`, clean(country), userID, limit)
+		LIMIT $3`, pgx.QueryExecModeCacheDescribe, clean(country), userID, limit)
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return nil, fmt.Errorf("GetTopNames %s: %w", dimension, err)
