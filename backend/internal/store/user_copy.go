@@ -54,6 +54,7 @@ func (s *userRecordSource) Err() error { return s.err }
 func (s *PostgresStore) SaveUserCopy(ctx context.Context, takenAt time.Time, records iter.Seq2[models.UserRecord, error]) (int, error) {
 	next, stop := iter.Pull2(records)
 	defer stop()
+	source := &userRecordSource{next: next, takenAt: takenAt}
 	var n int64
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO user_copies (taken_at, records) VALUES ($1, 0)`, takenAt); err != nil {
@@ -62,7 +63,10 @@ func (s *PostgresStore) SaveUserCopy(ctx context.Context, takenAt time.Time, rec
 		var err error
 		n, err = tx.CopyFrom(ctx, pgx.Identifier{"user_copy_records"},
 			[]string{"taken_at", "owner_type", "owner_id", "kind", "media_type", "tmdb_id", "props"},
-			&userRecordSource{next: next, takenAt: takenAt})
+			source)
+		if source.err != nil {
+			return source.err // Postgres only repeats its text
+		}
 		if err != nil {
 			return err
 		}
