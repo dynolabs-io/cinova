@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,10 +24,15 @@ import (
 
 const (
 	defaultLimit = 20
-	axonTimeout  = 60 * time.Second
+
+	// modelTimeout is for all questions to the model together. The app waits 15 seconds,
+	// and the search in the titles needs some of them when the model is slow.
+	modelTimeout = 10 * time.Second
 
 	maxQueryLen = 300
 )
+
+var countryCode = regexp.MustCompile(`^[A-Za-z]{2}$`)
 
 // titleRepo finds films and shows.
 type titleRepo interface {
@@ -55,7 +61,7 @@ func NewHandler(neo *graph.Driver, redis *store.RedisStore, cfg *config.Config) 
 		redis:  redis,
 		cfg:    cfg,
 		client: &http.Client{
-			Timeout: axonTimeout,
+			Timeout: modelTimeout,
 		},
 	}
 }
@@ -94,6 +100,11 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	if country == "" {
 		country = "US"
 	}
+	if !countryCode.MatchString(country) {
+		writeError(w, "invalid_request", "country must be a two-letter code", http.StatusBadRequest)
+		return
+	}
+	country = strings.ToUpper(country)
 
 	if q == "" {
 		writeError(w, "invalid_request", "query parameter 'q' is required", http.StatusBadRequest)
@@ -134,7 +145,8 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	filter, explanation, err := h.translateQuery(r.Context(), q, country)
-	if err != nil {
+	understood := err == nil
+	if !understood {
 		log.Error().Err(err).Str("query", q).Msg("axon translation failed, searching titles")
 		filter = graph.SearchFilter{Title: q}
 	} else {
@@ -164,9 +176,11 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 		"total":   len(results),
 	}
 
-	// Cache the results
-	if err := h.redis.CacheSearchResults(r.Context(), q, country, response); err != nil {
-		log.Warn().Err(err).Msg("failed to cache search results")
+	// Results of the title search are not kept: the model may answer a minute later
+	if understood {
+		if err := h.redis.CacheSearchResults(r.Context(), q, country, response); err != nil {
+			log.Warn().Err(err).Msg("failed to cache search results")
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -180,6 +194,8 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 // translateQuery lets the model turn a search request into a filter. The model answers in
 // JSON but does not always keep to the form, so a wrong answer is asked for once more.
 func (h *Handler) translateQuery(ctx context.Context, query, country string) (graph.SearchFilter, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, h.client.Timeout)
+	defer cancel()
 	var err error
 	for range 2 {
 		var content string

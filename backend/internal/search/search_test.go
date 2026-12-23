@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
@@ -53,18 +54,29 @@ func TestParseFilterLimitsWhatTheModelSays(t *testing.T) {
 
 type fakeTitles struct{ got []graph.SearchFilter }
 
-func (f *fakeTitles) SearchTitles(_ context.Context, filter graph.SearchFilter, _ string, _ int) ([]models.SearchResult, error) {
+func (f *fakeTitles) SearchTitles(ctx context.Context, filter graph.SearchFilter, _ string, _ int) ([]models.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.got = append(f.got, filter)
 	return []models.SearchResult{{TMDBID: 949, Title: "Heat"}}, nil
 }
 
-type noCache struct{}
+type noCache struct{ kept *int }
 
 func (noCache) CheckRateLimit(context.Context, string) (bool, int, error) { return true, 1, nil }
 func (noCache) GetCachedSearchResults(context.Context, string, string) ([]byte, error) {
 	return nil, nil
 }
-func (noCache) CacheSearchResults(context.Context, string, string, interface{}) error { return nil }
+func (c noCache) CacheSearchResults(context.Context, string, string, interface{}) error {
+	*c.kept++
+	return nil
+}
+
+// late is an answer that comes after the time for the model is over.
+const late = "late"
+
+var kept int // how many results the last search put into the cache
 
 // ask sends one search while the model gives the answers in turn. An empty answer is a failure of the model.
 func ask(t *testing.T, q string, answers ...string) (status int, filters []graph.SearchFilter, requests []chatRequest, body string) {
@@ -79,6 +91,10 @@ func ask(t *testing.T, q string, answers ...string) (status int, filters []graph
 		if len(requests) <= len(answers) {
 			answer = answers[len(requests)-1]
 		}
+		if answer == late {
+			<-r.Context().Done()
+			return
+		}
 		if answer == "" {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -87,7 +103,10 @@ func ask(t *testing.T, q string, answers ...string) (status int, filters []graph
 	}))
 	defer axon.Close()
 	titles := &fakeTitles{}
-	h := &Handler{titles: titles, redis: noCache{}, cfg: &config.Config{AxonURL: axon.URL}, client: axon.Client()}
+	kept = 0
+	client := axon.Client()
+	client.Timeout = 300 * time.Millisecond
+	h := &Handler{titles: titles, redis: noCache{&kept}, cfg: &config.Config{AxonURL: axon.URL}, client: client}
 	rec := httptest.NewRecorder()
 	h.SearchHandler(rec, httptest.NewRequest(http.MethodGet, "/api/v1/search?q="+url.QueryEscape(q), nil))
 	return rec.Code, titles.got, requests, rec.Body.String()
@@ -98,8 +117,8 @@ func TestSearchUsesTheFilterOfTheModel(t *testing.T) {
 	if status != 200 || !reflect.DeepEqual(filters, []graph.SearchFilter{{Topics: []string{"heist"}}}) || !strings.Contains(body, `"match_reason":"Films about a heist."`) {
 		t.Fatalf("%d %+v %s", status, filters, body)
 	}
-	if len(requests) != 1 || requests[0].ResponseFormat.Type != "json_object" {
-		t.Fatalf("requests: %+v", requests)
+	if len(requests) != 1 || requests[0].ResponseFormat.Type != "json_object" || kept != 1 {
+		t.Fatalf("kept %d, requests: %+v", kept, requests)
 	}
 }
 
@@ -111,15 +130,28 @@ func TestSearchAsksOnceMoreThenSearchesTitles(t *testing.T) {
 	for name, answers := range map[string][]string{
 		"useless answers": {`{"where_clause":"true"}`, `{}`, `{"topics":["never asked"]}`},
 		"model is down":   nil,
+		"model is slow":   {late},
+		"bad, then slow":  {`{}`, late},
 	} {
 		status, filters, _, _ := ask(t, hostile, answers...)
 		if status != 200 || !reflect.DeepEqual(filters, []graph.SearchFilter{{Title: hostile}}) {
 			t.Errorf("%s: %d %+v", name, status, filters)
 		}
+		if kept != 0 {
+			t.Errorf("%s: the title search was put into the cache", name)
+		}
 	}
 }
 
 func TestSearchRefusesEmptyAndLongRequests(t *testing.T) {
+	if status, filters, _, _ := ask(t, "a&country=US:2001", `{"topics":["x"]}`); status != 200 || len(filters) != 1 {
+		t.Errorf("text that looks like a parameter: %d", status)
+	}
+	rec := httptest.NewRecorder()
+	(&Handler{}).SearchHandler(rec, httptest.NewRequest(http.MethodGet, "/api/v1/search?q=a&country=US:2001", nil))
+	if rec.Code != 400 {
+		t.Errorf("a wrong country was accepted: %d", rec.Code)
+	}
 	for _, q := range []string{"", "   ", strings.Repeat("é", maxQueryLen+1)} {
 		if status, filters, requests, _ := ask(t, q, `{"topics":["x"]}`); status != 400 || len(filters)+len(requests) != 0 {
 			t.Errorf("%d characters: status %d", len(q), status)

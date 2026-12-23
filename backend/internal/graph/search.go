@@ -3,7 +3,9 @@ package graph
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	neo4j "github.com/neo4j/neo4j-go-driver/v5/neo4j"
 
@@ -30,7 +32,7 @@ var searchCypher = `
 	MATCH (n)
 	WHERE (n:Movie OR n:TVShow)
 	  AND ($media_type = '' OR ($media_type = 'movie' AND n:Movie) OR ($media_type = 'tv' AND n:TVShow))
-	  AND ($title = '' OR toLower(coalesce(n.title, n.name, '')) CONTAINS $title)
+	  AND ($title = '' OR ` + foldCypher("coalesce(n.title, n.name, '')") + ` CONTAINS $title)
 	  AND ($min_date = '' OR coalesce(n.release_date, n.first_air_date, '') >= $min_date)
 	  AND ($max_date = '' OR (coalesce(n.release_date, n.first_air_date, '') <> ''
 	                          AND coalesce(n.release_date, n.first_air_date) <= $max_date))
@@ -39,14 +41,13 @@ var searchCypher = `
 	  AND all(names IN $genres WHERE EXISTS {
 	        MATCH (n)-[:IN_GENRE]->(g:Genre) WHERE any(x IN names WHERE toLower(g.name) CONTAINS x) })
 	  AND all(person IN $people WHERE EXISTS {
-	        MATCH (n)<-[:ACTED_IN|DIRECTED|CREATED]-(p:Person) WHERE ` + buildCypherAsciiName("p.name") + ` CONTAINS person })
+	        MATCH (n)<-[:ACTED_IN|DIRECTED|CREATED]-(p:Person) WHERE ` + foldCypher("p.name") + ` CONTAINS person })
 	  AND (size($providers) = 0 OR EXISTS {
 	        MATCH (n)-[:AVAILABLE_ON {country: $country}]->(v:Provider)
-	        WHERE any(x IN $providers WHERE toLower(v.provider_name) CONTAINS x) })
+	        WHERE any(x IN $providers WHERE ` + providerKeyCypher("v.provider_name") + ` CONTAINS x) })
 	  AND (size($topics) = 0
-	       OR any(x IN $topics WHERE toLower(coalesce(n.title, n.name, '')) CONTAINS x
-	                              OR toLower(coalesce(n.overview, '')) CONTAINS x)
-	       OR EXISTS { MATCH (n)-[:HAS_THEME|HAS_MOOD]->(t) WHERE any(x IN $topics WHERE toLower(t.name) CONTAINS x) })
+	       OR any(x IN $topics WHERE coalesce(n.title, n.name, '') =~ x OR coalesce(n.overview, '') =~ x)
+	       OR EXISTS { MATCH (n)-[:HAS_THEME|HAS_MOOD]->(t) WHERE any(x IN $topics WHERE t.name =~ x) })
 	WITH n ORDER BY coalesce(n.cinova_score, 0) DESC, coalesce(n.popularity, 0) DESC, n.tmdb_id LIMIT $limit
 	OPTIONAL MATCH (n)-[:IN_GENRE]->(g:Genre)
 	WITH n, collect(DISTINCT {id: g.id, name: g.name}) AS genres
@@ -67,11 +68,11 @@ func (r *MovieRepository) SearchTitles(ctx context.Context, f SearchFilter, coun
 	}
 	params := map[string]interface{}{
 		"media_type":  f.MediaType,
-		"title":       strings.ToLower(f.Title),
+		"title":       fold(f.Title),
 		"genres":      genres,
-		"topics":      lowerAll(f.Topics),
-		"people":      asciiNames(f.People),
-		"providers":   lowerAll(f.Providers),
+		"topics":      topicPatterns(f.Topics),
+		"people":      foldAll(f.People),
+		"providers":   providerKeys(f.Providers),
 		"min_date":    "",
 		"max_date":    "",
 		"min_rating":  f.MinRating,
@@ -125,6 +126,21 @@ func (r *MovieRepository) SearchTitles(ctx context.Context, f SearchFilter, coun
 		results = append(results, res)
 	}
 	return results, nil
+}
+
+// topicPatterns finds topics at the start of a word, so "robot" finds "robots" but "rain"
+// does not find "train". A topic of up to three letters must be a whole word: "ai" is not
+// in "aim". The topic itself is quoted, it is never read as a pattern.
+func topicPatterns(topics []string) []string {
+	out := make([]string, len(topics))
+	for i, t := range topics {
+		end := ""
+		if utf8.RuneCountInString(t) <= 3 {
+			end = `(?![\p{L}\p{N}])`
+		}
+		out[i] = `(?isu).*(?<![\p{L}\p{N}])` + regexp.QuoteMeta(t) + end + `.*`
+	}
+	return out
 }
 
 func lowerAll(ss []string) []string {
