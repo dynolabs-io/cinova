@@ -42,6 +42,8 @@ type Config struct {
 
 	YouTubeAPIKey string // for YouTube Data API v3 (video aspect ratio lookup)
 
+	ExpoAccessToken string // for the Expo push service, only with enhanced push security (optional)
+
 	LogLevel string
 }
 
@@ -69,6 +71,7 @@ func Load() (*Config, error) {
 		TemporalAddress:   getEnv("TEMPORAL_ADDRESS", ""),
 		GroqAPIKey:        getEnv("GROQ_API_KEY", ""),
 		YouTubeAPIKey:     getEnv("YOUTUBE_API_KEY", ""),
+		ExpoAccessToken:   getEnv("EXPO_ACCESS_TOKEN", ""),
 		LogLevel:          getEnv("LOG_LEVEL", "info"),
 		JWTAccessTTLSec:  getEnvInt("JWT_ACCESS_TTL_SEC", 900),   // 15 min
 		JWTRefreshTTLSec: getEnvInt("JWT_REFRESH_TTL_SEC", 2592000), // 30 days

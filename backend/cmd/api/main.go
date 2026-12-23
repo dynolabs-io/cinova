@@ -201,6 +201,7 @@ func main() {
 				r.Post("/dismiss", interactionHandler.Dismiss)
 				r.Get("/watchlist", interactionHandler.GetWatchlist)
 				r.Post("/push-token", pushTokenHandler.RegisterPushToken)
+				r.Delete("/push-token", pushTokenHandler.DeletePushToken)
 				r.Get("/scoring-profile", scoringHandler.GetScoringProfile)
 				r.Put("/scoring-profile", scoringHandler.SetScoringProfile)
 				r.Post("/chat", chatHandler.Chat)

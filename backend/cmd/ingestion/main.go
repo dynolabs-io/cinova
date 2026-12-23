@@ -18,7 +18,9 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/enrichment"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/notify"
 	"github.com/dynolabs-io/cinova/backend/internal/scoring"
+	"github.com/dynolabs-io/cinova/backend/internal/store"
 	"github.com/dynolabs-io/cinova/backend/internal/tmdb"
 	"github.com/dynolabs-io/cinova/backend/internal/wikidata"
 	"github.com/dynolabs-io/cinova/backend/internal/youtube"
@@ -35,7 +37,7 @@ const (
 )
 
 func main() {
-	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, score-recompute, vertical-trailers, or worker")
+	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, score-recompute, vertical-trailers, notify, or worker")
 	mediaType      := flag.String("media-type", "all", "media type: movie, tvshow, or all")
 	country        := flag.String("country", "US", "ISO 3166-1 alpha-2 country code for streaming providers")
 	minVotes       := flag.Int("min-votes", 100, "minimum vote_count to include (quality filter)")
@@ -128,11 +130,33 @@ func main() {
 		}
 	case "vertical-trailers":
 		runVerticalTrailerIngestion(ctx, movieRepo, cfg.YouTubeAPIKey, *batchSize)
+	case "notify":
+		if err := runNotify(ctx, cfg, tmdbClient, movieRepo, limiter); err != nil {
+			log.Fatal().Err(err).Msg("notification run finished with errors")
+		}
 	default:
-		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, score-recompute, vertical-trailers, or worker")
+		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, score-recompute, vertical-trailers, notify, or worker")
 	}
 
 	log.Info().Msg("ingestion complete")
+}
+
+// runNotify sends push notifications. It is the only mode that uses Postgres.
+func runNotify(ctx context.Context, cfg *config.Config, tmdbClient *tmdb.Client, repo *graph.MovieRepository, limiter *rate.Limiter) error {
+	pg, err := store.NewPostgresStore(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pg.Close()
+
+	runner := notify.Runner{
+		Store:     pg,
+		Graph:     repo,
+		Providers: tmdbClient,
+		Sender:    notify.NewExpoClient(cfg.ExpoAccessToken),
+		Limiter:   limiter,
+	}
+	return runner.Run(ctx)
 }
 
 // ── Full Movie Ingestion ───────────────────────────────────────────────────────

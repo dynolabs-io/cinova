@@ -103,6 +103,7 @@ func (d *Driver) EnsureSchema(ctx context.Context) error {
 		`CREATE CONSTRAINT mood_name      IF NOT EXISTS FOR (m:Mood)    REQUIRE m.name IS UNIQUE`,
 		`CREATE CONSTRAINT user_id        IF NOT EXISTS FOR (u:User)    REQUIRE u.id IS UNIQUE`,
 		`CREATE CONSTRAINT session_uuid   IF NOT EXISTS FOR (s:Session) REQUIRE s.uuid IS UNIQUE`,
+		`CREATE INDEX session_id         IF NOT EXISTS FOR (s:Session) ON (s.id)`,
 		`CREATE INDEX movie_popularity   IF NOT EXISTS FOR (m:Movie)   ON (m.popularity)`,
 		`CREATE INDEX tv_popularity      IF NOT EXISTS FOR (t:TVShow)  ON (t.popularity)`,
 		`CREATE INDEX movie_score        IF NOT EXISTS FOR (m:Movie)   ON (m.cinova_score)`,

@@ -94,16 +94,6 @@ CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id    ON refresh_tokens(user_
 CREATE INDEX IF NOT EXISTS idx_anon_sessions_user_id     ON anonymous_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_anon_sessions_device_id   ON anonymous_sessions(device_id);
 
-CREATE TABLE IF NOT EXISTS push_tokens (
-    user_id    TEXT        NOT NULL PRIMARY KEY,
-    token      TEXT        NOT NULL,
-    platform   TEXT        NOT NULL DEFAULT 'unknown',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_push_tokens_token ON push_tokens (token);
-
 CREATE TABLE IF NOT EXISTS chat_messages (
     id         BIGSERIAL    PRIMARY KEY,
     user_id    TEXT,
@@ -121,7 +111,7 @@ CREATE INDEX IF NOT EXISTS idx_chat_messages_user    ON chat_messages (user_id, 
 ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conv_id TEXT;
 UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '') WHERE conv_id IS NULL;
 CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conv_id, created_at);
-`
+` + pushSchema
 	_, err := s.pool.Exec(ctx, ddl)
 	return err
 }
@@ -284,7 +274,7 @@ func (s *PostgresStore) CreateAnonymousSession(ctx context.Context, uuid, device
 }
 
 // MergeAnonymousSession marks an anonymous session as merged into the given
-// user account and moves its chat messages there. The caller is responsible for
+// user account and moves its chat messages and devices there. The caller is responsible for
 // also merging Neo4j graph edges (see graph.MergeSessionToUser).
 func (s *PostgresStore) MergeAnonymousSession(ctx context.Context, sessionUUID, userID string) error {
 	_, err := s.pool.Exec(ctx, `
@@ -292,6 +282,10 @@ func (s *PostgresStore) MergeAnonymousSession(ctx context.Context, sessionUUID, 
 		    UPDATE anonymous_sessions
 		    SET merged_at = now(), user_id = $1
 		    WHERE uuid = $2 AND merged_at IS NULL
+		), devices AS (
+		    UPDATE push_devices
+		    SET owner_id = $1, owner_type = 'User'
+		    WHERE owner_id = $2 AND owner_type = 'Session'
 		)
 		UPDATE chat_messages
 		SET user_id = $1

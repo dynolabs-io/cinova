@@ -137,6 +137,32 @@ func (r *MovieRepository) GetWatchlist(ctx context.Context, ownerID string, owne
 	return movies, nil
 }
 
+// GetSavedMovies returns the movies on the watchlists of several owners, by owner ID.
+func (r *MovieRepository) GetSavedMovies(ctx context.Context, ownerType string, ownerIDs []string) (map[string][]models.SavedMovie, error) {
+	records, err := r.driver.RunQuery(ctx, fmt.Sprintf(`
+		UNWIND $owner_ids AS owner_id
+		MATCH (:%s {id: owner_id})-[rel:SAVED]->(m:Movie)
+		RETURN owner_id, m.tmdb_id AS tmdb_id, m.title AS title, rel.saved_at AS saved_at
+	`, ownerType), map[string]interface{}{"owner_ids": ownerIDs})
+	if err != nil {
+		return nil, fmt.Errorf("GetSavedMovies query: %w", err)
+	}
+
+	saved := map[string][]models.SavedMovie{}
+	for _, rec := range records {
+		row := rec.AsMap()
+		savedAt, err := time.Parse(time.RFC3339, strVal(row["saved_at"]))
+		if err != nil {
+			return nil, fmt.Errorf("GetSavedMovies saved_at: %w", err)
+		}
+		ownerID := strVal(row["owner_id"])
+		saved[ownerID] = append(saved[ownerID], models.SavedMovie{
+			TMDBID: int64Val(row["tmdb_id"]), Title: strVal(row["title"]), SavedAt: savedAt,
+		})
+	}
+	return saved, nil
+}
+
 // MergeSessionToUser re-assigns all interaction edges from a Session node to a User node.
 // This is called when an anonymous user completes signup or login.
 // After merging, the Session node is deleted.
