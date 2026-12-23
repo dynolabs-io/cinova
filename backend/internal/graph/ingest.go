@@ -566,6 +566,16 @@ func (r *Repository) ForgetLoads(ctx context.Context, loads []string) error {
 	return nil
 }
 
+// Vacuum tidies up after a load and renews what PostgreSQL knows about the tables of the catalogue.
+// Without that it can choose plans that take minutes for a search with several filters.
+func (r *Repository) Vacuum(ctx context.Context) error {
+	if _, err := r.pool.Exec(ctx, `VACUUM (ANALYZE) titles, title_search, genres, title_genres, tags, title_tags,
+		people, title_people, influences, awards, title_awards, providers, title_providers`); err != nil {
+		return fmt.Errorf("vacuum: %w", err)
+	}
+	return nil
+}
+
 // sampledTitle is what the quality reports look at. The providers are those in the US.
 type sampledTitle struct {
 	title, overview, wikidataID, plot, synopsis, editorial string

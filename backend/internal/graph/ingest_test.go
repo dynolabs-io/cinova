@@ -1019,3 +1019,13 @@ func TestInfluenceOfDirectors(t *testing.T) {
 	wantScores(t, "new people", scores(t, r), expected)
 	want(t, "titles whose score is not the sum", lines(t, r, `SELECT title FROM titles WHERE cinova_score <> base_score + prestige_points`), []string{})
 }
+
+func TestVacuumReachesTheWholeCatalogue(t *testing.T) {
+	r := postgresWith(t, testData{movies: []models.Movie{fullMovie}})
+	must(t, r.Vacuum(context.Background()))
+	// PostgreSQL knows no number of rows for a table that was never analyzed
+	want(t, "tables without statistics", lines(t, r, `
+		SELECT relname FROM pg_class WHERE relnamespace = current_schema()::regnamespace AND relkind = 'r' AND reltuples < 0
+		ORDER BY relname`), []string{"anonymous_sessions", "chat_messages", "full_loads", "push_alerts", "push_devices",
+		"refresh_tokens", "scoring_profiles", "streaming_checks", "user_titles", "users"})
+}

@@ -104,6 +104,9 @@ func main() {
 		if errors.Join(failed...) == nil {
 			failed = append(failed, repo.ForgetLoads(ctx, loads))
 		}
+		if err := repo.Vacuum(ctx); err != nil {
+			log.Warn().Err(err).Msg("no new statistics of the titles: searches can be slow until PostgreSQL makes them itself")
+		}
 	case "delta":
 		if *mediaType == "movie" || *mediaType == "all" {
 			failed = append(failed, runDeltaIngestion(ctx, tmdbClient, repo, wikiClient, *country, limiter))
@@ -529,13 +532,20 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-func storeMovie(ctx context.Context, repo *graph.Repository, movie *models.Movie) error {
+// filmStore is the part of the repository that stores what TMDB and Wikidata tell about films.
+type filmStore interface {
+	UpsertMovie(ctx context.Context, m *models.Movie) error
+	UpsertMovieAward(ctx context.Context, tmdbID int64, award models.Award) error
+	UpsertInfluenceRelationship(ctx context.Context, directorName, influencerName string) error
+}
+
+func storeMovie(ctx context.Context, repo filmStore, movie *models.Movie) error {
 	if err := repo.UpsertMovie(ctx, movie); err != nil {
 		return err
 	}
 	for _, award := range movie.Awards {
 		if err := repo.UpsertMovieAward(ctx, movie.TMDBID, award); err != nil {
-			log.Debug().Err(err).Int64("tmdb_id", movie.TMDBID).Str("award", award.AwardName).Msg("award upsert failed")
+			return fmt.Errorf("award %s: %w", award.AwardName, err)
 		}
 	}
 	return nil
@@ -712,18 +722,21 @@ func runWikidataInfluences(ctx context.Context, repo *graph.Repository, wikiClie
 		return fmt.Errorf("influences between directors from Wikidata: %w", err)
 	}
 
-	log.Info().Int("pairs", len(influences)).Msg("Wikidata influences fetched")
+	if err := storeInfluences(ctx, repo, influences); err != nil {
+		return err
+	}
+	log.Info().Int("pairs", len(influences)).Msg("influences between directors stored")
+	return nil
+}
 
-	upserted := 0
+// storeInfluences stops at the first failure. The write was repeated for half a minute then, so
+// the database is away and the others would fail too, one after the other.
+func storeInfluences(ctx context.Context, repo filmStore, influences []wikidata.InfluenceWithLabels) error {
 	for _, inf := range influences {
 		if err := repo.UpsertInfluenceRelationship(ctx, inf.DirectorName, inf.InfluencerName); err != nil {
-			log.Debug().Err(err).Str("director", inf.DirectorName).Msg("upsert influence failed")
-			continue
+			return fmt.Errorf("influence of %s on %s: %w", inf.InfluencerName, inf.DirectorName, err)
 		}
-		upserted++
 	}
-
-	log.Info().Int("upserted", upserted).Msg("Wikidata influence graph wired")
 	return nil
 }
 
