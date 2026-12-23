@@ -1,0 +1,76 @@
+{{- /*
+The cache: one Valkey without a volume. The image takes a password only as an argument or from its
+configuration file, so the start writes that line to a file in memory; printf is a builtin of the
+shell, and the password is in no argument and in no environment.
+*/ -}}
+{{- if and (include "cinova.ready" .) .Values.cache.install }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-valkey
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cinova.labels" (dict "root" . "component" "valkey") | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "cinova.selector" (dict "root" . "component" "valkey") | nindent 4 }}
+  ports:
+    - {name: valkey, port: 6379, targetPort: valkey, protocol: TCP}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-valkey
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cinova.labels" (dict "root" . "component" "valkey") | nindent 4 }}
+    openova.io/singleton-db: "true"
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cinova.selector" (dict "root" . "component" "valkey") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "cinova.labels" (dict "root" . "component" "valkey") | nindent 8 }}
+      annotations:
+        {{- include "cinova.checksum" (dict "root" . "names" (list "valkey-password")) | nindent 8 }}
+    spec:
+      {{- include "cinova.pod" . | nindent 6 }}
+      securityContext:
+        {{- include "cinova.podSecurity" (dict "uid" 999 "gid" 1000) | nindent 8 }}
+      containers:
+        - name: valkey
+          image: {{ include "cinova.proxyImage" (dict "root" . "image" .Values.cache.image) | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["tini", "--", "/bin/sh", "-euc"]
+          args:
+            - |
+              umask 077
+              printf 'requirepass %s\n' "$(cat /var/run/secrets/openova/valkey-password/value)" > /run/valkey/auth.conf
+              exec valkey-server /run/valkey/auth.conf --save '' --appendonly no \
+                --maxmemory {{ .Values.cache.maxmemory }} --maxmemory-policy allkeys-lru
+          ports:
+            - {name: valkey, containerPort: 6379, protocol: TCP}
+          livenessProbe:
+            tcpSocket: {port: valkey}
+            periodSeconds: 20
+          readinessProbe:
+            tcpSocket: {port: valkey}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.cache.resources | nindent 12 }}
+          securityContext:
+            {{- include "cinova.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            {{- include "cinova.secretMounts" (dict "names" (list "valkey-password")) | trim | nindent 12 }}
+            - {name: run, mountPath: /run/valkey}
+      volumes:
+        {{- include "cinova.secretVolumes" (dict "root" . "names" (list "valkey-password")) | trim | nindent 8 }}
+        - name: run
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+{{- end }}

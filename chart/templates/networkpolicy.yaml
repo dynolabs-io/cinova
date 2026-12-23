@@ -1,0 +1,143 @@
+{{- /*
+What the pods of the release may reach and who may reach them. Policies add up, and the Organization's
+own one already opens to every pod its whole namespace, DNS, OpenBao, the API server and the model
+gateway. So there these decide about the outside hosts alone: each client reaches its own. The other
+rules hold where the release stands without that policy.
+
+  <release>-<client>  the API, each job and the function test: out to cluster DNS and to what the values
+                      say this client needs; into the API from the shared gateway and the function test
+  <release>-neo4j     in from the API and the jobs
+  <release>-valkey    in from the clients that call the models
+
+Those of the clients are CiliumNetworkPolicies: only they can name a host (toFQDNs) and the gateway
+(the entity ingress). A host name works only where the lookups pass Cilium's DNS proxy, which rules.dns
+turns on. OpenBao is no destination of these pods: the driver on the node reads it for them.
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $clients := include "cinova.clients" . | fromJson }}
+{{- if .Capabilities.APIVersions.Has "cilium.io/v2" }}
+{{- range $client, $needs := merge (dict "function-test" dict) $clients }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-{{ $client }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "cinova.labels" (dict "root" $ "component" $client) | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "cinova.selector" (dict "root" $ "component" $client) | nindent 6 }}
+  {{- if eq $client "api" }}
+  ingress:
+    - fromEntities: [ingress]
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    - fromEndpoints:
+        - matchLabels:
+            {{- include "cinova.selector" (dict "root" $ "component" "function-test") | nindent 12 }}
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+  {{- end }}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: "53", protocol: UDP}
+            - {port: "53", protocol: TCP}
+          rules:
+            dns:
+              - matchPattern: "*"
+    {{- if eq $client "function-test" }}
+    - toEndpoints:
+        - matchLabels:
+            {{- include "cinova.selector" (dict "root" $ "component" "api") | nindent 12 }}
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    {{- else }}
+    - toEndpoints:
+        - matchLabels:
+            {{- include "cinova.selector" (dict "root" $ "component" "neo4j") | nindent 12 }}
+      toPorts: [{ports: [{port: "7687", protocol: TCP}]}]
+    {{- if $needs.postgres }}
+    # The pods of the bound PostgreSQL; the binding's Service forwards to this port.
+    - toEndpoints:
+        - matchExpressions:
+            - {key: cnpg.io/cluster, operator: Exists}
+      toPorts: [{ports: [{port: "5432", protocol: TCP}]}]
+    {{- end }}
+    {{- if has "model-key" $needs.keys }}
+    # The cache: that of this chart, or one in the same namespace.
+    - toEndpoints:
+        {{- if $.Values.cache.host }}
+        - {}
+        {{- else }}
+        - matchLabels:
+            {{- include "cinova.selector" (dict "root" $ "component" "valkey") | nindent 12 }}
+        {{- end }}
+      toPorts: [{ports: [{port: {{ $.Values.cache.port | quote }}, protocol: TCP}]}]
+    # A selector that names no cluster matches this cluster alone; the gateway may answer from another
+    # region.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: model-gateway
+            catalyst.openova.io/model-plane: gateway
+          matchExpressions:
+            - {key: io.cilium.k8s.policy.cluster, operator: Exists}
+      toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
+    {{- end }}
+    {{- with $needs.hosts }}
+    - toFQDNs:
+        {{- range . }}
+        - {{ ternary "matchPattern" "matchName" (contains "*" .) }}: {{ . | quote }}
+        {{- end }}
+      toPorts: [{ports: [{port: "443", protocol: TCP}]}]
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- $callers := list }}
+{{- range $client, $needs := $clients }}{{ if has "model-key" $needs.keys }}{{ $callers = append $callers $client }}{{ end }}{{ end }}
+{{- $stores := list }}
+{{- if .Values.graph.install }}{{ $stores = append $stores (dict "name" "neo4j" "port" 7687 "clients" (keys $clients | sortAlpha)) }}{{ end }}
+{{- if .Values.cache.install }}{{ $stores = append $stores (dict "name" "valkey" "port" 6379 "clients" $callers) }}{{ end }}
+{{- range $stores }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-{{ .name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "cinova.labels" (dict "root" $ "component" .name) | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "cinova.selector" (dict "root" $ "component" .name) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bp-cinova
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: {{ .clients | toJson }}
+      ports:
+        - {protocol: TCP, port: {{ .port }}}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- end }}
+{{- end }}
