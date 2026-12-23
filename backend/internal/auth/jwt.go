@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 )
 
 // TokenKind distinguishes access from refresh tokens.
@@ -59,6 +60,9 @@ func (s *JWTService) generate(userID, sessionID string, anonymous bool, kind Tok
 		Anonymous: anonymous,
 		Kind:      kind,
 		RegisteredClaims: jwt.RegisteredClaims{
+			// Times have a resolution of one second. Without an ID, two tokens issued
+			// in the same second would be equal, and refresh tokens must be unique.
+			ID:        uuid.NewString(),
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			Issuer:    "cinova",

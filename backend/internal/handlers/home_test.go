@@ -134,7 +134,7 @@ func TestSignedInHomeFeed(t *testing.T) {
 		}
 	}
 	all := strings.Join(titles, "|")
-	want := "New releases|Because you liked The Godfather|Because you saved Heat|Now on Netflix|Films about loyalty|In a dark mood"
+	want := "New releases|Because you liked The Godfather|Because you saved Heat|Now on Netflix|Films about loyalty|In the mood for something dark"
 	if all != want { // the awards row only had a dismissed film, so it is left out
 		t.Fatalf("rows:\n%s\nwant:\n%s", all, want)
 	}

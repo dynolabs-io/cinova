@@ -223,7 +223,7 @@ func topNameRow(ctx context.Context, repo homeRepo, dimension, userID, country s
 	case "theme":
 		row.Title, row.Filter, fallback = "Films about "+name, &models.DiscoverFilter{Theme: name}, "Explores "+name
 	case "mood":
-		row.Title, row.Filter, fallback = "In a "+strings.ToLower(name)+" mood", &models.DiscoverFilter{Mood: name}, "Mood: "+strings.ToLower(name)
+		row.Title, row.Filter, fallback = "In the mood for something "+strings.ToLower(name), &models.DiscoverFilter{Mood: name}, "Mood: "+strings.ToLower(name)
 	default:
 		return nil, fmt.Errorf("home feed: unknown dimension %q", dimension)
 	}
