@@ -10,8 +10,8 @@ import (
 )
 
 // PostgreSQL stores what fold, providerKey and topicText return, and search compares it with the
-// question. After a change to one of them the stored texts are old until the next full load:
-// run --mode=full --restart.
+// question. After a change to one of them the stored texts are old: run --mode=full --restart. That
+// does not write themes and moods, so the change has to bring an update of the table tags.
 
 // foldPairs is what fold and foldCypher replace after they have split letters from their
 // accents: the accents of Latin letters go, and letters that cannot be split get their
