@@ -45,6 +45,36 @@ type homeCache interface {
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 }
 
+// cachedNames keeps the names that are the same for everybody in a country for as long as the feed.
+// They are counted in the whole catalogue, and also people with an account get them.
+type cachedNames struct {
+	homeRepo
+	cache homeCache
+}
+
+func (c cachedNames) GetTopNames(ctx context.Context, dimension, userID, country string, limit int) ([]string, error) {
+	if userID != "" {
+		return c.homeRepo.GetTopNames(ctx, dimension, userID, country, limit)
+	}
+	var names []string
+	key := fmt.Sprintf("cinova:home:names:%s:%s:%d", dimension, country, limit)
+	if cached, err := c.cache.Get(ctx, key); err == nil && json.Unmarshal([]byte(cached), &names) == nil {
+		return names, nil
+	}
+	names, err := c.homeRepo.GetTopNames(ctx, dimension, "", country, limit)
+	if err != nil || len(names) == 0 { // before the first load there are none
+		return names, err
+	}
+	data, err := json.Marshal(names)
+	if err == nil {
+		err = c.cache.Set(ctx, key, string(data), homeCacheTTL)
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("failed to cache the names for home")
+	}
+	return names, nil
+}
+
 // HomeHandler serves the home feed.
 type HomeHandler struct {
 	repo  homeRepo
@@ -84,7 +114,7 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	feed, err := buildHomeFeed(r.Context(), h.repo, userID, country, time.Now().UTC())
+	feed, err := buildHomeFeed(r.Context(), cachedNames{h.repo, h.cache}, userID, country, time.Now().UTC())
 	if err != nil {
 		log.Error().Err(err).Str("country", country).Bool("personalized", userID != "").Msg("GetHome")
 	}

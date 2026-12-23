@@ -32,6 +32,7 @@ import (
 const (
 	intentTimeout    = 15 * time.Second
 	recommendTimeout = 60 * time.Second
+	tasteTimeout     = 3 * time.Second
 	historyLimit     = 10 // turns kept as context
 	defaultMinScore  = 55.0 // raised from 40 — filters out low-quality titles
 )
@@ -229,9 +230,15 @@ Rules:
 
 // ── Service ──────────────────────────────────────────────────────────────────
 
+// titleSource is the part of the graph repository that the chat needs.
+type titleSource interface {
+	GetChatCandidates(ctx context.Context, f graph.ChatFilters, country string) ([]models.MovieSummary, error)
+	GetUserChatContext(ctx context.Context, ownerID string) (*graph.UserChatContext, error)
+}
+
 // Service is the AI film concierge chat service.
 type Service struct {
-	repo     *graph.Repository
+	repo     titleSource
 	pg       *store.PostgresStore
 	cfg      *config.Config
 	client   *http.Client
@@ -997,12 +1004,19 @@ func (s *Service) streamAxonToSSE(
 }
 
 // userContext returns what is known about the taste of the account or, without one, the session.
+// The chat works without it, so it is nil when the database does not give it quickly.
 func (s *Service) userContext(ctx context.Context, userID, sessionID string) *graph.UserChatContext {
 	ownerID := userID
 	if ownerID == "" {
 		ownerID = sessionID
 	}
-	userCtx, _ := s.repo.GetUserChatContext(ctx, ownerID)
+	ctx, cancel := context.WithTimeout(ctx, tasteTimeout)
+	defer cancel()
+	userCtx, err := s.repo.GetUserChatContext(ctx, ownerID)
+	if err != nil {
+		log.Warn().Err(err).Str("owner", ownerID).Msg("chat: the answer does not know the taste of the person")
+		return nil
+	}
 	return userCtx
 }
 

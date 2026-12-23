@@ -3,10 +3,14 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,13 +20,15 @@ import (
 
 var testNow = time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
 
-// fakeHomeRepo is read-only after setup: the feed calls it from several goroutines.
+// fakeHomeRepo is read-only after setup, except for the counter: the feed calls it from several
+// goroutines.
 type fakeHomeRepo struct {
 	since, until string // expected release window
 	seeds        []graph.HomeSeed
 	userNames    map[string][]string
 	names        map[string][]string
 	dismissed    map[int64]bool
+	counted      atomic.Int32 // how often the names were counted in the whole catalogue
 	awardsErr    error
 	personalErr  error // for seeds and dismissals
 	err          error // for every row
@@ -58,6 +64,7 @@ func (f *fakeHomeRepo) GetTopNames(_ context.Context, dimension, userID, _ strin
 	if userID != "" {
 		return f.userNames[dimension], nil
 	}
+	f.counted.Add(1)
 	return f.names[dimension], f.err
 }
 
@@ -65,7 +72,7 @@ func (f *fakeHomeRepo) GetDiscoverMosaic(_ context.Context, _ string, filter mod
 	if filter.IsZero() {
 		return nil, errors.New("home rows must be filtered")
 	}
-	return []models.Movie{film(5, ""), film(6, "")}, nil
+	return []models.Movie{film(5, ""), film(6, "")}, f.err
 }
 
 func (f *fakeHomeRepo) GetDismissedIDs(context.Context, string) (map[int64]bool, error) {
@@ -179,18 +186,32 @@ func TestSignedInHomeFeedWithoutPersonalData(t *testing.T) {
 	}
 }
 
-type fakeCache map[string]string
+type fakeCache struct{ entries sync.Map }
 
-func (c fakeCache) Get(_ context.Context, key string) (string, error) { return c[key], nil }
-func (c fakeCache) Set(_ context.Context, key, value string, _ time.Duration) error {
-	c[key] = value
+func (c *fakeCache) Get(_ context.Context, key string) (string, error) {
+	value, _ := c.entries.Load(key)
+	text, _ := value.(string)
+	return text, nil
+}
+
+func (c *fakeCache) Set(_ context.Context, key, value string, _ time.Duration) error {
+	c.entries.Store(key, value)
 	return nil
 }
 
 func TestHomeHandler(t *testing.T) {
-	repo, cache := newFakeHomeRepo(), fakeCache{}
+	repo, cache := newFakeHomeRepo(), &fakeCache{}
 	now := time.Now().UTC()
 	repo.since, repo.until = now.AddDate(0, 0, -newReleaseMaxDays).Format(releaseDateLayout), now.Format(releaseDateLayout)
+	feeds := func() (n int) {
+		cache.entries.Range(func(key, _ any) bool {
+			if !strings.HasPrefix(key.(string), "cinova:home:names:") {
+				n++
+			}
+			return true
+		})
+		return n
+	}
 	get := func(country string) int {
 		w := httptest.NewRecorder()
 		(&HomeHandler{repo: repo, cache: cache}).GetHome(w, httptest.NewRequest(http.MethodGet, "/api/v1/home?country="+country, nil))
@@ -201,16 +222,46 @@ func TestHomeHandler(t *testing.T) {
 		t.Fatalf("invalid country: %d", got)
 	}
 	repo.awardsErr = errors.New("query failed")
-	if got := get("US"); got != http.StatusOK || len(cache) != 0 {
-		t.Fatalf("one failed row: %d, %d feeds cached", got, len(cache))
+	if got := get("US"); got != http.StatusOK || feeds() != 0 {
+		t.Fatalf("one failed row: %d, %d feeds cached", got, feeds())
 	}
 	repo.err = repo.awardsErr
-	if got := get("US"); got != http.StatusInternalServerError || len(cache) != 0 {
-		t.Fatalf("all rows failed: %d, %d feeds cached", got, len(cache))
+	if got := get("US"); got != http.StatusInternalServerError || feeds() != 0 {
+		t.Fatalf("all rows failed: %d, %d feeds cached", got, feeds())
 	}
 	repo.err, repo.awardsErr = nil, nil
-	if got := get("US"); got != http.StatusOK || len(cache) != 1 {
-		t.Fatalf("complete feed: %d, %d feeds cached", got, len(cache))
+	if got := get("US"); got != http.StatusOK || feeds() != 1 {
+		t.Fatalf("complete feed: %d, %d feeds cached", got, feeds())
+	}
+	if _, ok := cache.entries.Load(fmt.Sprintf("cinova:home:names:theme:US:%d", homeNamePool)); !ok {
+		t.Error("the names of the rows are not in the cache")
+	}
+}
+
+func TestNamesForEverybodyAreCountedOnce(t *testing.T) {
+	ctx, repo := context.Background(), newFakeHomeRepo()
+	names := cachedNames{repo, &fakeCache{}}
+	for range 3 { // guests, and people with an account who have done nothing yet
+		for _, user := range []string{"", "u1"} {
+			feed, err := buildHomeFeed(ctx, names, user, "US", testNow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if title := rowsByType(feed)["theme"].Title; title != "Films about revenge" {
+				t.Fatalf("theme row: %q", title)
+			}
+		}
+	}
+	if n := repo.counted.Load(); n != 3 { // provider, theme and mood
+		t.Errorf("counted %d times, want 3", n)
+	}
+	repo.names["theme"] = []string{"heist"}
+	if got, _ := names.GetTopNames(ctx, "theme", "", "TR", homeNamePool); !slices.Equal(got, []string{"heist"}) {
+		t.Errorf("another country: %v", got)
+	}
+	repo.userNames = map[string][]string{"theme": {"loyalty"}}
+	if got, _ := names.GetTopNames(ctx, "theme", "u1", "US", homeNamePool); !slices.Equal(got, []string{"loyalty"}) {
+		t.Errorf("names of a person: %v", got)
 	}
 }
 
