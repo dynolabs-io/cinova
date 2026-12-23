@@ -31,8 +31,10 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
-    timeout-minutes: 60
+    # GitHub is short of Macs with Apple chips: a job for macos-latest often finds none
+    # within 15 minutes and is cancelled.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - run: bash mobile/scripts/ios-build.sh ${{ inputs.simulator && '--simulator' || '' }}

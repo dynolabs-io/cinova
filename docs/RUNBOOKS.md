@@ -70,7 +70,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 | `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres, Neo4j and Valkey |
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
-| `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on macos-latest that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
+| `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on an Intel Mac of GitHub that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
 
