@@ -66,6 +66,7 @@
 | `auth/login`, `auth/signup` | 🟡 (back-nav missing #85) |
 | `movie/[id]` | 🟡 (#78, #80, #94) |
 | `person/[id]` | 🟡 (#78) |
+| `tv/[id]` | 🟡 (new, uses the screen of `movie/[id]`, not walked) |
 
 ## Open-issue snapshot (as of 2026-05-23)
 

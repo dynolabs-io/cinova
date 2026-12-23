@@ -1,5 +1,5 @@
 /**
- * Movie detail screen
+ * Movie detail screen, also used for TV shows (app/tv/[id].tsx)
  *
  * Inline trailer pinned on top (landscape = full screen), or a static backdrop
  * hero when there is no playable trailer → scrollable content
@@ -32,7 +32,7 @@ import MovieCard from '../../components/ui/MovieCard';
 import StreamingBadge from '../../components/ui/StreamingBadge';
 import InlineTrailer from '../../components/ui/InlineTrailer';
 import RatingSheet from '../../components/ui/RatingSheet';
-import { getMovie, saveTitle, rateTitle, dismissTitle, getRecommendations } from '../../services/api';
+import { getMovie, getTV, saveTitle, rateTitle, dismissTitle, getRecommendations } from '../../services/api';
 import { offerWatchlistAlerts } from '../../services/notifications';
 import { shareMovie } from '../../services/sharing';
 import { useAppStore } from '../../store/useAppStore';
@@ -44,7 +44,7 @@ import {
   Shadows,
   Layout,
 } from '../../constants/theme';
-import type { Award, CastMember, ChatContext, Movie, WatchProvider } from '../../types';
+import type { Award, CastMember, ChatContext, MediaType, Movie, WatchProvider } from '../../types';
 
 const HERO_HEIGHT = 0.35; // share of the window height
 const TMDB_IMAGE = 'https://image.tmdb.org/t/p';
@@ -64,7 +64,7 @@ function profileUri(path: string | null): string {
   return `${TMDB_IMAGE}/w185${path}`;
 }
 
-export default function MovieDetailScreen() {
+export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?: MediaType }) {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -80,8 +80,8 @@ export default function MovieDetailScreen() {
   const [trailerFailed, setTrailerFailed] = useState(false);
 
   const { data: movie, isLoading, isError, refetch } = useQuery({
-    queryKey: ['movie', id, country],
-    queryFn: () => getMovie(Number(id), country),
+    queryKey: [mediaType, id, country],
+    queryFn: () => (mediaType === 'tv' ? getTV : getMovie)(Number(id), country),
     enabled: !!id,
   });
 
@@ -91,34 +91,35 @@ export default function MovieDetailScreen() {
     enabled: !!movie,
   });
 
-  // Tell the AI assistant which movie is on screen
+  // Tell the AI assistant which title is on screen
   const tmdbId = movie?.tmdbId;
   const title = movie?.title;
   useFocusEffect(
     useCallback(() => {
       if (tmdbId == null || title == null) return;
-      const context: ChatContext = { source: 'movie', tmdbId, title };
+      const context: ChatContext = { source: mediaType, tmdbId, title };
       setChatContext(context);
       return () => {
-        // A movie opened on top of this one may have set its own context already
+        // A title opened on top of this one may have set its own context already
         if (useAppStore.getState().chatContext === context) setChatContext(null);
       };
-    }, [tmdbId, title, setChatContext])
+    }, [mediaType, tmdbId, title, setChatContext])
   );
 
   const handleTrailerError = useCallback(() => setTrailerFailed(true), []);
 
   const saveMutation = useMutation({
-    mutationFn: () => saveTitle(movie!.tmdbId),
+    mutationFn: () => saveTitle(movie!.tmdbId, mediaType),
     onSuccess: () => {
       setIsSaved(true);
-      offerWatchlistAlerts();
+      // The server sends these alerts for movies only
+      if (mediaType === 'movie') offerWatchlistAlerts();
     },
     onError: () => Alert.alert('Error', 'Could not save. Please try again.'),
   });
 
   const dismissMutation = useMutation({
-    mutationFn: () => dismissTitle(movie!.tmdbId),
+    mutationFn: () => dismissTitle(movie!.tmdbId, mediaType),
     onSuccess: () => {
       setIsDismissed(true);
       router.canGoBack() ? router.back() : router.replace('/(tabs)');
@@ -128,7 +129,7 @@ export default function MovieDetailScreen() {
   const submitRating = async (score: number) => {
     setIsRating(false);
     try {
-      await rateTitle(movie!.tmdbId, score);
+      await rateTitle(movie!.tmdbId, mediaType, score);
       setUserRating(score);
     } catch {
       Alert.alert('Error', 'Could not save rating.');
@@ -147,7 +148,7 @@ export default function MovieDetailScreen() {
     return (
       <View style={styles.loading}>
         <Text style={{ color: Colors.textSecondary, fontSize: Typography.base, marginBottom: Spacing[4] }}>
-          Could not load movie
+          Could not load {mediaType === 'tv' ? 'TV show' : 'movie'}
         </Text>
         <TouchableOpacity
           onPress={() => refetch()}
@@ -252,9 +253,12 @@ export default function MovieDetailScreen() {
 
           {/* Metadata row */}
           <View style={styles.metaRow}>
-            <MetaPill label={String(movie.year)} />
+            {movie.year != null && <MetaPill label={String(movie.year)} />}
             {movie.runtime != null && (
               <MetaPill label={`${movie.runtime}m`} />
+            )}
+            {movie.numberOfSeasons != null && (
+              <MetaPill label={`${movie.numberOfSeasons} season${movie.numberOfSeasons === 1 ? '' : 's'}`} />
             )}
             <MetaPill label={movie.language.toUpperCase()} />
             {movie.voteAverage > 0 && (

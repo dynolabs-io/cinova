@@ -20,6 +20,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import CinovaScore from './CinovaScore';
 import StreamingBadge from './StreamingBadge';
+import { titlePath } from '../../services/titlePath';
 import { Colors, Radius, Spacing, Typography, Shadows } from '../../constants/theme';
 import type { Movie } from '../../types';
 
@@ -53,7 +54,7 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
     if (onPress) {
       onPress(movie);
     } else {
-      router.push(`/movie/${movie.id}`);
+      router.push(titlePath(movie.id, movie.mediaType));
     }
   }, [movie, onPress, router]);
 

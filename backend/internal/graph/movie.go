@@ -146,13 +146,13 @@ func (r *MovieRepository) GetTVShow(ctx context.Context, tmdbID int) (*models.TV
 }
 
 // GetStreamingProviders returns streaming providers for a title in a given country.
-func (r *MovieRepository) GetStreamingProviders(ctx context.Context, tmdbID int, country string) ([]models.Provider, error) {
+func (r *MovieRepository) GetStreamingProviders(ctx context.Context, tmdbID int, mediaType string, country string) ([]models.Provider, error) {
 	// Type priority: flatrate > free > rent > buy — used to pick the best when
 	// the same provider appears under multiple availability types.
 	typePriority := map[string]int{"flatrate": 1, "free": 2, "rent": 3, "buy": 4}
 
 	records, err := r.driver.RunQuery(ctx, `
-		MATCH (n:Movie)-[avail:AVAILABLE_ON {country: $country}]->(prov:Provider)
+		MATCH (n:`+titleLabel(mediaType)+`)-[avail:AVAILABLE_ON {country: $country}]->(prov:Provider)
 		WHERE n.tmdb_id = $tmdb_id
 		RETURN prov.provider_id   AS provider_id,
 		       prov.provider_name AS provider_name,
