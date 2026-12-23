@@ -1,13 +1,16 @@
 package store
 
 // CatalogSchema is the DDL of the films, the shows and what people did with them. It can run
-// again. migrate does not apply it yet, only tests do: the graph is still in Neo4j (ADR 0002).
+// again. The tables are not in use yet: the graph is still in Neo4j (ADR 0002).
 //
 // Every writing transaction takes the tables in the order in which they stand here.
 //
 // COLLATE "C" stands where a text is sorted or compared by size: the order is then the same in
-// every database, whatever its locale is. The second direction of a link is a UNIQUE constraint,
-// because CREATE INDEX IF NOT EXISTS locks out writers also when the index exists.
+// every database, whatever its locale is.
+//
+// CREATE INDEX IF NOT EXISTS waits for writers also when the index exists, and every start would
+// wait for a running job. So the second direction of a link is a UNIQUE constraint, and the
+// indexes of titles are created only when they are not there.
 const CatalogSchema = `
 -- Texts that are not known are '', as TMDB gives them
 CREATE TABLE IF NOT EXISTS titles (
@@ -55,9 +58,17 @@ CREATE TABLE IF NOT EXISTS titles (
     number_of_episodes INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (media_type, tmdb_id)
 );
-CREATE INDEX IF NOT EXISTS titles_by_score      ON titles (media_type, cinova_score DESC, popularity DESC, tmdb_id);
-CREATE INDEX IF NOT EXISTS titles_by_popularity ON titles (media_type, popularity DESC, cinova_score DESC, tmdb_id);
-CREATE INDEX IF NOT EXISTS titles_by_release    ON titles (media_type, released);
+DO $$ BEGIN
+    IF to_regclass('titles_by_score') IS NULL THEN
+        CREATE INDEX titles_by_score ON titles (media_type, cinova_score DESC, popularity DESC, tmdb_id);
+    END IF;
+    IF to_regclass('titles_by_popularity') IS NULL THEN
+        CREATE INDEX titles_by_popularity ON titles (media_type, popularity DESC, cinova_score DESC, tmdb_id);
+    END IF;
+    IF to_regclass('titles_by_release') IS NULL THEN
+        CREATE INDEX titles_by_release ON titles (media_type, released);
+    END IF;
+END $$;
 
 -- What Go makes of the texts of a title for search (graph/text.go). It is not in titles, because
 -- PostgreSQL moves the long texts of an enriched title out of its row, and a search reads them all.
