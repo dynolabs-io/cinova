@@ -52,6 +52,7 @@ func TestLoadSecretsFromFiles(t *testing.T) {
 		"JWT_SECRET": "", "JWT_SECRET_FILE": write(t, dir, "jwt", "from a file\n"),
 		"REDIS_PASSWORD_FILE": write(t, dir, "cache", "p@ss/w:rd\n"),
 		"TMDB_API_KEY_FILE":   write(t, dir, "tmdb", "key"),
+		"YOUTUBE_API_KEY_FILE": write(t, dir, "youtube", ""), // not filled in yet
 	})
 	c, err := Load()
 	if err != nil {
@@ -100,12 +101,12 @@ func TestLoadNamesEverythingThatIsWrong(t *testing.T) {
 	if err == nil {
 		t.Fatal("no error")
 	}
-	for _, want := range []string{"JWT_SECRET is not set", "AXON_API_KEY_FILE", "NEO4J_PASSWORD_FILE", "REDIS_URL is not a valid address", filepath.Join(dir, "password")} {
+	for _, want := range []string{"JWT_SECRET is not set", "AXON_API_KEY_FILE", "NEO4J_PASSWORD is not set", "REDIS_URL is not a valid address", filepath.Join(dir, "password")} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("%q is missing in: %v", want, err)
 		}
 	}
-	if strings.Contains(err.Error(), "hidden") || strings.Contains(err.Error(), "NEO4J_PASSWORD is not set") {
+	if strings.Contains(err.Error(), "hidden") || strings.Count(err.Error(), "password") != 1 {
 		t.Errorf("error shows a secret or names a problem twice: %v", err)
 	}
 }

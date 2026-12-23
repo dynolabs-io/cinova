@@ -23,7 +23,7 @@ type PostgresStore struct {
 func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("pgx parse config: %w", err)
+		return nil, errors.New("the address of the database is not valid (special characters in the password must be percent-encoded, a certificate must exist)") // err would quote the password
 	}
 	cfg.MaxConns = 20
 	cfg.MinConns = 2

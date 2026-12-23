@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -32,7 +33,7 @@ type RedisClient = RedisStore
 func NewRedisStore(ctx context.Context, redisURL string) (*RedisStore, error) {
 	opts, err := redis.ParseURL(redisURL)
 	if err != nil {
-		return nil, fmt.Errorf("redis parse url: %w", err)
+		return nil, errors.New("the address of the cache is not valid (special characters in the password must be percent-encoded)") // err would quote the password
 	}
 	opts.PoolSize = 10
 	opts.MinIdleConns = 2

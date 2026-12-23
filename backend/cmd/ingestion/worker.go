@@ -170,7 +170,7 @@ func runWorker() {
 // runs, /readyz while it can reach Temporal.
 func serveHealth(port string, ready func(context.Context) error) {
 	srv := &http.Server{Addr: ":" + port, Handler: healthHandler(ready), ReadHeaderTimeout: 5 * time.Second}
-	log.Fatal().Err(srv.ListenAndServe()).Msg("health server stopped")
+	log.Error().Err(srv.ListenAndServe()).Msg("health server stopped, the worker goes on")
 }
 
 func healthHandler(ready func(context.Context) error) http.Handler {

@@ -63,11 +63,12 @@ npx expo run:android
 
 > Source: previously the "CI/CD Pipeline" section of `README.md` (merged here on 2026-05-21); rewired on 2026-05-21 to retire EAS/Expo-Go and adopt the vcard-sibling macOS-native TestFlight pipeline (issue #100).
 
-Three GitHub Actions workflows live in `.github/workflows/`:
+These GitHub Actions workflows live in `.github/workflows/`:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `backend.yml` | push to `main` under `backend/**` | Builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
+| `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Neo4j |
+| `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
@@ -114,7 +115,7 @@ All settings are environment variables (`backend/internal/config/config.go`). A 
 
 | Setting | Meaning |
 |---|---|
-| `<NAME>_FILE` | For every secret: the file that holds the value of `<NAME>`, for example `JWT_SECRET_FILE`. The file wins over `<NAME>` |
+| `<NAME>_FILE` | For every secret: the file that holds the value of `<NAME>`, for example `JWT_SECRET_FILE`. The file wins over `<NAME>`. An empty file counts as not set |
 | `DATABASE_BINDING_DIR` | Instead of `DATABASE_URL`: a folder with the files `host`, `port`, `database`, `username`, `password`, `sslmode` and, if needed, `ca.crt` |
 | `REDIS_URL`, `REDIS_PASSWORD_FILE` | Address of the cache, and the file with its password |
 | `AXON_CHAT_MODEL`, `AXON_SEARCH_MODEL`, `AXON_ENRICHMENT_MODEL` | Model names, as the gateway in `AXON_URL` knows them. `AXON_MODEL` was never used and is gone |

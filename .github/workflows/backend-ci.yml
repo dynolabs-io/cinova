@@ -1,11 +1,7 @@
 name: backend-ci
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'backend/**'
-      - '.github/workflows/backend-ci.yml'
+  workflow_call: # backend.yml runs it before it builds the images
   pull_request:
     branches: [main]
     paths:

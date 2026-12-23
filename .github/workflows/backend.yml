@@ -12,7 +12,11 @@ env:
   INGESTION_IMAGE: ghcr.io/dynolabs-io/cinova/ingestion
 
 jobs:
+  test:
+    uses: ./.github/workflows/backend-ci.yml
+
   build-api:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -55,6 +59,7 @@ jobs:
             ${{ env.API_IMAGE }}:latest
 
   build-ingestion:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

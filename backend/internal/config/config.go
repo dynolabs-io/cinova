@@ -112,7 +112,8 @@ func TemporalNamespace() string {
 // files, never a value.
 type env struct{ errs []error }
 
-// get returns the value of key, or the content of the file that key_FILE names.
+// get returns the value of key, or the content of the file that key_FILE names. An empty
+// file counts as not set: the platform creates one for a secret that nobody filled in yet.
 func (e *env) get(key string) string {
 	if path := os.Getenv(key + "_FILE"); path != "" {
 		return e.file(key+"_FILE", path)
@@ -133,13 +134,8 @@ func (e *env) file(key, path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		e.errs = append(e.errs, fmt.Errorf("%s: %w", key, err))
-		return ""
 	}
-	v := strings.TrimRight(string(b), "\r\n")
-	if v == "" {
-		e.errs = append(e.errs, fmt.Errorf("%s: %s is empty", key, path))
-	}
-	return v
+	return strings.TrimRight(string(b), "\r\n")
 }
 
 // databaseURL returns DATABASE_URL, or builds it from the folder DATABASE_BINDING_DIR.
@@ -149,7 +145,14 @@ func (e *env) databaseURL() string {
 	if dir == "" {
 		return e.required("DATABASE_URL")
 	}
-	read := func(name string) string { return e.file("DATABASE_BINDING_DIR", filepath.Join(dir, name)) }
+	read := func(name string) string {
+		before, path := len(e.errs), filepath.Join(dir, name)
+		v := e.file("DATABASE_BINDING_DIR", path)
+		if v == "" && len(e.errs) == before {
+			e.errs = append(e.errs, fmt.Errorf("DATABASE_BINDING_DIR: %s is empty", path))
+		}
+		return v
+	}
 	query := url.Values{"sslmode": {read("sslmode")}}
 	if ca := filepath.Join(dir, "ca.crt"); fileExists(ca) {
 		query.Set("sslrootcert", ca)
