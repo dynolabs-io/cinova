@@ -15,6 +15,7 @@ export interface Award {
 export interface Movie {
   id: number;
   tmdbId: number;
+  mediaType?: 'movie' | 'tv';
   title: string;
   originalTitle: string;
   overview: string;

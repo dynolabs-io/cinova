@@ -21,11 +21,12 @@ import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { Stack, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as SplashScreen from 'expo-splash-screen';
-import { initSession } from '../services/session';
+import { clearSession, getRefreshToken, initSession } from '../services/session';
+import { queryClient } from '../services/queryClient';
 import { syncPushRegistration } from '../services/notifications';
 import { storeRestored, useAppStore } from '../store/useAppStore';
 import ChatFAB from '../components/chat/ChatFAB';
@@ -34,17 +35,6 @@ import { Colors } from '../constants/theme';
 
 // Keep splash visible until fonts + session are ready
 SplashScreen.preventAutoHideAsync();
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 5,       // 5 min
-      gcTime: 1000 * 60 * 30,         // 30 min
-      retry: 2,
-      refetchOnWindowFocus: false,
-    },
-  },
-});
 
 export default function RootLayout() {
   const router = useRouter();
@@ -59,6 +49,13 @@ export default function RootLayout() {
       // Before this, hasOnboarded is always false and onboarding would show at every start
       await storeRestored;
       try {
+        // iOS keeps the keychain when the app is deleted, but not the saved state.
+        // Without this, a reinstalled app shows nobody signed in and still acts as
+        // the last account.
+        if (!useAppStore.getState().user && (await getRefreshToken())) {
+          await clearSession();
+          queryClient.resetQueries(); // screens may have loaded something for that account
+        }
         const sessionId = await initSession();
         setSessionId(sessionId);
       } catch {
@@ -79,7 +76,8 @@ export default function RootLayout() {
     if (isReady) syncPushRegistration();
   }, [isReady, userId, country, notifications]);
 
-  // iOS already starts in portrait (config plugin). Android has no such setting.
+  // The app starts in portrait (app.config.ts). This also ends an unlock that a
+  // trailer left behind.
   useEffect(() => {
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch((error) =>
       console.warn('[RootLayout] could not lock the screen to portrait', error)

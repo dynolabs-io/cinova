@@ -15,7 +15,9 @@ import {
   clearRefreshToken,
   getSessionId,
   ensureSessionId,
+  currentSignIn,
 } from './session';
+import { queryClient } from './queryClient';
 import { useAppStore } from '../store/useAppStore';
 import type {
   Movie,
@@ -102,6 +104,13 @@ api.interceptors.request.use(
  * Uses plain axios: a 401 here must not start another renewal.
  */
 async function requestNewToken(): Promise<string> {
+  const signIn = currentSignIn();
+  // Someone signed in or out in the meantime. The request that needed this token
+  // belongs to the previous session, so it must fail and not run in the new one.
+  const checkStillSame = () => {
+    if (currentSignIn() !== signIn) throw new Error('Signed in or out while the token was renewed');
+  };
+
   const refreshToken = await getRefreshToken();
   if (refreshToken) {
     try {
@@ -110,11 +119,13 @@ async function requestNewToken(): Promise<string> {
         { refresh_token: refreshToken },
         { timeout: 15_000 }
       );
+      checkStillSame();
       await saveUserTokens(data);
       return data.access_token;
     } catch (e) {
       // Only a rejected token ends the sign-in. Offline or server errors keep it.
       if (!axios.isAxiosError(e) || e.response?.status !== 401) throw e;
+      checkStillSame();
       await clearRefreshToken();
     }
   }
@@ -126,6 +137,7 @@ async function requestNewToken(): Promise<string> {
     { device_id: await ensureSessionId() },
     { timeout: 15_000 }
   );
+  checkStillSame();
   await saveToken(data.access_token);
   return data.access_token;
 }
@@ -163,6 +175,15 @@ export async function authSignup(email: string, password: string, username: stri
 export async function authLogin(email: string, password: string, sessionUuid?: string): Promise<AuthResponse> {
   const { data } = await api.post<AuthResponse>('/api/v1/auth/login', { email, password, session_uuid: sessionUuid });
   return data;
+}
+
+/** Ends a sign-in on the server. The app is already signed out, so a failure is only logged. */
+export async function endSignIn(refreshToken: string): Promise<void> {
+  try {
+    await axios.post(`${BASE_URL}/api/v1/auth/logout`, { refresh_token: refreshToken }, { timeout: 15_000 });
+  } catch (error) {
+    console.warn('[api] could not end the sign-in on the server', error);
+  }
 }
 
 // ── Discovery ─────────────────────────────────────────────────────────────────
@@ -274,6 +295,7 @@ export async function rateTitle(tmdbId: number, ratingOrMediaType: 'like' | 'dis
 
 export async function saveTitle(tmdbId: number, mediaType: 'movie' | 'tv' = 'movie'): Promise<void> {
   await api.post('/api/v1/me/save', { tmdb_id: tmdbId, media_type: mediaType });
+  queryClient.invalidateQueries({ queryKey: ['watchlist'] });
 }
 
 export async function unsaveTitle(tmdbId: number, mediaType: 'movie' | 'tv' = 'movie'): Promise<void> {

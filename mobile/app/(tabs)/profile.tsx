@@ -22,8 +22,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppStore } from '../../store/useAppStore';
-import { clearSession } from '../../services/session';
-import { getScoringProfile, setScoringProfile } from '../../services/api';
+import { clearSession, getRefreshToken } from '../../services/session';
+import { endSignIn, getScoringProfile, setScoringProfile } from '../../services/api';
 import { removePushRegistration } from '../../services/notifications';
 import NotificationSettings from '../../components/ui/NotificationSettings';
 import {
@@ -70,7 +70,7 @@ export default function ProfileScreen() {
   const [countryModalVisible, setCountryModalVisible] = useState(false);
 
   const { data: scoringData } = useQuery({
-    queryKey: ['scoring-profile'],
+    queryKey: ['scoring-profile', user?.id],
     queryFn: getScoringProfile,
     enabled: !isAnonymous,
   });
@@ -82,7 +82,7 @@ export default function ProfileScreen() {
     }),
     onSuccess: (data) => {
       setScoringPreset(data.preset);
-      queryClient.setQueryData(['scoring-profile'], data);
+      queryClient.setQueryData(['scoring-profile', user?.id], data);
     },
   });
 
@@ -97,8 +97,10 @@ export default function ProfileScreen() {
         style: 'destructive',
         onPress: async () => {
           await removePushRegistration();
+          const refreshToken = await getRefreshToken();
           await clearSession();
           logout();
+          if (refreshToken) endSignIn(refreshToken);
         },
       },
     ]);

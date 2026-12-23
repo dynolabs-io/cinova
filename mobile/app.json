@@ -4,7 +4,7 @@
     "slug": "cinova",
     "owner": "emrahbaysal",
     "version": "1.0.0",
-    "orientation": "default",
+    "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "cinova",
     "userInterfaceStyle": "dark",

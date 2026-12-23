@@ -21,6 +21,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import MovieCard from '../../components/ui/MovieCard';
 import { getWatchlist, unsaveTitle } from '../../services/api';
+import { useAppStore } from '../../store/useAppStore';
 import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import type { Movie } from '../../types';
 
@@ -39,15 +40,16 @@ export default function WatchlistScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const userId = useAppStore((s) => s.user?.id);
   const [filter, setFilter] = useState<FilterType>('all');
 
   const { data: watchlist, isLoading } = useQuery<Movie[]>({
-    queryKey: ['watchlist'],
+    queryKey: ['watchlist', userId],
     queryFn: () => getWatchlist(),
   });
 
   const removeMutation = useMutation({
-    mutationFn: (tmdbId: number) => unsaveTitle(tmdbId),
+    mutationFn: (movie: Movie) => unsaveTitle(movie.tmdbId, movie.mediaType),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['watchlist'] });
     },
@@ -63,7 +65,7 @@ export default function WatchlistScreen() {
           {
             text: 'Remove',
             style: 'destructive',
-            onPress: () => removeMutation.mutate(movie.tmdbId),
+            onPress: () => removeMutation.mutate(movie),
           },
         ]
       );
@@ -71,12 +73,7 @@ export default function WatchlistScreen() {
     [removeMutation]
   );
 
-  const filtered = (watchlist ?? []).filter((m) => {
-    if (filter === 'all') return true;
-    // Movies have runtime, TVShows have seasons — use a heuristic
-    // In a real app, the API would return mediaType
-    return filter === 'movie';
-  });
+  const filtered = (watchlist ?? []).filter((m) => filter === 'all' || (m.mediaType ?? 'movie') === filter);
 
   const renderItem = useCallback(
     ({ item }: { item: Movie }) => (

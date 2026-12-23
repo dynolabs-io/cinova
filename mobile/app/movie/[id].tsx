@@ -70,6 +70,7 @@ export default function MovieDetailScreen() {
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const country = useAppStore((s) => s.country);
+  const userId = useAppStore((s) => s.user?.id);
   const setChatContext = useAppStore((s) => s.setChatContext);
 
   const [isSaved, setIsSaved] = useState(false);
@@ -85,7 +86,7 @@ export default function MovieDetailScreen() {
   });
 
   const { data: similar } = useQuery({
-    queryKey: ['recommendations', country],
+    queryKey: ['recommendations', country, userId],
     queryFn: () => getRecommendations(country),
     enabled: !!movie,
   });

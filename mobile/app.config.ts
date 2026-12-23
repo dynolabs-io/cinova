@@ -5,9 +5,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Cinova',
   slug: 'cinova',
   version: '1.0.0',
-  // Landscape must be allowed natively for trailers. The app itself is locked to
-  // portrait: at launch by the expo-screen-orientation plugin, then in app/_layout.tsx.
-  orientation: 'default',
+  // Android starts in portrait and can still turn for trailers. iOS turns only to
+  // orientations that are allowed natively, so it has its own list below.
+  orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',
   splash: {
@@ -20,6 +20,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: 'io.dynolabs.cinova',
     buildNumber: '1',
     infoPlist: {
+      // Landscape is for trailers. The expo-screen-orientation plugin makes the app
+      // start in portrait, and app/_layout.tsx keeps it there.
+      UISupportedInterfaceOrientations: [
+        'UIInterfaceOrientationPortrait',
+        'UIInterfaceOrientationLandscapeLeft',
+        'UIInterfaceOrientationLandscapeRight',
+      ],
       NSCameraUsageDescription: 'Used for profile photo.',
       NSPhotoLibraryUsageDescription: 'Used to select profile photo.',
       NSMicrophoneUsageDescription: 'Used for voice input in the AI chat.',

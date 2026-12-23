@@ -11,7 +11,6 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   View,
-  Text,
   StyleSheet,
   Dimensions,
   FlatList,
@@ -26,8 +25,6 @@ import { getDiscoverFeed, saveTitle, rateTitle, dismissTitle } from '../../servi
 import { useAppStore } from '../../store/useAppStore';
 import { Colors } from '../../constants/theme';
 import type { Movie } from '../../types';
-
-const BUILD_VERSION = 'v12-522a330';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -117,11 +114,6 @@ export default function ReelsScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={{ position: 'absolute', top: 50, left: 0, right: 0, zIndex: 9999, alignItems: 'center' }}>
-        <Text style={{ color: '#0f0', fontSize: 12, fontWeight: '800', backgroundColor: 'rgba(0,0,0,0.7)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 4 }}>
-          {BUILD_VERSION}
-        </Text>
-      </View>
       <FlatList
         data={movies}
         keyExtractor={(item, i) => `${item.id}-${i}`}

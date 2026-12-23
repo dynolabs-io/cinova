@@ -39,19 +39,29 @@ export async function hasPushPermission(): Promise<boolean> {
   return (await Notifications.getPermissionsAsync()).granted;
 }
 
+async function createAndroidChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL, {
+    name: 'Watchlist and recommendations',
+    importance: Notifications.AndroidImportance.DEFAULT,
+  });
+}
+
+async function getPushToken(): Promise<string> {
+  const { data } = await Notifications.getExpoPushTokenAsync({
+    projectId: Constants.expoConfig?.extra?.eas?.projectId,
+  });
+  return data;
+}
+
 /**
  * Asks for permission to send notifications. The phone shows its own question only
  * once or twice. After that, this points to the phone's settings instead.
  */
 export async function requestPushPermission(): Promise<boolean> {
   if (!SUPPORTED) return false;
-  if (Platform.OS === 'android') {
-    // Android 13 and later show the question only if a channel exists
-    await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL, {
-      name: 'Watchlist and recommendations',
-      importance: Notifications.AndroidImportance.DEFAULT,
-    });
-  }
+  // Android 13 and later show the question only if a channel exists
+  await createAndroidChannel();
   const { granted, canAskAgain } = await Notifications.getPermissionsAsync();
   if (granted) return true;
   if (canAskAgain) return (await Notifications.requestPermissionsAsync()).granted;
@@ -67,9 +77,9 @@ export async function requestPushPermission(): Promise<boolean> {
 export async function syncPushRegistration(): Promise<void> {
   try {
     if (!(await hasPushPermission())) return;
-    const { data: token } = await Notifications.getExpoPushTokenAsync({
-      projectId: Constants.expoConfig?.extra?.eas?.projectId,
-    });
+    // Android 12 and older allow notifications without asking, so there may be no channel yet
+    await createAndroidChannel();
+    const token = await getPushToken();
     const { country, notifications } = useAppStore.getState();
     await registerPushToken({
       token,
@@ -86,9 +96,11 @@ export async function syncPushRegistration(): Promise<void> {
 
 /** Stops notifications for the account that is about to sign out. Call it before the session is cleared. */
 export async function removePushRegistration(): Promise<void> {
-  if (!registeredToken) return;
   try {
-    await deletePushToken(registeredToken);
+    // Without a registration since the app started, there can be one from an earlier start
+    const token = registeredToken ?? ((await hasPushPermission()) ? await getPushToken() : null);
+    if (!token) return;
+    await deletePushToken(token);
     registeredToken = null;
   } catch (error) {
     // Signing out must still work offline. The next registration moves the device to the new session.
