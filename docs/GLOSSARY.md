@@ -7,9 +7,9 @@
 
 ### Product & scoring
 
-- **CinovaScore** — the 0–100 quality signal Cinova displays in place of raw star ratings. Computed at ingest time, stored as `cinova_score` in PostgreSQL, surfaced on every list/detail card. See [ARCHITECTURE.md § CinovaScore](ARCHITECTURE.md#cinovascore--computation) for the formula.
-- **Bayesian rating** — the smoothed average `(v * R + m * C) / (v + m)` used as the 80% input to CinovaScore. `m=1000` is the prior weight; `C≈6.5` is the corpus mean.
-- **Graph prestige** — the 0–1 PageRank-like signal from the Neo4j influence graph; the 20% input to CinovaScore. Measures how many other directors a title's directors have influenced.
+- **CinovaScore** — the 0–100 quality signal Cinova displays in place of raw star ratings. Computed at ingest time, stored as `cinova_score` with the title, surfaced on every list/detail card. See [ARCHITECTURE.md § CinovaScore](ARCHITECTURE.md#cinovascore--computation) for the formula.
+- **Bayesian rating** — the smoothed average `(v * R + m * C) / (v + m)` used as the audience signal of CinovaScore (40%). `m=1000` is the prior weight; `C≈6.5` is the corpus mean.
+- **Graph prestige** — the influence signal of CinovaScore (10%), from the influence graph: how many people the most influential director of a title has influenced, relative to the most influential director in the catalogue.
 - **CinovaScore tier** — the human-readable label band:
 
   | Score | Tier |

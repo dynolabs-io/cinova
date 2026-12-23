@@ -24,7 +24,7 @@ type ScoringWeights struct {
 	Audience   float64 // TMDB audience Bayesian rating signal
 	Critic     float64 // RT% + Metacritic aggregation
 	Award      float64 // awards & nominations prestige
-	Prestige   float64 // director graph PageRank signal
+	Prestige   float64 // influence of the director
 	Commercial float64 // log(revenue/budget) ROI signal
 }
 
@@ -93,7 +93,7 @@ type ScoreParams struct {
 	VoteCount     int
 	CriticScore   float64 // 0–1 avg of RT%/100 + Metacritic/100; set to -1 if unavailable
 	AwardScore    float64 // 0–1 computed from Wikidata awards; 0.5 = neutral/unknown
-	GraphPrestige float64 // 0–1 normalised director influence PageRank
+	GraphPrestige float64 // 0–1 influence of the most influential director
 	Budget        int64   // 0 = unknown
 	Revenue       int64   // 0 = unknown
 }
@@ -105,7 +105,7 @@ type ScoreParams struct {
 //	audience   = Bayesian(voteAverage, voteCount) / 10
 //	critic     = avg(RT%/100, metacritic/100)  [fallback: audience signal]
 //	award      = tier-weighted award/nomination score [0.5 = unknown]
-//	prestige   = normalised director PageRank
+//	prestige   = people the director influenced, relative to the most influential director
 //	commercial = log10(revenue/budget) normalised to [0,1] [0.5 = unknown]
 func ComputeFullScore(p ScoreParams, w ScoringWeights) float64 {
 	// Audience: Bayesian weighted average
@@ -141,26 +141,6 @@ func ComputeFullScore(p ScoreParams, w ScoringWeights) float64 {
 		commercialSig*w.Commercial
 
 	return clamp(combined*maxScore, 0, maxScore)
-}
-
-// ComputeCinovaScore is the legacy simplified formula used during initial ingestion
-// before Wikidata critic/award data is available.
-//
-//	score = ((bayesian/10)*0.8 + graphPrestige*0.2) * 100
-func ComputeCinovaScore(voteAverage float64, voteCount int, graphPrestige float64) float64 {
-	return ComputeFullScore(ScoreParams{
-		VoteAverage:   voteAverage,
-		VoteCount:     voteCount,
-		CriticScore:   -1,
-		AwardScore:    0.5,
-		GraphPrestige: clamp01(graphPrestige),
-	}, ScoringWeights{
-		Audience:   0.80,
-		Critic:     0.00,
-		Award:      0.00,
-		Prestige:   0.20,
-		Commercial: 0.00,
-	})
 }
 
 // AwardTier returns the prestige weight [0,1] for a single named award.

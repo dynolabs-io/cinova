@@ -10,6 +10,7 @@
 | [0001](0001-anonymous-session-follows-device.md) | Anonymous session follows the device | Accepted |
 | [0002](0002-graph-moves-to-postgresql.md) | The graph moves to PostgreSQL, after a proof | Accepted, not carried out |
 | [0003](0003-schedules-without-temporal.md) | Schedules run as CronJobs, Temporal is optional | Accepted |
+| [0004](0004-one-score-formula.md) | One formula for the CinovaScore | Accepted |
 
 An ADR on TMDB and Wikidata as canonical sources should be retroactively written before the next data-source change.
 

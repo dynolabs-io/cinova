@@ -39,7 +39,7 @@ const (
 )
 
 func main() {
-	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, score-recompute, vertical-trailers, notify, copy-users, restore-users, or worker")
+	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, vertical-trailers, notify, copy-users, restore-users, or worker")
 	restart        := flag.Bool("restart", false, "full mode: load everything again instead of going on with an interrupted load")
 	copyTime       := flag.String("copy", "", "time of the copy for restore-users mode, for example 2026-12-23T01:00:00Z. Without it the available ones are listed")
 	mediaType      := flag.String("media-type", "all", "media type: movie, tvshow, or all")
@@ -104,6 +104,8 @@ func main() {
 		if *mediaType == "tvshow" || *mediaType == "all" {
 			failed = append(failed, runFullTVIngestion(ctx, tmdbClient, wikiClient, movieRepo, *country, *minVotes, *minPopularity, limiter, load("tv"), *restart))
 		}
+		// Before the position is forgotten: a run that repeats this step does not load everything again
+		failed = append(failed, movieRepo.AddDirectorInfluence(ctx, scoring.DefaultWeights().Prestige))
 		if errors.Join(failed...) == nil {
 			failed = append(failed, movieRepo.ForgetLoads(ctx, loads))
 		}
@@ -126,11 +128,6 @@ func main() {
 		runPlotRecovery(ctx, wikiClient, movieRepo)
 	case "assess":
 		runAssessment(ctx, movieRepo)
-	case "score-recompute":
-		log.Info().Msg("recomputing CinovaScores using actual award + prestige data")
-		if err := runScoreRecompute(ctx, movieRepo); err != nil {
-			log.Fatal().Err(err).Msg("score recompute failed")
-		}
 	case "vertical-trailers":
 		failed = append(failed, runVerticalTrailerIngestion(ctx, movieRepo, youtube.NewVerticalFinder(cfg.YouTubeAPIKey).FindVerticalTrailer, *batchSize))
 	case "notify":
@@ -144,7 +141,7 @@ func main() {
 			log.Fatal().Err(err).Msg("restore of the user data finished with errors")
 		}
 	default:
-		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, score-recompute, vertical-trailers, notify, copy-users, restore-users, or worker")
+		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, vertical-trailers, notify, copy-users, restore-users, or worker")
 	}
 
 	stopOn(errors.Join(failed...))
@@ -297,16 +294,7 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph.
 		Msg("phase 1 complete — all movies stored in Neo4j")
 
 	// Wire Wikidata director influences
-	runWikidataInfluences(ctx, repo, wikiClient)
-
-	// Recompute prestige-informed CinovaScores
-	log.Info().Msg("computing graph prestige scores")
-	if err := repo.ComputeAndUpdatePageRank(ctx); err != nil {
-		log.Warn().Err(err).Msg("PageRank computation failed (non-fatal)")
-	} else {
-		log.Info().Msg("graph prestige scores updated")
-	}
-	return nil
+	return runWikidataInfluences(ctx, repo, wikiClient)
 }
 
 // ── Full TV Ingestion ──────────────────────────────────────────────────────────
@@ -578,7 +566,7 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 		VoteCount:     int(movie.VoteCount),
 		CriticScore:   -1,  // unknown until Wikidata confirms
 		AwardScore:    0.5, // neutral until Wikidata confirms
-		GraphPrestige: 0,   // set later by ComputeAndUpdatePageRank
+		GraphPrestige: 0,   // added by AddDirectorInfluence
 		Budget:        movie.Budget,
 		Revenue:       movie.Revenue,
 	}
@@ -725,13 +713,12 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikid
 
 // runWikidataInfluences fetches all director influence pairs from Wikidata and
 // upserts INFLUENCED_BY relationships in Neo4j. Called once after full ingestion.
-func runWikidataInfluences(ctx context.Context, repo *graph.MovieRepository, wikiClient *wikidata.Client) {
+func runWikidataInfluences(ctx context.Context, repo *graph.MovieRepository, wikiClient *wikidata.Client) error {
 	log.Info().Msg("fetching director influence graph from Wikidata")
 
 	influences, err := wikiClient.GetDirectorInfluencesWithLabels(ctx)
 	if err != nil {
-		log.Warn().Err(err).Msg("Wikidata influence fetch failed (non-fatal)")
-		return
+		return fmt.Errorf("influences between directors from Wikidata: %w", err)
 	}
 
 	log.Info().Int("pairs", len(influences)).Msg("Wikidata influences fetched")
@@ -746,6 +733,7 @@ func runWikidataInfluences(ctx context.Context, repo *graph.MovieRepository, wik
 	}
 
 	log.Info().Int("upserted", upserted).Msg("Wikidata influence graph wired")
+	return nil
 }
 
 // ── Enrich-Only Mode ───────────────────────────────────────────────────────────
@@ -997,96 +985,6 @@ func runQualityCheck(ctx context.Context, repo *graph.MovieRepository, phase str
 		Msg("QUALITY CHECK")
 
 	return rep.PassRate >= qualityMinPass
-}
-
-// ── Score Recompute ────────────────────────────────────────────────────────────
-
-// runScoreRecompute fetches every Movie and TVShow in batches, computes the
-// full CinovaScore using Go's scoring package (real AwardTier string matching,
-// Bayesian audience signal, prestige normalisation), and writes it back.
-// This fixes stale scores where awards arrived after the initial ingestion.
-func runScoreRecompute(ctx context.Context, repo *graph.MovieRepository) error {
-	const batchSize = 500
-
-	maxSignal, err := repo.GetMaxRawGraphSignal(ctx)
-	if err != nil || maxSignal <= 0 {
-		log.Warn().Float64("max_signal", maxSignal).Msg("score-recompute: no graph signal yet, prestige will be zero")
-	}
-
-	weights := scoring.DefaultWeights()
-	var total int64
-
-	// Movies
-	for skip := 0; ; skip += batchSize {
-		items, err := repo.GetMoviesForScoreRecompute(ctx, skip, batchSize)
-		if err != nil {
-			return fmt.Errorf("GetMoviesForScoreRecompute skip=%d: %w", skip, err)
-		}
-		if len(items) == 0 {
-			break
-		}
-		for _, item := range items {
-			prestige := 0.0
-			if maxSignal > 0 {
-				prestige = item.RawGraphSignal / maxSignal
-			}
-			// If Wikidata not checked yet, use neutral award signal
-			awardSig := 0.5
-			if item.WikidataID != "" {
-				awardSig = scoring.ComputeAwardScore(item.Awards)
-			}
-			score := scoring.ComputeFullScore(scoring.ScoreParams{
-				VoteAverage:   item.VoteAverage,
-				VoteCount:     item.VoteCount,
-				CriticScore:   -1,
-				AwardScore:    awardSig,
-				GraphPrestige: prestige,
-				Budget:        item.Budget,
-				Revenue:       item.Revenue,
-			}, weights)
-			if err := repo.UpdateNodeScore(ctx, "Movie", item.TMDBID, score); err != nil {
-				log.Warn().Err(err).Int64("tmdb_id", item.TMDBID).Msg("score-recompute: update failed")
-			}
-			total++
-		}
-		log.Info().Int("skip", skip).Int64("updated", total).Msg("score-recompute: movies progress")
-	}
-
-	// TV Shows
-	for skip := 0; ; skip += batchSize {
-		items, err := repo.GetTVShowsForScoreRecompute(ctx, skip, batchSize)
-		if err != nil {
-			return fmt.Errorf("GetTVShowsForScoreRecompute skip=%d: %w", skip, err)
-		}
-		if len(items) == 0 {
-			break
-		}
-		for _, item := range items {
-			prestige := 0.0
-			if maxSignal > 0 {
-				prestige = item.RawGraphSignal / maxSignal
-			}
-			awardSig := 0.5
-			if item.WikidataID != "" {
-				awardSig = scoring.ComputeAwardScore(item.Awards)
-			}
-			score := scoring.ComputeFullScore(scoring.ScoreParams{
-				VoteAverage:   item.VoteAverage,
-				VoteCount:     item.VoteCount,
-				CriticScore:   -1,
-				AwardScore:    awardSig,
-				GraphPrestige: prestige,
-			}, weights)
-			if err := repo.UpdateNodeScore(ctx, "TVShow", item.TMDBID, score); err != nil {
-				log.Warn().Err(err).Int64("tmdb_id", item.TMDBID).Msg("score-recompute: tv update failed")
-			}
-			total++
-		}
-		log.Info().Int("skip", skip).Int64("updated", total).Msg("score-recompute: tv shows progress")
-	}
-
-	log.Info().Int64("total_updated", total).Msg("score-recompute: complete")
-	return nil
 }
 
 // ── Vertical Trailer Ingestion ─────────────────────────────────────────────────

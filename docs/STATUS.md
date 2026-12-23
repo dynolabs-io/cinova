@@ -16,7 +16,7 @@
 | Ingestion (Wikidata influence graph) | 🟢 Shipped — Neo4j populated with director influences + TV award/critic data. |
 | Ingestion (Axon enrichment) | 🟢 Shipped — nightly theme/mood extraction via Axon. |
 | Ingestion (vertical trailers) | 🟢 Shipped — `vertical-trailers-job` CronJob pulls portrait YouTube keys. |
-| CinovaScore | 🟢 Shipped — Bayesian + graph-prestige formula computed at ingest time, served from PG. |
+| CinovaScore | 🟢 Shipped — computed when a title is loaded; the influence of directors counts since [ADR 0004](adr/0004-one-score-formula.md) and shows after the next full load. |
 | Per-user scoring profile | 🟢 Shipped — Mainstream / Cinephile / Arthouse / Blockbuster / AwardSeason presets. |
 | Mobile auth | 🟢 Shipped — anonymous → registered with session migration. |
 | Mobile home + discover (reels) | 🟢 Shipped — vertical trailer feed, 21 titles per founder fix-train (commits 5f240fd, 7d865f9, ca307a1, 180f453). |
