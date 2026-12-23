@@ -19,8 +19,10 @@ const (
 
 // Transport limits how many calls run at once in this process, and repeats a call after a
 // growing, random pause when the gateway is busy (429), and once when the model failed (502).
-// It does not repeat a 503: that means nobody has signed in to the model yet, and the caller
-// goes on without it. A call counts until the body of its answer is closed. Waiting ends with the context of the request.
+// It does not repeat a 503, which means that nobody has signed in to the model yet, nor a 429
+// that asks for a pause of more than a minute, which means that a quota is used up: the caller
+// goes on without the model. A call counts until the body of its answer is closed. Waiting ends
+// with the context of the request.
 type Transport struct {
 	slots  chan struct{}
 	limit  time.Duration
@@ -74,7 +76,9 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			release()
 			return nil, err
 		}
-		busy := resp.StatusCode == http.StatusTooManyRequests
+		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		asked := time.Duration(max(seconds, 0)) * time.Second
+		busy := resp.StatusCode == http.StatusTooManyRequests && asked <= maxPause
 		if resp.StatusCode == http.StatusBadGateway && !failed {
 			busy, failed = true, true
 		}
@@ -86,12 +90,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 		_ = resp.Body.Close()
 		release()
-		pause := t.pause(attempt)
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			pause += min(time.Duration(s)*time.Second, maxPause)
-		}
 		select {
-		case <-time.After(pause):
+		case <-time.After(t.pause(attempt) + min(asked, maxPause)):
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
