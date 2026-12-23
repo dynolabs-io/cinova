@@ -54,3 +54,35 @@ func TestCountsWhatGotASynopsis(t *testing.T) {
 		t.Errorf("texts %v, want %v", graph.texts, want)
 	}
 }
+
+// showGraph takes themes and moods as the graph does: "tv" is a show, everything else a film.
+type showGraph struct {
+	fakeGraph
+	labels []string
+}
+
+func (g *showGraph) UpsertTheme(_ context.Context, _ int, name string, _ float64, mediaType string) error {
+	g.labels = append(g.labels, mediaType+" "+name)
+	return nil
+}
+
+func (g *showGraph) UpsertMood(ctx context.Context, id int, name string, score float64, mediaType string) error {
+	return g.UpsertTheme(ctx, id, name, score, mediaType)
+}
+
+func (g *showGraph) UpdateTVShowEnrichmentText(ctx context.Context, id int64, synopsis, editorial string) error {
+	return g.UpdateMovieEnrichmentText(ctx, id, synopsis, editorial)
+}
+
+func TestLabelsOfAShowStayWithTheShow(t *testing.T) {
+	axon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		content := `{"results": [{"tmdb_id": 7, "themes": [{"name": "Heist", "score": 1}], "moods": [{"name": "tense", "score": 1}], "cinova_synopsis": "Text"}]}`
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content}}}})
+	}))
+	defer axon.Close()
+	graph := &showGraph{fakeGraph: fakeGraph{texts: map[int64]string{}}}
+	stored, err := NewClient(axon.URL, "", "m", http.DefaultTransport).ProcessTVBatch(context.Background(), []models.TVShow{{TMDBID: 7, Overview: "Text"}}, graph)
+	if want := []string{"tv Heist", "tv tense"}; stored != 1 || err != nil || !reflect.DeepEqual(graph.labels, want) {
+		t.Errorf("stored %d, labels %q, %v", stored, graph.labels, err)
+	}
+}

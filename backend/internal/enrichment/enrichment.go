@@ -15,7 +15,6 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/axon"
-	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
@@ -24,8 +23,8 @@ const (
 	// and nobody else gets one meanwhile.
 	BatchSize = 5
 
-	// CallLimit is how long one call can take.
-	CallLimit = 5 * time.Minute
+	// CallLimit is how long one call can take. The gateway hangs up after five minutes.
+	CallLimit = 4 * time.Minute
 
 	enrichmentSystemPrompt = `You are an editorial enrichment assistant for Cinova, a film and TV discovery platform. You receive structured metadata for each title including: title, tagline, TMDB overview, keywords, and when available a full Wikipedia plot_summary (400-800 words).
 
@@ -141,7 +140,7 @@ type batchInput struct {
 
 // ProcessMovieBatch enriches movies with AI-extracted themes, moods and texts, in one call,
 // and stores them in the graph. It returns how many of them have a synopsis now.
-func (c *Client) ProcessMovieBatch(ctx context.Context, movies []models.Movie, repo *graph.MovieRepository) (int, error) {
+func (c *Client) ProcessMovieBatch(ctx context.Context, movies []models.Movie, repo graphWriter) (int, error) {
 	return c.enrichBatch(ctx, movies, repo, "movie")
 }
 
@@ -149,7 +148,7 @@ func (c *Client) ProcessMovieBatch(ctx context.Context, movies []models.Movie, r
 var ErrNoAnswer = errors.New("no answer from the model")
 
 // ProcessTVBatch is ProcessMovieBatch for TV shows.
-func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo *graph.MovieRepository) (int, error) {
+func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo graphWriter) (int, error) {
 	movies := make([]models.Movie, 0, len(shows))
 	for _, s := range shows {
 		movies = append(movies, models.Movie{
@@ -161,7 +160,7 @@ func (c *Client) ProcessTVBatch(ctx context.Context, shows []models.TVShow, repo
 			PlotSummary: s.PlotSummary,
 		})
 	}
-	return c.enrichBatch(ctx, movies, repo, "tvshow")
+	return c.enrichBatch(ctx, movies, repo, "tv")
 }
 
 type graphWriter interface {
