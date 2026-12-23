@@ -46,7 +46,7 @@ Full instructions: [docs/RUNBOOKS.md](docs/RUNBOOKS.md).
 
 ### 🏛️ Decision records — [docs/adr/](docs/adr/)
 
-- [ADR index](docs/adr/README.md) (no ADRs filed yet)
+- [ADR index](docs/adr/README.md)
 
 ### 🟢 Live state — [docs/ledger/](docs/ledger/)
 
