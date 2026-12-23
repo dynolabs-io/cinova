@@ -248,9 +248,11 @@ export async function getMovieProviders(id: number, country = 'US'): Promise<Wat
   return data.providers ?? [];
 }
 
-export async function getTV(id: number, country = 'US'): Promise<TVShow> {
-  const { data } = await api.get<TVShow>(`/api/v1/tv/${id}`, { params: { country } });
-  return normalizeMedia(data) as unknown as TVShow;
+/** A show in the shape of a film, which is how search and the watchlist send shows. */
+export async function getTV(id: number, country = 'US'): Promise<Movie> {
+  const { data } = await api.get<unknown>(`/api/v1/tv/${id}`, { params: { country } });
+  const show = normalizeMedia(data) as TVShow;
+  return { ...show, title: show.name, originalTitle: show.originalName, releaseDate: show.firstAirDate, runtime: null };
 }
 
 export async function getPerson(id: number): Promise<Person> {

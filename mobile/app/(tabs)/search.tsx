@@ -188,7 +188,7 @@ export default function SearchScreen() {
           ) : hasResults ? (
             <FlatList
               data={movies}
-              keyExtractor={(item, index) => `${item.tmdbId ?? item.id ?? index}-${index}`}
+              keyExtractor={(item, index) => `${item.mediaType}-${item.tmdbId}-${index}`}
               renderItem={({ item }) => (
                 <View style={styles.lgCard}>
                   <MovieCard movie={item} size="lg" />

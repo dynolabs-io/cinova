@@ -212,6 +212,20 @@ func TestProvidersOfMovieAndShowWithTheSameID(t *testing.T) {
 	}
 	want(t, "movie providers", count("Movie"), int64(2))
 	want(t, "show providers", count("TVShow"), int64(1))
+
+	for mediaType, expected := range map[string][]string{"movie": {"Apple TV", "Netflix"}, "tv": {"Hulu"}} {
+		providers, err := r.GetStreamingProviders(ctx, 949, mediaType, "US")
+		must(t, err)
+		names := []string{}
+		for _, p := range providers {
+			names = append(names, p.ProviderName)
+		}
+		sort.Strings(names)
+		want(t, "where to watch the "+mediaType, names, expected)
+	}
+	elsewhere, err := r.GetStreamingProviders(ctx, 949, "tv", "DE")
+	must(t, err)
+	want(t, "providers of the show in another country", len(elsewhere), 0)
 }
 
 func TestSavingAMovieLeavesTheShowWithTheSameIDAlone(t *testing.T) {

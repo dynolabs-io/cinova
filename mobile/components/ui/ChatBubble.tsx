@@ -8,6 +8,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { ChatSuggestion } from '../../services/api';
+import { titlePath } from '../../services/titlePath';
 import { Colors } from '../../constants/theme';
 
 const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w185';
@@ -66,7 +67,7 @@ function SuggestionRow({ suggestions }: { suggestions: ChatSuggestion[] }) {
   return (
     <View style={styles.suggestions}>
       {suggestions.map((s, i) => (
-        <SuggestionCard key={`${s.tmdbId}-${i}`} suggestion={s} />
+        <SuggestionCard key={`${s.mediaType}-${s.tmdbId}-${i}`} suggestion={s} />
       ))}
     </View>
   );
@@ -86,7 +87,7 @@ function SuggestionCard({ suggestion: s }: { suggestion: ChatSuggestion }) {
     <TouchableOpacity
       style={styles.card}
       activeOpacity={0.85}
-      onPress={() => router.push(`/movie/${s.tmdbId}`)}
+      onPress={() => router.push(titlePath(s.tmdbId, s.mediaType))}
     >
       {poster ? (
         <Image source={{ uri: poster }} style={styles.poster} />
