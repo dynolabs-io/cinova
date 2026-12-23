@@ -21,6 +21,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import MovieCard from '../../components/ui/MovieCard';
 import { getWatchlist, unsaveTitle } from '../../services/api';
+import { titlePath } from '../../services/titlePath';
 import { useAppStore } from '../../store/useAppStore';
 import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import type { Movie } from '../../types';
@@ -78,7 +79,7 @@ export default function WatchlistScreen() {
   const renderItem = useCallback(
     ({ item }: { item: Movie }) => (
       <TouchableOpacity
-        onPress={() => router.push(`/movie/${item.id}`)}
+        onPress={() => router.push(titlePath(item.id, item.mediaType))}
         onLongPress={() => handleLongPress(item)}
         activeOpacity={0.85}
         style={[styles.gridItem, { width: CARD_WIDTH }]}
@@ -133,7 +134,7 @@ export default function WatchlistScreen() {
       ) : (
         <FlatList
           data={filtered}
-          keyExtractor={(item, index) => `${item.tmdbId ?? item.id ?? index}-${index}`}
+          keyExtractor={(item, index) => `${item.mediaType}-${item.tmdbId}-${index}`}
           renderItem={renderItem}
           numColumns={2}
           contentContainerStyle={[styles.grid, { paddingBottom: insets.bottom + Layout.chatButtonClearance }]}

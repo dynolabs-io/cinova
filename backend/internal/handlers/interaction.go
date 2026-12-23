@@ -34,6 +34,20 @@ func ownerInfo(r *http.Request) (ownerID, ownerType string) {
 	return auth.UserIDFromCtx(r.Context()), "User"
 }
 
+// namesTitle answers 400 and returns false when a request does not say which title it is about.
+// A film and a show can have the same number, so the number alone does not.
+func namesTitle(w http.ResponseWriter, tmdbID int64, mediaType string) bool {
+	if tmdbID == 0 {
+		writeError(w, "bad_request", "tmdb_id is required", http.StatusBadRequest)
+		return false
+	}
+	if mediaType != "movie" && mediaType != "tv" {
+		writeError(w, "bad_request", "media_type must be 'movie' or 'tv'", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 // Rate handles POST /api/v1/me/rate
 // Body: {"tmdb_id": 123, "media_type": "movie", "rating": "like"|"dislike"}
 func (h *InteractionHandler) Rate(w http.ResponseWriter, r *http.Request) {
@@ -46,8 +60,7 @@ func (h *InteractionHandler) Rate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "bad_request", "cannot decode request body", http.StatusBadRequest)
 		return
 	}
-	if req.TMDBID == 0 {
-		writeError(w, "bad_request", "tmdb_id is required", http.StatusBadRequest)
+	if !namesTitle(w, req.TMDBID, req.MediaType) {
 		return
 	}
 	if req.Rating != "like" && req.Rating != "dislike" {
@@ -88,8 +101,7 @@ func (h *InteractionHandler) Save(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "bad_request", "cannot decode request body", http.StatusBadRequest)
 		return
 	}
-	if req.TMDBID == 0 {
-		writeError(w, "bad_request", "tmdb_id is required", http.StatusBadRequest)
+	if !namesTitle(w, req.TMDBID, req.MediaType) {
 		return
 	}
 
@@ -120,8 +132,7 @@ func (h *InteractionHandler) Unsave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "bad_request", "cannot decode request body", http.StatusBadRequest)
 		return
 	}
-	if req.TMDBID == 0 {
-		writeError(w, "bad_request", "tmdb_id is required", http.StatusBadRequest)
+	if !namesTitle(w, req.TMDBID, req.MediaType) {
 		return
 	}
 
@@ -147,8 +158,7 @@ func (h *InteractionHandler) Dismiss(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "bad_request", "cannot decode request body", http.StatusBadRequest)
 		return
 	}
-	if req.TMDBID == 0 {
-		writeError(w, "bad_request", "tmdb_id is required", http.StatusBadRequest)
+	if !namesTitle(w, req.TMDBID, req.MediaType) {
 		return
 	}
 
