@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/auth"
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -75,14 +76,10 @@ type chatMessage struct {
 
 // chatRequest is the OpenAI-compatible /v1/chat/completions request body.
 type chatRequest struct {
-	Model          string         `json:"model"`
-	Messages       []chatMessage  `json:"messages"`
-	MaxTokens      int            `json:"max_tokens"`
-	ResponseFormat responseFormat `json:"response_format"`
-}
-
-type responseFormat struct {
-	Type string `json:"type"`
+	Model          string        `json:"model"`
+	Messages       []chatMessage `json:"messages"`
+	MaxTokens      int           `json:"max_tokens"`
+	ResponseFormat *axon.Format  `json:"response_format"`
 }
 
 // chatResponse is the OpenAI-compatible /v1/chat/completions response.
@@ -192,8 +189,8 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// translateQuery lets the model turn a search request into a filter. The model answers in
-// JSON but does not always keep to the form, so a wrong answer is asked for once more.
+// translateQuery lets the model turn a search request into a filter. An answer that makes no
+// sense is asked for once more.
 func (h *Handler) translateQuery(ctx context.Context, query, country string) (graph.SearchFilter, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, h.client.Timeout)
 	defer cancel()
@@ -221,7 +218,7 @@ func (h *Handler) askModel(ctx context.Context, userContent string) (string, err
 			{Role: "user", Content: userContent},
 		},
 		MaxTokens:      512,
-		ResponseFormat: responseFormat{Type: "json_object"},
+		ResponseFormat: axon.JSON("filter", filterSchema),
 	}
 
 	payload, err := json.Marshal(reqBody)

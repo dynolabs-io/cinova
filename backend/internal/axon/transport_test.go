@@ -71,6 +71,25 @@ func TestGivesUp(t *testing.T) {
 	}
 }
 
+func TestRepeatsOnlyWhatCanHelp(t *testing.T) {
+	for status, want := range map[int]int32{http.StatusServiceUnavailable: 1, http.StatusBadGateway: 2, http.StatusBadRequest: 1} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(status)
+		}))
+		tr := NewTransport(1, time.Minute, nil)
+		tr.pause = func(int) time.Duration { return 0 }
+		resp, err := (&http.Client{Transport: tr}).Get(srv.URL)
+		if err != nil || resp.StatusCode != status || calls.Load() != want {
+			t.Errorf("status %d: %v, %v after %d calls, want %d", status, resp, err, calls.Load(), want)
+		} else {
+			_ = resp.Body.Close()
+		}
+		srv.Close()
+	}
+}
+
 func TestOneCallAtATime(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("x")) }))
 	defer srv.Close()

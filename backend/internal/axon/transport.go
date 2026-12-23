@@ -18,8 +18,9 @@ const (
 )
 
 // Transport limits how many calls run at once in this process, and repeats a call after a
-// growing, random pause when the gateway is busy. A call counts until the body of its answer
-// is closed. Waiting ends with the context of the request.
+// growing, random pause when the gateway is busy (429), and once when the model failed (502).
+// It does not repeat a 503: that means nobody has signed in to the model yet, and the caller
+// goes on without it. A call counts until the body of its answer is closed. Waiting ends with the context of the request.
 type Transport struct {
 	slots  chan struct{}
 	limit  time.Duration
@@ -48,6 +49,7 @@ func NewTransport(maxCalls int, limit time.Duration, before func(context.Context
 
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
+	failed := false
 	for attempt := 0; ; attempt++ {
 		t.before(ctx)
 		select {
@@ -72,7 +74,10 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			release()
 			return nil, err
 		}
-		busy := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable
+		busy := resp.StatusCode == http.StatusTooManyRequests
+		if resp.StatusCode == http.StatusBadGateway && !failed {
+			busy, failed = true, true
+		}
 		canRepeat := req.Body == nil || req.GetBody != nil
 		if !busy || !canRepeat || attempt == maxRetries {
 			resp.Body = &countedBody{ReadCloser: resp.Body, release: release}

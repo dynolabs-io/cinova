@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/langfuse"
@@ -42,15 +43,11 @@ type axonMessage struct {
 	Content string `json:"content"`
 }
 
-type axonThinking struct {
-	Type string `json:"type"`
-}
-
 type axonRequest struct {
-	Model     string        `json:"model"`
-	Messages  []axonMessage `json:"messages"`
-	MaxTokens int           `json:"max_tokens"`
-	Thinking  *axonThinking `json:"thinking,omitempty"`
+	Model          string        `json:"model"`
+	Messages       []axonMessage `json:"messages"`
+	MaxTokens      int           `json:"max_tokens"`
+	ResponseFormat *axon.Format  `json:"response_format"`
 }
 
 type axonResponse struct {
@@ -66,7 +63,6 @@ type axonStreamRequest struct {
 	Messages  []axonMessage `json:"messages"`
 	MaxTokens int           `json:"max_tokens"`
 	Stream    bool          `json:"stream"`
-	Thinking  *axonThinking `json:"thinking,omitempty"`
 }
 
 type axonStreamChunk struct {
@@ -74,8 +70,11 @@ type axonStreamChunk struct {
 		Delta struct {
 			Content string `json:"content"`
 		} `json:"delta"`
-		FinishReason *string `json:"finish_reason"`
+		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
 }
 
 // ── Intent extraction ────────────────────────────────────────────────────────
@@ -95,6 +94,22 @@ type intentResult struct {
 	MaxYear            int      `json:"max_year,omitempty"`
 	MinScore           float64  `json:"min_score,omitempty"`
 }
+
+const intentSchema = `{"type": "object", "additionalProperties": false, "required": ["needs_clarification"], "properties": {
+	"needs_clarification": {"type": "boolean"},
+	"clarifying_question": {"type": "string"},
+	"genres": {"type": "array", "items": {"type": "string"}},
+	"themes": {"type": "array", "items": {"type": "string"}},
+	"moods": {"type": "array", "items": {"type": "string"}},
+	"providers": {"type": "array", "items": {"type": "string"}},
+	"directors": {"type": "array", "items": {"type": "string"}},
+	"actors": {"type": "array", "items": {"type": "string"}},
+	"language": {"type": "string"},
+	"max_runtime": {"type": "integer"},
+	"min_year": {"type": "integer"},
+	"max_year": {"type": "integer"},
+	"min_score": {"type": "number"}
+}}`
 
 const intentSystemPrompt = `You are an intent extraction assistant for a movie recommendation chatbot.
 Analyze the conversation and extract what the user wants to watch.
@@ -147,6 +162,14 @@ type recOutput struct {
 	Reply           string     `json:"reply"`
 	Recommendations []recEntry `json:"recommendations"`
 }
+
+const recSchema = `{"type": "object", "additionalProperties": false, "required": ["reply", "recommendations"], "properties": {
+	"reply": {"type": "string"},
+	"recommendations": {"type": "array", "items": {
+		"type": "object", "additionalProperties": false, "required": ["tmdb_id", "title", "reason"],
+		"properties": {"tmdb_id": {"type": "integer"}, "title": {"type": "string"}, "reason": {"type": "string"}}
+	}}
+}}`
 
 // recStreamSystemPromptTemplate is the streaming variant — reply text precedes
 // the "|||" separator, JSON array follows. This lets us forward text deltas
@@ -311,15 +334,7 @@ func (s *Service) Chat(
 		}
 	}
 
-	assistantRecord := recOut.Reply
-	if len(suggestions) > 0 {
-		titles := make([]string, 0, len(suggestions))
-		for _, sg := range suggestions {
-			titles = append(titles, sg.Title)
-		}
-		assistantRecord += recommendedPrefix + strings.Join(titles, ", ") + "]"
-	}
-	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, assistantRecord)
+	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, storedReply(recOut.Reply, suggestions))
 
 	return &models.ChatResponse{
 		Reply:       recOut.Reply,
@@ -342,7 +357,7 @@ func (s *Service) extractIntent(ctx context.Context, history []models.ChatMessag
 	intentCtx, cancel := context.WithTimeout(ctx, intentTimeout)
 	defer cancel()
 
-	raw, err := s.callAxonWithModel(intentCtx, messages, 400, s.cfg.ChatModel)
+	raw, err := s.callAxon(intentCtx, messages, 400, axon.JSON("intent", intentSchema))
 	if err != nil {
 		return nil, messages, err
 	}
@@ -438,7 +453,7 @@ func (s *Service) writeRecommendations(
 	userContent := providerNote + newMsg + "\n\n" + candidateSB.String()
 	messages = append(messages, axonMessage{Role: "user", Content: userContent})
 
-	raw, err := s.callAxon(ctx, messages, 1500)
+	raw, err := s.callAxon(ctx, messages, 1500, axon.JSON("recommendations", recSchema))
 	if err != nil {
 		return nil, err
 	}
@@ -451,16 +466,12 @@ func (s *Service) writeRecommendations(
 }
 
 // callAxon sends a chat completions request and returns the text content.
-func (s *Service) callAxon(ctx context.Context, messages []axonMessage, maxTokens int) (string, error) {
-	return s.callAxonWithModel(ctx, messages, maxTokens, s.cfg.ChatModel)
-}
-
-func (s *Service) callAxonWithModel(ctx context.Context, messages []axonMessage, maxTokens int, model string) (string, error) {
+func (s *Service) callAxon(ctx context.Context, messages []axonMessage, maxTokens int, format *axon.Format) (string, error) {
 	reqBody := axonRequest{
-		Model:     model,
-		Messages:  messages,
-		MaxTokens: maxTokens,
-		Thinking:  &axonThinking{Type: "disabled"},
+		Model:          s.cfg.ChatModel,
+		Messages:       messages,
+		MaxTokens:      maxTokens,
+		ResponseFormat: format,
 	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
@@ -510,6 +521,22 @@ func (s *Service) callAxonWithModel(ctx context.Context, messages []axonMessage,
 // recommendedPrefix starts the line, added to stored replies only, that tells
 // Claude which films it already recommended.
 const recommendedPrefix = "\n\n[Recommended: "
+
+// storedReply adds the line with the films that were shown.
+func storedReply(reply string, shown []models.MovieSummary) string {
+	if len(shown) == 0 {
+		return reply
+	}
+	return reply + recommendedPrefix + strings.Join(titlesOf(shown), ", ") + "]"
+}
+
+func titlesOf(films []models.MovieSummary) []string {
+	titles := make([]string, 0, len(films))
+	for _, f := range films {
+		titles = append(titles, f.Title)
+	}
+	return titles
+}
 
 // DisplayReply returns a stored assistant message as the user first saw it.
 func DisplayReply(stored string) string {
@@ -658,10 +685,15 @@ func (s *Service) StreamChat(
 		log.Error().Err(err).Msg("chat stream: axon error, sending fallback")
 		trace.Error = err.Error()
 		s.tracer.Send(trace)
-		fallback := s.buildFallbackResponse(candidates)
-		sendSSE(map[string]string{"type": "delta", "text": fallback.Reply})
-		sendSSE(map[string]interface{}{"type": "suggestions", "items": candidates[:min(5, len(candidates))], "conv_id": convID})
+		text := s.buildFallbackResponse(candidates).Reply
+		if reply != "" { // the user already reads the first part
+			text = "…\n\n" + text
+		}
+		sendSSE(map[string]string{"type": "delta", "text": text})
+		shown := candidates[:min(5, len(candidates))]
+		sendSSE(map[string]interface{}{"type": "suggestions", "items": shown, "conv_id": convID})
 		sendSSE(map[string]string{"type": "done"})
+		s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, storedReply(reply+text, shown))
 		return nil
 	}
 
@@ -694,22 +726,14 @@ func (s *Service) StreamChat(
 
 	// Persist with recommended titles appended so future history turns
 	// let Claude know which specific films were already shown.
-	assistantRecord := reply
-	titles := make([]string, 0, len(suggestions))
-	for _, sg := range suggestions {
-		titles = append(titles, sg.Title)
-	}
-	if len(titles) > 0 {
-		assistantRecord += recommendedPrefix + strings.Join(titles, ", ") + "]"
-	}
-	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, assistantRecord)
+	s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, storedReply(reply, suggestions))
 
 	// Fire trace to Langfuse (async, non-blocking)
 	trace.Reply = reply
 	trace.SuggestionCount = len(suggestions)
 	trace.RecommendOutput = map[string]interface{}{
 		"reply":         reply,
-		"titles":        titles,
+		"titles":        titlesOf(suggestions),
 		"rec_json_size": len(recJSONStr),
 	}
 	s.tracer.Send(trace)
@@ -801,7 +825,8 @@ func (s *Service) buildStreamMessages(
 //   - Forwards text deltas (before the "|||" separator) to the SSE client immediately
 //   - Collects the JSON recommendations (after "|||") and returns them
 //
-// Returns (replyText, recJSON, error).
+// Returns (replyText, recJSON, error). An answer that breaks off after the separator counts, without
+// recommendations. With an error, replyText is what the client already has of the first part.
 func (s *Service) streamAxonToSSE(
 	ctx context.Context,
 	messages []axonMessage,
@@ -814,7 +839,6 @@ func (s *Service) streamAxonToSSE(
 		Messages:  messages,
 		MaxTokens: maxTokens,
 		Stream:    true,
-		Thinking:  &axonThinking{Type: "disabled"},
 	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
@@ -855,6 +879,8 @@ func (s *Service) streamAxonToSSE(
 	foundSep := false   // true once "|||" detected
 	separatorPos := -1  // byte offset of "|||" in accumulated
 
+	finish, failure := "", "no end"
+
 	scanner := bufio.NewScanner(resp.Body)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -870,8 +896,15 @@ func (s *Service) streamAxonToSSE(
 		if jsonErr := json.Unmarshal([]byte(data), &chunk); jsonErr != nil {
 			continue
 		}
+		if chunk.Error != nil {
+			failure = chunk.Error.Message
+			break
+		}
 		if len(chunk.Choices) == 0 {
 			continue
+		}
+		if reason := chunk.Choices[0].FinishReason; reason != "" {
+			finish = reason
 		}
 		text := chunk.Choices[0].Delta.Content
 		if text == "" {
@@ -921,11 +954,18 @@ func (s *Service) streamAxonToSSE(
 		}
 	}
 
-	if scanErr := scanner.Err(); scanErr != nil {
-		return "", "", fmt.Errorf("stream scan: %w", scanErr)
-	}
-
 	full := accumulated.String()
+	// Only an answer with a reason for its end is whole. "length" can still have a whole first part.
+	if scanErr := scanner.Err(); scanErr != nil {
+		finish, failure = "", scanErr.Error()
+	}
+	if finish != "stop" && finish != "length" || strings.TrimSpace(full) == "" {
+		err := fmt.Errorf("axon stream broke off: finish reason %q, %s", finish, failure)
+		if !foundSep {
+			return strings.TrimSpace(full[:sentBytes]), "", err
+		}
+		log.Warn().Err(err).Msg("chat stream: the introduction is whole, the recommendations are not")
+	}
 
 	if !foundSep {
 		// No separator — send any remaining text
