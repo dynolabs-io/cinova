@@ -72,13 +72,21 @@ export function currentSignIn(): number {
   return signInCount;
 }
 
-/** Returns the UUID session ID, creating it on first use and after sign-out. */
-export async function ensureSessionId(): Promise<string> {
+async function readOrCreateSessionId(): Promise<string> {
   const existing = await storeGet(KEY_SESSION_ID);
   if (existing) return existing;
   const sessionId = uuidv4();
   await storeSet(KEY_SESSION_ID, sessionId);
   return sessionId;
+}
+
+// Callers at the same moment, as at the first start, must get the same ID
+let pendingSessionId: Promise<string> | null = null;
+
+/** Returns the UUID session ID, creating it on first use and after sign-out. */
+export function ensureSessionId(): Promise<string> {
+  pendingSessionId ??= readOrCreateSessionId().finally(() => { pendingSessionId = null; });
+  return pendingSessionId;
 }
 
 /**

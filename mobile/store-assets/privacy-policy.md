@@ -12,6 +12,11 @@
 - **AI assistant messages**: What you ask the assistant and its answers. Stored on our servers so that you can reopen past conversations.
 - **Voice input**: Only if you use the microphone button in the assistant. The recording is turned into text and is not stored on our servers.
 
+## How Long We Keep Data
+
+- Your saves, ratings and messages stay on our servers until you ask us to delete them.
+- We make safety copies of saves and ratings and delete them after about 14 days.
+
 ## Data We Do NOT Collect
 
 - We do not sell your data to third parties.
