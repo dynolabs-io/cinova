@@ -30,7 +30,9 @@ const NEW_CHAT = 'new';
 
 export default function ChatScreen() {
   const { convId } = useLocalSearchParams<{ convId?: string }>();
-  return convId ? <Conversation key={convId} convId={convId} /> : <ChatHistory />;
+  const userId = useAppStore((s) => s.user?.id);
+  // The key starts over when the account changes, or its messages would stay on screen
+  return convId ? <Conversation key={`${userId}:${convId}`} convId={convId} userId={userId} /> : <ChatHistory />;
 }
 
 // ── History list ──────────────────────────────────────────────────────────────
@@ -129,12 +131,12 @@ function EmptyState() {
 
 // ── Conversation ──────────────────────────────────────────────────────────────
 
-function Conversation({ convId }: { convId: string }) {
+function Conversation({ convId, userId }: { convId: string; userId?: string }) {
   const router = useRouter();
   const isNew = convId === NEW_CHAT;
 
   const { data: messages, isError, refetch } = useQuery({
-    queryKey: ['chat-messages', convId],
+    queryKey: ['chat-messages', convId, userId],
     queryFn: () => getChatSessionMessages(convId),
     enabled: !isNew,
     // ChatPanel owns the messages once it is open: load them on every opening,

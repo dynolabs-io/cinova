@@ -65,8 +65,8 @@ function uuidv4(): string {
 let signInCount = 0;
 
 /**
- * Changes whenever someone signs in or out. Compare it before and after a request
- * for a token: a token for the previous session must not replace the current one.
+ * Changes whenever someone signs in or out. Compare it before and after waiting for
+ * something: tokens and requests of the previous session must not end up in this one.
  */
 export function currentSignIn(): number {
   return signInCount;
@@ -122,9 +122,19 @@ export async function saveToken(token: string): Promise<void> {
   await storeSet(KEY_JWT, token);
 }
 
-/** Persist the tokens of a signed-in user (after login, signup and each renewal). */
-export async function saveUserTokens(tokens: { access_token: string; refresh_token: string }): Promise<void> {
+interface UserTokens {
+  access_token: string;
+  refresh_token: string;
+}
+
+/** Starts a sign-in with the tokens from login or signup. */
+export async function startSignIn(tokens: UserTokens): Promise<void> {
   signInCount++;
+  await saveUserTokens(tokens);
+}
+
+/** Persist the renewed tokens of the signed-in user. */
+export async function saveUserTokens(tokens: UserTokens): Promise<void> {
   await Promise.all([
     storeSet(KEY_JWT, tokens.access_token),
     storeSet(KEY_REFRESH, tokens.refresh_token),

@@ -85,10 +85,18 @@ const api: AxiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
 });
 
+/** Throws if someone signed in or out since `signIn`, so that nothing runs as someone else. */
+function checkSignIn(signIn: number): void {
+  if (currentSignIn() !== signIn) throw new Error('Signed in or out while a request was running');
+}
+
 // Request interceptor: attach JWT + Session-ID
 api.interceptors.request.use(
-  async (config: InternalAxiosRequestConfig) => {
+  async (config: InternalAxiosRequestConfig & { signIn?: number }) => {
+    // Already set when a request is repeated with a renewed token
+    config.signIn ??= currentSignIn();
     const [token, sessionId] = await Promise.all([getToken(), getSessionId()]);
+    checkSignIn(config.signIn);
     if (token) config.headers.Authorization = `Bearer ${token}`;
     if (sessionId) config.headers['X-Session-ID'] = sessionId;
     return config;
@@ -105,12 +113,6 @@ api.interceptors.request.use(
  */
 async function requestNewToken(): Promise<string> {
   const signIn = currentSignIn();
-  // Someone signed in or out in the meantime. The request that needed this token
-  // belongs to the previous session, so it must fail and not run in the new one.
-  const checkStillSame = () => {
-    if (currentSignIn() !== signIn) throw new Error('Signed in or out while the token was renewed');
-  };
-
   const refreshToken = await getRefreshToken();
   if (refreshToken) {
     try {
@@ -119,13 +121,13 @@ async function requestNewToken(): Promise<string> {
         { refresh_token: refreshToken },
         { timeout: 15_000 }
       );
-      checkStillSame();
+      checkSignIn(signIn);
       await saveUserTokens(data);
       return data.access_token;
     } catch (e) {
       // Only a rejected token ends the sign-in. Offline or server errors keep it.
       if (!axios.isAxiosError(e) || e.response?.status !== 401) throw e;
-      checkStillSame();
+      checkSignIn(signIn);
       await clearRefreshToken();
     }
   }
@@ -137,12 +139,12 @@ async function requestNewToken(): Promise<string> {
     { device_id: await ensureSessionId() },
     { timeout: 15_000 }
   );
-  checkStillSame();
+  checkSignIn(signIn);
   await saveToken(data.access_token);
   return data.access_token;
 }
 
-// Requests that fail together share one renewal: a refresh token works only once
+// Requests that fail together share one renewal
 let renewal: Promise<string> | null = null;
 
 function renewAccessToken(): Promise<string> {
@@ -403,6 +405,7 @@ export function streamChatMessage(
   onError: (err: Error) => void,
   onStatus?: (text: string) => void,
 ): () => void {
+  const signIn = currentSignIn();
   const xhr = new XMLHttpRequest();
   let lastLen = 0;
   let aborted = false;
@@ -448,6 +451,7 @@ export function streamChatMessage(
   const doRequest = async (retry = false) => {
     const [token, sessionId] = await Promise.all([getToken(), getSessionId()]);
     if (aborted) return;
+    checkSignIn(signIn);
 
     // Fresh XHR on retry (can't reuse after open); reset chunk cursor
     if (retry) lastLen = 0;

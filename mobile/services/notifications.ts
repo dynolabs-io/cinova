@@ -97,8 +97,15 @@ export async function syncPushRegistration(): Promise<void> {
 /** Stops notifications for the account that is about to sign out. Call it before the session is cleared. */
 export async function removePushRegistration(): Promise<void> {
   try {
-    // Without a registration since the app started, there can be one from an earlier start
-    const token = registeredToken ?? ((await hasPushPermission()) ? await getPushToken() : null);
+    let token = registeredToken;
+    // Without a registration since the app started, there can be one from an earlier start.
+    // iOS does not answer at all without a connection, and signing out waits for this.
+    if (!token && (await hasPushPermission())) {
+      token = await Promise.race([
+        getPushToken(),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000)),
+      ]);
+    }
     if (!token) return;
     await deletePushToken(token);
     registeredToken = null;
