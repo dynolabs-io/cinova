@@ -30,7 +30,8 @@ on:
 permissions:
   contents: read
 
-# ioGrid has one Mac: a new start replaces the same build that still waits or runs.
+# ioGrid has one Mac: a new start by hand replaces the one by hand that still waits or
+# runs, and a merge the one of the merge before it.
 concurrency:
   group: ios-build-iogrid-${{ github.ref }}-${{ github.event_name }}-${{ inputs.simulator && 'simulator' || 'archive' }}
   cancel-in-progress: true

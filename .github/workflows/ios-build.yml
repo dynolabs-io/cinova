@@ -1,7 +1,8 @@
 name: ios-build
 
-# Builds the app for iPhone on a Mac of GitHub, by hand: for the day when ioGrid has no
-# Mac (ios-build-iogrid.yml). In a private repository each minute here costs money.
+# Builds the app for iPhone on a Mac of GitHub, by hand: to check a branch before its
+# merge, or when ioGrid has no Mac (ios-build-iogrid.yml). In a private repository each
+# minute here costs money.
 # Uses no secret and signs nothing: ios.yml makes the releases.
 on:
   workflow_dispatch:
