@@ -138,11 +138,12 @@ func allRows(t *testing.T, r *Repository) []string {
 	return out
 }
 
-// changeFields gives every field of a title another value, except its key and the lists.
+// changeFields gives every field of a title another value, except its key, the lists and what keeps
+// the stored values.
 func changeFields(title any) {
 	v := reflect.ValueOf(title).Elem()
 	for i := range v.NumField() {
-		if slices.Contains([]string{"TMDBID", "MediaType", "VerticalTrailerYouTubeKey"}, v.Type().Field(i).Name) {
+		if slices.Contains([]string{"TMDBID", "MediaType", "VerticalTrailerYouTubeKey", "KeepScore"}, v.Type().Field(i).Name) {
 			continue
 		}
 		switch f := v.Field(i); f.Kind() {

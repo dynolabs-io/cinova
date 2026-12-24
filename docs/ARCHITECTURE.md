@@ -195,6 +195,8 @@ Where:
 
 The Bayesian adjustment prevents a film with 12 votes averaging 10.0 from outranking *The Godfather*. The influence signal rewards the works of directors who influenced many others.
 
+When Wikidata does not answer, nobody knows the critics and awards of a title, and without them it would get another score. So a stored title keeps its score until a load gets an answer, and only a new title gets one without them. A load waits when Wikidata asks for it, but an outage must not make days of it: it loses about five minutes and a tenth of its time at most on the critics and awards, and as much on the plots. After that it loads the titles without asking, and tries again when it has run longer (`cmd/ingestion/wiki.go`).
+
 Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Arthouse / Blockbuster / AwardSeason) are listed in [GLOSSARY.md](GLOSSARY.md).
 
 ## API surface

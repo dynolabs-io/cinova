@@ -149,7 +149,7 @@ func TestALoadKnowsWhenNothingIsOffered(t *testing.T) {
 		replaceNetwork(t, func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":949` + offers + `}`)), Request: r}, nil
 		})
-		ctx, films, wiki := context.Background(), tmdb.NewClient("key"), wikidata.NewClient()
+		ctx, films, wiki := context.Background(), tmdb.NewClient("key"), newWikiLoad(wikidata.NewClient())
 		film, err := fetchMovie(ctx, films, wiki, 949, "US")
 		if err != nil || film.ProvidersCountry != want.country || len(film.Providers) != want.offers {
 			t.Errorf("film with %q: %+v, %v", offers, film, err)
@@ -167,7 +167,7 @@ func replaceNetwork(t *testing.T, by transport) {
 	http.DefaultTransport = by
 }
 
-// busyWiki is a local server in the place of Wikidata, which knows no article for any film. It
+// busyWiki is a local server in the place of Wikidata, which knows nothing about any film. It
 // refuses the first questions and counts all.
 func busyWiki(t *testing.T, refused int, retryAfter string) (find findPlot, asked *int) {
 	asked = new(int)
@@ -176,7 +176,7 @@ func busyWiki(t *testing.T, refused int, retryAfter string) (find findPlot, aske
 			w.Header().Set("Retry-After", retryAfter)
 			w.WriteHeader(http.StatusTooManyRequests)
 		}
-		_, _ = io.WriteString(w, `{"entities":{}}`)
+		_, _ = io.WriteString(w, `{"entities":{},"results":{"bindings":[]}}`)
 	}))
 	t.Cleanup(server.Close)
 	network := http.DefaultTransport
@@ -216,11 +216,12 @@ func TestARecoveryWaitsAsItIsTold(t *testing.T) {
 	}
 }
 
-func TestALoadDoesNotWait(t *testing.T) {
-	find, asked := busyWiki(t, 99, "3600")
+func TestALoadDoesNotWaitForAPlot(t *testing.T) {
+	_, asked := busyWiki(t, 99, "3600")
 	start := time.Now()
-	if plot := plotForLoad(context.Background(), find, "Q1"); plot != "" || *asked != 1 || time.Since(start) > 10*time.Second {
-		t.Errorf("plot %q, asked %d times in %s", plot, *asked, time.Since(start))
+	plot, err := newWikiLoad(wikidata.NewClient()).plot(context.Background(), "Q1")
+	if plot != "" || err == nil || *asked != 1 || time.Since(start) > 10*time.Second {
+		t.Errorf("plot %q, %v, asked %d times in %s", plot, err, *asked, time.Since(start))
 	}
 }
 
@@ -235,7 +236,7 @@ func TestALoadGoesOnWithoutWikipedia(t *testing.T) {
 		body := `{"id":949,"title":"Heat","name":"Heat","external_ids":{"wikidata_id":"Q1"}}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 	})
-	ctx, films, wiki := context.Background(), tmdb.NewClient("key"), wikidata.NewClient()
+	ctx, films, wiki := context.Background(), tmdb.NewClient("key"), newWikiLoad(wikidata.NewClient())
 
 	film, err := fetchMovie(ctx, films, wiki, 949, "US")
 	if err != nil || film.Title != "Heat" || film.PlotSummary != "" {
