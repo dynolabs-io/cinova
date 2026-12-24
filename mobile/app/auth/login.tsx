@@ -23,7 +23,7 @@ import {
 import { useRouter, Link } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
-import { login } from '../../services/api';
+import { login, signInProblem } from '../../services/api';
 import { startSignIn, getSessionId } from '../../services/session';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -60,9 +60,7 @@ export default function LoginScreen() {
 
       router.replace('/(tabs)');
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error ? err.message : 'Login failed. Please try again.';
-      setError(msg);
+      setError(signInProblem(err));
     } finally {
       setLoading(false);
     }

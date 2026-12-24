@@ -41,7 +41,7 @@ type titleRepo interface {
 
 // searchCache counts requests and keeps results for a while.
 type searchCache interface {
-	CheckRateLimit(ctx context.Context, sessionID string) (allowed bool, remaining int, err error)
+	CheckRateLimit(ctx context.Context, owner string) (allowed bool, remaining int, err error)
 	GetCachedSearchResults(ctx context.Context, query, country string) ([]byte, error)
 	CacheSearchResults(ctx context.Context, query, country string, results interface{}) error
 }
@@ -112,11 +112,13 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionID := auth.SessionIDFromCtx(r.Context())
-
-	// Check rate limit
-	if sessionID != "" {
-		allowed, remaining, err := h.redis.CheckRateLimit(r.Context(), sessionID)
+	// Check rate limit. The token of an account names no session.
+	owner := auth.SessionIDFromCtx(r.Context())
+	if !auth.IsAnonymousFromCtx(r.Context()) {
+		owner = auth.UserIDFromCtx(r.Context())
+	}
+	if owner != "" {
+		allowed, remaining, err := h.redis.CheckRateLimit(r.Context(), owner)
 		if err != nil {
 			log.Warn().Err(err).Ctx(r.Context()).Msg("rate limit check failed, allowing request")
 		} else if !allowed {

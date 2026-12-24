@@ -178,6 +178,18 @@ export async function authLogin(email: string, password: string, sessionUuid?: s
   return data;
 }
 
+/** What to tell a person whose sign-in or sign-up did not work. */
+export function signInProblem(error: unknown): string {
+  switch (axios.isAxiosError(error) ? error.response?.status : 500) {
+    case undefined: return 'No answer from Cinova. Check your connection and try again.';
+    case 400: return 'Check your email and password. A password has 8 to 72 characters; accents and emoji count as several.';
+    case 401: return 'The email or the password is wrong.';
+    case 409: return 'There is already an account with this email. Sign in instead.';
+    case 429: return 'Too many tries. Wait 15 minutes, then try again.';
+    default: return 'Something went wrong on our side. Please try again later.';
+  }
+}
+
 /** Ends a sign-in on the server. The app is already signed out, so a failure is only logged. */
 export async function endSignIn(refreshToken: string): Promise<void> {
   try {

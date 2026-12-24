@@ -26,6 +26,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useQuery } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import MovieCard from '../../components/ui/MovieCard';
 import { searchMovies } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
@@ -126,7 +127,7 @@ export default function SearchScreen() {
   }, []);
 
   // Search query
-  const { data: results, isLoading: searching } = useQuery({
+  const { data: results, isLoading: searching, error: searchError, refetch } = useQuery({
     queryKey: ['search', debouncedQuery, country],
     queryFn: async () => {
       if (!debouncedQuery) return null;
@@ -140,6 +141,7 @@ export default function SearchScreen() {
   const movies = (results?.items ?? []) as Movie[];
   const hasQuery = debouncedQuery.length >= 2;
   const hasResults = movies.length > 0;
+  const tooMany = isAxiosError(searchError) && searchError.response?.status === 429;
 
   return (
     <KeyboardAvoidingView
@@ -198,6 +200,16 @@ export default function SearchScreen() {
               showsVerticalScrollIndicator={false}
               keyboardDismissMode="on-drag"
             />
+          ) : searchError ? (
+            <View style={styles.centerContent}>
+              <Text style={styles.emptyTitle}>{tooMany ? 'Too many searches' : 'The search did not work'}</Text>
+              <Text style={styles.emptySubtitle}>
+                {tooMany ? 'Wait a minute, then try again' : 'Check your connection and try again'}
+              </Text>
+              <TouchableOpacity style={styles.retryBtn} onPress={() => refetch()} activeOpacity={0.85}>
+                <Text style={styles.retryText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
           ) : (
             <View style={styles.centerContent}>
               <Text style={styles.emptyTitle}>No results found</Text>
@@ -340,6 +352,16 @@ const styles = StyleSheet.create({
   },
   lgCard: {
     marginBottom: Spacing[3],
+  },
+  retryBtn: {
+    backgroundColor: Colors.primary,
+    borderRadius: Radius.md,
+    paddingHorizontal: Spacing[6],
+    paddingVertical: Spacing[3],
+  },
+  retryText: {
+    color: Colors.textPrimary,
+    fontWeight: Typography.semibold,
   },
   centerContent: {
     flex: 1,

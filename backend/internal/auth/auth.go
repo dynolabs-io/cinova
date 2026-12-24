@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -111,8 +112,8 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.Password) < 8 {
-		writeError(w, "invalid_request", "password must be at least 8 characters", http.StatusBadRequest)
+	if utf8.RuneCountInString(req.Password) < 8 || len(req.Password) > 72 { // bcrypt takes no more
+		writeError(w, "invalid_request", "password must have at least 8 characters and at most 72 bytes", http.StatusBadRequest)
 		return
 	}
 
@@ -176,6 +177,15 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "internal_error", "failed to sign in", http.StatusInternalServerError)
 		return
 	}
+
+	// Also for an email without an account: the answer must not tell which ones exist.
+	allowed, err := h.redis.CountSignIn(r.Context(), req.Email)
+	if err != nil {
+		log.Warn().Err(err).Ctx(r.Context()).Msg("count the tries to sign in failed, allowing this one")
+	} else if !allowed {
+		writeError(w, "rate_limited", "too many tries to sign in, please wait", http.StatusTooManyRequests)
+		return
+	}
 	if user == nil {
 		writeError(w, "unauthorized", "invalid credentials", http.StatusUnauthorized)
 		return
@@ -184,6 +194,9 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
 		writeError(w, "unauthorized", "invalid credentials", http.StatusUnauthorized)
 		return
+	}
+	if err := h.redis.ForgetSignIns(r.Context(), req.Email); err != nil {
+		log.Warn().Err(err).Ctx(r.Context()).Msg("forget the tries to sign in")
 	}
 
 	h.mergeOnSignIn(r.Context(), req.SessionUUID, user.ID)

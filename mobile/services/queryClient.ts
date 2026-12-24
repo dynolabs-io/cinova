@@ -4,6 +4,7 @@
  */
 
 import { QueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
 import { useAppStore } from '../store/useAppStore';
 
 export const queryClient = new QueryClient({
@@ -11,7 +12,8 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 1000 * 60 * 5,       // 5 min
       gcTime: 1000 * 60 * 30,         // 30 min
-      retry: 2,
+      // "Too many requests" is still true a second later
+      retry: (failures, error) => failures < 2 && !(isAxiosError(error) && error.response?.status === 429),
       refetchOnWindowFocus: false,
     },
   },
