@@ -30,7 +30,8 @@ Checked against the code, not against labels.
 | [#132](https://github.com/dynolabs-io/cinova/pull/132) | The Android app asks for five rights less; the server no longer takes the address of a caller from headers that the caller can write | Reviewed, repaired, merged 2026-12-24. The app builds for Android since 2026-12-24: 11 minutes, 34 MB. Not tried: the app on an Android phone |
 | [#133](https://github.com/dynolabs-io/cinova/pull/133) | Limits that work: ten wrong passwords for an account in 15 minutes; 30 searches in a minute, which used to keep a steady searcher out for good. The app says in plain words why a sign-in or a search did not work | Read three times by an independent reader, repaired, merged 2026-12-24. Not tried: the app on a phone |
 | [#134](https://github.com/dynolabs-io/cinova/pull/134) | A check that looks for keys and passwords in the commits of each pull request | Read three times by an independent reader, repaired, merged 2026-12-24. The whole history: no key found |
-| [#135](https://github.com/dynolabs-io/cinova/pull/135) | Thirty messages to the chat in ten minutes, of at most 500 characters, and thirty recordings; the app says so, and says when a recording could not be written down. An endpoint that nobody used and that asked YouTube is gone | In review |
+| [#135](https://github.com/dynolabs-io/cinova/pull/135) | Thirty messages to the chat in ten minutes, of at most 500 characters, and thirty recordings; the app says so, and says when a recording could not be written down. An endpoint that nobody used and that asked YouTube is gone | Read twice by an independent reader, repaired, merged 2026-12-24 |
+| [#136](https://github.com/dynolabs-io/cinova/pull/136) | Two workflows gone that nobody has used since June: `asc-current.yml` and `register-iogrid-bundles.yml` | In review |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
@@ -140,9 +141,9 @@ After founder created the ASC record per #105:
 Filed as **#106**.
 
 Build 14 is in ASC, processingState=VALID, attached to Founders group. But:
-- `/v1/betaTesters/{id}/builds` returns `[]` for both `hatyil@gmail.com` and `emrahbaysal@gmail.com`
-- Founder reports Cinova doesn't appear in iPhone TestFlight (signed in as hatyil)
-- Apple invitation emails to gmail.com unreliable (emrahbaysal got nothing; hatyil's invite "revoked or invalid" on forward)
+- `/v1/betaTesters/{id}/builds` returns `[]` for both testers
+- Founder reports Cinova doesn't appear in iPhone TestFlight (signed in with the invited account)
+- Apple's invitation mails do not arrive reliably: one tester got nothing, the other an invitation that was "revoked or invalid" once forwarded
 
 | Attempt | Mechanism | Result |
 |---|---|---|
@@ -161,7 +162,7 @@ Build 14 final state (2026-05-23 07:13 UTC):
 - `autoNotifyEnabled: True`
 - 2 individualTesters attached, state=INVITED
 - Per-tester `/builds` query: `1 builds visible` (build 14) for each
-- Walk-screenshot DoD: open Cinova on iPhone TestFlight signed in as hatyil@gmail.com, screenshot → #106
+- Walk-screenshot DoD: open Cinova on iPhone TestFlight signed in as the tester's Apple account, screenshot → #106
 
 Autonomous walk-evidence posted (2026-05-23 11:01 UTC):
 - `docs/walks/2026-05-21-cinova-build14-launch.png` committed (`272b1a7`) — real iOS Simulator screenshot of io.dynolabs.cinova running build 14 from CI run 26224865258
