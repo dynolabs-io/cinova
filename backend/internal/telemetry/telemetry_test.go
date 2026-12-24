@@ -284,6 +284,7 @@ func TestAPersonWhoLeavesIsNoFailure(t *testing.T) {
 	r.Use(Requests)
 	r.Get("/slow", func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
+		log.Error().Ctx(r.Context()).Msg("query")
 		w.WriteHeader(http.StatusInternalServerError)
 	})
 	left, leave := context.WithCancel(context.Background())
@@ -301,6 +302,10 @@ func TestAPersonWhoLeavesIsNoFailure(t *testing.T) {
 		})
 		if spans := exported.GetSpans(); !strings.Contains(out, c.status) || len(spans) != 1 || spans[0].Status.Code != c.code {
 			t.Errorf("want %s and %v, got %s and %+v", c.status, c.code, out, spans)
+		}
+		// The line of the error is marked, the one of the request has its status.
+		if got, want := strings.Count(out, `"canceled":true`), strings.Count(c.status, "499"); got != want {
+			t.Errorf("%d lines are marked as canceled, want %d: %s", got, want, out)
 		}
 	}
 	classes := map[string]int64{}
@@ -320,6 +325,14 @@ func TestAPanicIsOneLineOfTheLog(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(Requests, middleware.Recoverer)
 	r.Get("/broken/{id}", func(http.ResponseWriter, *http.Request) { panic("oh no") })
+	left, leave := context.WithCancel(context.Background())
+	leave()
+	if out := logged(t, func() {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/broken/7", nil).WithContext(left))
+	}); !strings.Contains(out, "oh no") || strings.Contains(out, "canceled") {
+		t.Errorf("a panic after the person left is not marked as canceled: %s", out)
+	}
+	exported.Reset()
 	out := logged(t, func() {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("GET", "/broken/7", nil))

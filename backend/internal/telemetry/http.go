@@ -87,7 +87,8 @@ func Requests(next http.Handler) http.Handler {
 type panicLog struct{ ctx context.Context }
 
 func (p panicLog) Panic(v any, stack []byte) {
-	log.Error().Ctx(p.ctx).Str("panic", safeText(fmt.Sprint(v))).Bytes("stack", stack).Msg("request panicked")
+	// Without the end of the request: a panic is a failure of ours also when the person has left.
+	log.Error().Ctx(context.WithoutCancel(p.ctx)).Str("panic", safeText(fmt.Sprint(v))).Bytes("stack", stack).Msg("request panicked")
 }
 
 func (panicLog) Write(int, int, http.Header, time.Duration, any) {}

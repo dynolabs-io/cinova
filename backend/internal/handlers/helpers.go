@@ -14,11 +14,14 @@ import (
 
 // writeJSON encodes v as JSON and writes it to w with the given status code.
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		log.Error().Err(err).Msg("write json response")
+		status, body = http.StatusInternalServerError, []byte(`{"error":"internal_error","code":500}`)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
-		log.Error().Err(err).Msg("write json response")
-	}
+	_, _ = w.Write(append(body, '\n')) // fails when the person has left
 }
 
 // writeError writes a standard JSON error response.

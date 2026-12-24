@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	stdlog "log"
 	"os"
 	"regexp"
@@ -36,7 +37,7 @@ func setUpLog() {
 	if TextLog() {
 		log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339})
 	}
-	log.Logger = log.With().Timestamp().Logger().Hook(traceID{})
+	log.Logger = log.With().Timestamp().Logger().Hook(traceID{}, canceled{})
 
 	stdlog.SetFlags(0)
 	stdlog.SetOutput(Library{})
@@ -49,6 +50,17 @@ type traceID struct{}
 func (traceID) Run(e *zerolog.Event, _ zerolog.Level, _ string) {
 	if span := trace.SpanContextFromContext(e.GetCtx()); span.IsValid() {
 		e.Str("trace_id", span.TraceID().String())
+	}
+}
+
+// canceled marks a warning or an error of a request whose person has left. One such line is no
+// failure of ours, many mean that Cinova hangs. So they stay in the log, and an alarm on errors can
+// tell them apart. Work that goes on after the request must log with its own context.
+type canceled struct{}
+
+func (canceled) Run(e *zerolog.Event, level zerolog.Level, _ string) {
+	if level >= zerolog.WarnLevel && errors.Is(e.GetCtx().Err(), context.Canceled) {
+		e.Bool("canceled", true)
 	}
 }
 

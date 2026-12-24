@@ -106,7 +106,7 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Email == "" || req.Password == "" {
+	if req.Email == "" || req.Password == "" || strings.ContainsRune(req.Email, 0) {
 		writeError(w, "invalid_request", "email and password are required", http.StatusBadRequest)
 		return
 	}
@@ -165,13 +165,18 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Email == "" || req.Password == "" {
+	if req.Email == "" || req.Password == "" || strings.ContainsRune(req.Email, 0) {
 		writeError(w, "invalid_request", "email and password are required", http.StatusBadRequest)
 		return
 	}
 
 	user, err := h.pg.GetUserByEmail(r.Context(), req.Email)
 	if err != nil {
+		log.Error().Err(err).Ctx(r.Context()).Msg("look up the account to sign in")
+		writeError(w, "internal_error", "failed to sign in", http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
 		writeError(w, "unauthorized", "invalid credentials", http.StatusUnauthorized)
 		return
 	}
@@ -326,7 +331,8 @@ func (h *Handler) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := h.deleteAccount(ctx, UserIDFromCtx(ctx)); err != nil {
-		log.Error().Err(err).Ctx(r.Context()).Msg("delete account")
+		// With the context of the deletion: it goes on when the person has left, and counts as failed.
+		log.Error().Err(err).Ctx(ctx).Msg("delete account")
 		writeError(w, "internal_error", "failed to delete the account", http.StatusInternalServerError)
 		return
 	}
