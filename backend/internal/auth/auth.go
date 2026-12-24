@@ -162,6 +162,10 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "internal_error", "failed to create user", http.StatusInternalServerError)
 		return
 	}
+	if user == nil { // signed up twice at the same time
+		writeError(w, "conflict", "email already registered", http.StatusConflict)
+		return
+	}
 
 	h.mergeOnSignIn(r.Context(), req.SessionUUID, user.ID)
 
@@ -257,8 +261,8 @@ func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
 	if clientID == "" {
 		return
 	}
-	// The app gives up on a sign-in after 15 seconds
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// The app gives up on a sign-in after 15 seconds, and it can have waited for its turn before
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := mergeAnonymousSessions(ctx, h.pg, clientID, userID); err != nil {
 		log.Error().Err(err).Ctx(ctx).Msg("merge anonymous sessions, will be retried")

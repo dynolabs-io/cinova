@@ -121,6 +121,24 @@ func TestTriesToSignInAreLimited(t *testing.T) {
 		t.Errorf("%d turns were not given back", taken)
 	}
 
+	if cap(h.turns) > 2 {
+		t.Errorf("%d passwords at the same time: measured was that two leave room for the count", cap(h.turns))
+	}
+
+	// Two sign-ups with one email at the same time make one account
+	twice := `{"email":"twice-` + uuid.NewString() + `@example.com","password":"right password"}`
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() {
+			w := httptest.NewRecorder()
+			h.SignupHandler(w, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(twice)))
+			codes <- w.Code
+		}()
+	}
+	if one, two := <-codes, <-codes; one+two != http.StatusCreated+http.StatusConflict {
+		t.Errorf("signed up twice at the same time: %d and %d", one, two)
+	}
+
 	// Without the cache people can still sign in, also if it takes the question and never answers.
 	// The app gives up after 15 seconds.
 	silence()
