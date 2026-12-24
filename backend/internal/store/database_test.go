@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 	"github.com/dynolabs-io/cinova/backend/internal/owner"
 )
@@ -460,6 +461,7 @@ func TestDeleteUser(t *testing.T) {
 			     + (SELECT count(*) FROM refresh_tokens WHERE user_id = $1)
 			     + (SELECT count(*) FROM chat_messages WHERE user_id = $1 OR session_id = $2)
 			     + (SELECT count(*) FROM push_devices WHERE owner_id = $1)
+			     + (SELECT count(*) FROM scoring_profiles WHERE user_id = $1)
 		`, user, session).Scan(&n))
 		return n
 	}
@@ -476,6 +478,7 @@ func TestDeleteUser(t *testing.T) {
 			must(t, err)
 		}
 		must(t, s.SavePushDevice(ctx, device(p.user)))
+		must(t, graph.NewRepository(s.pool).UpsertScoringProfile(ctx, p.user, models.ScoringProfile{Preset: "cinephile"}))
 	}
 
 	for range 2 { // it can be repeated
@@ -494,7 +497,7 @@ func TestDeleteUser(t *testing.T) {
 	if n := rows(people[0].user, people[0].session); n != 0 {
 		t.Errorf("%d rows of the deleted account are left", n)
 	}
-	if n := rows(people[1].user, people[1].session); n != 6 {
-		t.Errorf("%d rows of the other account, want 6", n)
+	if n := rows(people[1].user, people[1].session); n != 7 {
+		t.Errorf("%d rows of the other account, want 7", n)
 	}
 }

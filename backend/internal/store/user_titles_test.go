@@ -130,6 +130,13 @@ func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 		return repo.UpsertScoringProfile(ctx, p.account, models.ScoringProfile{Preset: "cinephile"})
 	}
 	claim := func(p person) error { return s.ClaimSessions(ctx, p.phone, p.account) }
+	accountSays := func(p person) error {
+		id, err := s.SaveChatMessage(ctx, models.ChatOwner{UserID: p.account}, uuid.NewString(), "assistant", "Late")
+		if err == nil && id == 0 {
+			err = errors.New("not saved")
+		}
+		return err
+	}
 	accountRegisters := func(p person) error { return s.SavePushDevice(ctx, device(p.account)) }
 	sessionRegisters := func(p person) error {
 		d := device(p.session)
@@ -171,7 +178,7 @@ func TestActionMergeAndDeletionAtTheSameMoment(t *testing.T) {
 		{"session rates, then deletion", ratingOf, session, sessionRates, []step{remove}, false, []string{}},
 		{"session saves, then deletion", newSaveOf, session, sessionSaves, []step{remove}, false, []string{}},
 		{"deletion, then everything else", chatOf, account, remove,
-			[]step{accountRates, accountSaves, accountUnsaves, sessionRates, sessionSaves, sessionUnsaves, profile, merge, claim, accountRegisters, sessionRegisters}, true, []string{}},
+			[]step{accountRates, accountSaves, accountUnsaves, sessionRates, sessionSaves, sessionUnsaves, profile, merge, claim, accountSays, accountRegisters, sessionRegisters}, true, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPerson(t, s, ctx, film)

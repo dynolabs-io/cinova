@@ -52,6 +52,16 @@ func TestWithoutAnOwnerAnActionIsUnauthorized(t *testing.T) {
 	}
 }
 
+func TestAGuestActsAsASession(t *testing.T) {
+	for anonymous, want := range map[bool][2]string{true: {"phone", "Session"}, false: {"ann", "User"}} {
+		req := httptest.NewRequest("POST", "/", nil)
+		id, kind := ownerInfo(req.WithContext(auth.WithOwner(req.Context(), "ann", "phone", anonymous)))
+		if got := [2]string{id, kind}; got != want {
+			t.Errorf("anonymous %v: %v, want %v", anonymous, got, want)
+		}
+	}
+}
+
 func TestActionsNeedATitle(t *testing.T) {
 	h := &InteractionHandler{} // without a repository: a request that got through would panic
 	for name, handler := range map[string]http.HandlerFunc{"rate": h.Rate, "save": h.Save, "unsave": h.Unsave, "dismiss": h.Dismiss} {
