@@ -54,6 +54,7 @@ cinova/
 │   │   ├── search/                 # NL search → checked filter
 │   │   ├── store/                  # Schema, accounts, sessions, chats, devices; Valkey
 │   │   ├── streaming/              # Watch-provider data + deep links
+│   │   ├── telemetry/              # Log lines, traces and metrics
 │   │   ├── tmdb/                   # TMDB API client
 │   │   ├── wikidata/               # Wikidata SPARQL client
 │   │   ├── workflow/               # Workflow orchestration
@@ -259,6 +260,23 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 Movies only: the run does not check the TV shows on a watchlist. There are no "leaving soon" alerts, because TMDB does not say when a title leaves a service.
 
 The app asks for permission after the first saved movie, never at launch.
+
+## Logs, traces and metrics
+
+`internal/telemetry` does all of it, as a library in the process. The programs write their log to standard output, one JSON object per line, and send traces and metrics over OTLP (gRPC) to the OpenTelemetry Collector of the cluster if `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Nothing scrapes them: there is no `/metrics`.
+
+| What | Where from | Name |
+|---|---|---|
+| Requests | API, without the probes | Span `GET /api/v1/movie/{id}`; `http.server.request.duration` by route pattern, method, status class, and `cinova.cache` where the answer has `X-Cache` |
+| Calls to the model | Chat, search, enrichment | Span `model <kind>`; `cinova.model.call.duration` by kind and outcome (the status, `timeout`, `cancelled` or `unreachable`), with waiting and repeating; `cinova.model.slot.wait`, the waiting for `AXON_MAX_CALLS` |
+| Services outside | TMDB, Wikidata, YouTube, Expo and others | Span with host and status |
+| PostgreSQL | Statements inside a traced request or title | Span `postgresql` with the statement, `$1` where a value goes; `db.client.connection.count` and `.max`, `cinova.db.pool.waits` |
+| Jobs | One title of a load | Span `title` with the TMDB number |
+| Jobs | Every run except `worker` | `cinova.job.duration` by mode and outcome, `cinova.job.last_success.timestamp` by mode, `cinova.job.titles` by mode and outcome for full, delta, enrich-only and vertical-trailers |
+
+- **Nobody waits for the collector.** Spans go through a queue with a fixed size and are dropped when it is full. If the collector is away, the log says so at most every ten minutes. A program waits up to five seconds at its end to send the rest.
+- **One trace in four is kept.** `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` change that. Every trace begins in Cinova: what a client sends as a trace is not read, and no service gets ours.
+- **Nothing says who somebody is or what they typed.** Spans and metrics have only the attributes that the package names. An address is shown without its path and query, a route by its pattern, and an error without the parts that can quote a value. Tests hold this for the log too.
 
 ## Caching strategy
 
