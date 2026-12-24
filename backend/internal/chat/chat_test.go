@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,33 @@ func stream(t *testing.T, s *Service, message string) (text, films string) {
 	return text, films
 }
 
+// Without one film the answer says so, and the model, which would recommend some, is not asked.
+func TestNoFilmIsFound(t *testing.T) {
+	intent := says(`{"needs_clarification":false,"genres":["Crime"]}`)
+	invented := `{"reply":"Watch these!","recommendations":[{"tmdb_id":949,"title":"Heat","reason":"Tense"}]}`
+	for name, repo := range map[string]*fakeTitles{
+		"no films":             {films: []models.MovieSummary{}},
+		"the database is away": {err: errors.New("no connection")},
+	} {
+		messages := &fakeMessages{}
+		s := model(t, intent, says(invented))
+		s.repo, s.pg = repo, messages
+		answer, err := s.Chat(context.Background(), "", "phone", "conv", "US", nil, "a crime film")
+		if err != nil || answer.Reply != nothingFound || answer.Suggestions == nil || len(answer.Suggestions) != 0 {
+			t.Errorf("%s: %+v, %v", name, answer, err)
+		}
+
+		s = model(t, intent, streamed("Watch these!|||[]")+ended("stop"))
+		s.repo, s.pg = repo, messages
+		if text, films := stream(t, s, "a crime film"); text != nothingFound || films != "[]" {
+			t.Errorf("%s: streamed %q with the films %s", name, text, films)
+		}
+		if want := []string{"a crime film", nothingFound, "a crime film", nothingFound}; !slices.Equal(messages.kept, want) {
+			t.Errorf("%s: kept %q", name, messages.kept)
+		}
+	}
+}
+
 func TestAQuestionBackWithoutFilms(t *testing.T) {
 	s := model(t, says(`{"needs_clarification":true,"clarifying_question":"Something funny?"}`))
 	s.repo = &fakeTitles{err: errors.New("the database is away")}
@@ -144,7 +172,7 @@ func TestSchemasAreJSON(t *testing.T) {
 	if _, _, err := s.extractIntent(context.Background(), nil, "a heist film"); err != nil {
 		t.Error(err)
 	}
-	if out, err := s.writeRecommendations(context.Background(), nil, "a heist film", nil, []models.MovieSummary{}, "US", nil, false); err != nil || out.Reply != "Hi" {
+	if out, err := s.writeRecommendations(context.Background(), nil, "a heist film", nil, []models.MovieSummary{{TMDBID: 949, Title: "Heat"}}, "US", nil, false); err != nil || out.Reply != "Hi" {
 		t.Errorf("%v, %v", out, err)
 	}
 }

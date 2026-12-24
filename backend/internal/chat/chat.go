@@ -261,6 +261,10 @@ func New(repo *graph.Repository, pg *store.PostgresStore, cfg *config.Config, mo
 	}
 }
 
+// nothingFound is the reply when there is no film at all, not even without a filter. The model
+// is not asked then: it would recommend films that the app cannot show.
+const nothingFound = "I'm sorry, I found no films just now. Please try again later."
+
 // Chat handles a single user turn. It saves both the user message and the
 // assistant reply to postgres, then returns the reply with movie suggestions.
 func (s *Service) Chat(
@@ -379,6 +383,9 @@ func (s *Service) writeRecommendations(
 	requestedProviders []string,
 	providerDropped bool,
 ) (*recOutput, error) {
+	if len(candidates) == 0 {
+		return &recOutput{Reply: nothingFound}, nil
+	}
 
 	// Build user context section
 	var ctxParts []string
@@ -641,6 +648,16 @@ func (s *Service) StreamChat(
 	trace.CandidateFilters = filters
 	trace.CandidateCount = len(candidates)
 	trace.ProviderDropped = providerDropped
+
+	if len(candidates) == 0 {
+		sendSSE(map[string]string{"type": "delta", "text": nothingFound})
+		sendSSE(map[string]interface{}{"type": "suggestions", "items": []models.MovieSummary{}, "conv_id": convID})
+		sendSSE(map[string]string{"type": "done"})
+		s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, nothingFound)
+		trace.Reply = nothingFound
+		s.tracer.Send(trace)
+		return nil
+	}
 
 	sendSSE(map[string]string{"type": "status", "text": "Writing recommendations…"})
 
