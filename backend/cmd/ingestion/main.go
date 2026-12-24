@@ -114,7 +114,7 @@ func main() {
 	case "plot-recovery":
 		failed = append(failed, runPlotRecovery(ctx, repo, wikiClient.GetWikipediaPlot, time.Minute))
 	case "assess":
-		runAssessment(ctx, repo)
+		failed = append(failed, runAssessment(ctx, repo))
 	case "vertical-trailers":
 		failed = append(failed, runVerticalTrailerIngestion(ctx, repo, youtube.NewVerticalFinder(cfg.YouTubeAPIKey).FindVerticalTrailer, *batchSize))
 	case "notify":
@@ -856,11 +856,11 @@ func findPatiently(ctx context.Context, find findPlot, wikidataID string, longes
 // It only evaluates titles where cinova_synopsis is populated (both phase 1 and
 // phase 2 complete), giving a true picture of end-to-end data quality.
 // Run with: --mode assess
-func runAssessment(ctx context.Context, repo *graph.Repository) {
+func runAssessment(ctx context.Context, repo *graph.Repository) error {
 	if !telemetry.TextLog() {
-		logAssessment(ctx, repo)
-		return
+		return logAssessment(ctx, repo)
 	}
+	var failed []error
 	const sampleSize = 100
 
 	pct := func(n, total int) string {
@@ -879,7 +879,7 @@ func runAssessment(ctx context.Context, repo *graph.Repository) {
 	// ── Movies ────────────────────────────────────────────────────────────────
 	mRep, err := repo.AssessEnrichedMovies(ctx, sampleSize)
 	if err != nil {
-		log.Error().Err(err).Msg("assessment: movies failed")
+		failed = append(failed, err)
 	} else {
 		log.Info().
 			Int("total_enriched", mRep.TotalEnriched).
@@ -922,7 +922,7 @@ func runAssessment(ctx context.Context, repo *graph.Repository) {
 	// ── TV Shows ──────────────────────────────────────────────────────────────
 	tvRep, err := repo.AssessEnrichedTVShows(ctx, sampleSize)
 	if err != nil {
-		log.Error().Err(err).Msg("assessment: tv shows failed")
+		failed = append(failed, err)
 	} else if tvRep.TotalEnriched == 0 {
 		log.Info().Msg("ASSESSMENT: no enriched TV shows yet")
 	} else {
@@ -963,6 +963,7 @@ func runAssessment(ctx context.Context, repo *graph.Repository) {
 		fmt.Printf("║  OVERALL:  %s  %.1f%%                    ║\n", bar(tvRep.PassRateOverall), tvRep.PassRateOverall*100)
 		fmt.Printf("╚══════════════════════════════════════════════════════════════╝\n\n")
 	}
+	return errors.Join(failed...)
 }
 
 // runQualityCheck samples recently ingested films and logs a structured
