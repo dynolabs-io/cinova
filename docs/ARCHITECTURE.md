@@ -268,4 +268,4 @@ The app asks for permission after the first saved movie, never at launch.
 | Trending feed | 15m | Valkey |
 | Home, and the names of its editorial rows per country | 15m | Valkey |
 | Movie/TV detail | request-scope | none (PostgreSQL queries) |
-| Provider data | Replaced for one country when a title is loaded (trending ones daily): an offer that ended goes then, unless TMDB tells nothing about offers. The notification run replaces it only for a film with a new subscription service | PostgreSQL |
+| Provider data | Replaced for one country when a title is loaded (trending ones daily): an offer that ended goes then, unless TMDB names no offer in any country, which it also does by mistake. The notification run replaces it only for a film with a new subscription service | PostgreSQL |

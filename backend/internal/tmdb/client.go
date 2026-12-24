@@ -311,8 +311,10 @@ func (t *TMDBShow) ProvidersForCountry(country string) (offers []models.Provider
 	return extractProviders(t.WatchProviders, country)
 }
 
+// extractProviders takes an answer without any country for none at all: TMDB sends such answers also
+// for titles that have offers, and a load would delete those.
 func extractProviders(root *tmdbWatchRoot, country string) ([]models.Provider, bool) {
-	if root == nil || root.Results == nil {
+	if root == nil || len(root.Results) == 0 {
 		return nil, false
 	}
 	var out []models.Provider

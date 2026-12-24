@@ -106,7 +106,8 @@ func TestAnswersWithoutOffers(t *testing.T) {
 		`{"id":949}`:                                    false,
 		`{"id":949,"watch/providers":{}}`:               false,
 		`{"id":949,"watch/providers":{"results":null}}`: false,
-		`{"id":949,"watch/providers":{"results":{}}}`:   true,
+		`{"id":949,"watch/providers":{"results":{}}}`:   false,
+		`{"id":949,"watch/providers":{"results":{"DE":{"buy":[{"provider_id":2}]}}}}`: true,
 	} {
 		c.httpClient.Transport = fileTransport(answer)
 		film, err := c.GetMovieDetails(ctx, 949)
