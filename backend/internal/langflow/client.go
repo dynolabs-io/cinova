@@ -45,9 +45,9 @@ type PipelineInput struct {
 
 // PipelineOutput is the JSON the Langflow component returns as its message text.
 type PipelineOutput struct {
-	Reply       string               `json:"reply"`
+	Reply       string                `json:"reply"`
 	Suggestions []models.MovieSummary `json:"suggestions"`
-	ConvID      string               `json:"conv_id"`
+	ConvID      string                `json:"conv_id"`
 }
 
 // runRequest mirrors the Langflow /api/v1/run/{flow_id} body.

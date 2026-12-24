@@ -32,7 +32,7 @@ const (
 	intentTimeout    = 15 * time.Second
 	recommendTimeout = 60 * time.Second
 	tasteTimeout     = 3 * time.Second
-	historyLimit     = 10 // turns kept as context
+	historyLimit     = 10   // turns kept as context
 	defaultMinScore  = 55.0 // raised from 40 — filters out low-quality titles
 )
 
@@ -240,11 +240,11 @@ type messageStore interface {
 
 // Service is the AI film concierge chat service.
 type Service struct {
-	repo     titleSource
-	pg       messageStore
-	cfg      *config.Config
-	client   *http.Client
-	tracer   *langfuse.Client
+	repo   titleSource
+	pg     messageStore
+	cfg    *config.Config
+	client *http.Client
+	tracer *langfuse.Client
 }
 
 // New creates a new chat Service.
@@ -574,11 +574,11 @@ func (s *Service) StreamChat(
 ) error {
 	traceID := uuid.NewString()
 	trace := langfuse.ChatTrace{
-		TraceID:      traceID,
-		UserID:       userID,
-		SessionID:    sessionID,
-		Country:      country,
-		UserMessage:  newMessage,
+		TraceID:        traceID,
+		UserID:         userID,
+		SessionID:      sessionID,
+		Country:        country,
+		UserMessage:    newMessage,
 		RecommendModel: s.cfg.ChatModel,
 		IntentModel:    s.cfg.ChatModel,
 	}
@@ -671,8 +671,8 @@ func (s *Service) StreamChat(
 	defer cancel()
 
 	trace.RecommendInput = map[string]interface{}{
-		"candidate_count": len(candidates),
-		"history_len":     len(history),
+		"candidate_count":  len(candidates),
+		"history_len":      len(history),
 		"provider_dropped": providerDropped,
 	}
 	recommendStart := time.Now()
@@ -819,7 +819,7 @@ func (s *Service) buildStreamMessages(
 	return msgs
 }
 
-/// streamAxonToSSE sends a streaming request to Axon and:
+// streamAxonToSSE sends a streaming request to Axon and:
 //   - Forwards text deltas (before the "|||" separator) to the SSE client immediately
 //   - Collects the JSON recommendations (after "|||") and returns them
 //
@@ -872,9 +872,9 @@ func (s *Service) streamAxonToSSE(
 
 	const separator = "|||"
 	var accumulated strings.Builder
-	sentBytes := 0      // bytes of accumulated text already forwarded as deltas
-	foundSep := false   // true once "|||" detected
-	separatorPos := -1  // byte offset of "|||" in accumulated
+	sentBytes := 0     // bytes of accumulated text already forwarded as deltas
+	foundSep := false  // true once "|||" detected
+	separatorPos := -1 // byte offset of "|||" in accumulated
 
 	finish, failure := "", "no end"
 
