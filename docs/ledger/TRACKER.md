@@ -12,7 +12,7 @@ Checked against the code, not against labels.
 | Pull request | What | State |
 |---|---|---|
 | [#114](https://github.com/dynolabs-io/cinova/pull/114) | The app's open items, accounts, push notifications, and the signing of the iOS build with the shared Apple certificate | Merged 2026-12-23. Walked on an iPhone simulator: all pages come up, onboarding shows once. Reels playback and "Where to Watch" are not proven |
-| [#115](https://github.com/dynolabs-io/cinova/pull/115) | Search with one fixed query | Merged 2026-12-23. Images built. The step that writes the new image tags to `openova-private` fails: `OPENOVA_PRIVATE_PAT` is no longer valid |
+| [#115](https://github.com/dynolabs-io/cinova/pull/115) | Search with one fixed query | Merged 2026-12-23. Images built |
 | [#116](https://github.com/dynolabs-io/cinova/pull/116) | Delete account in the app. Settings from files, repeatable image builds, tests with real databases on every pull request, a nightly copy of the user data with a restore, a limit on model calls, a full load that goes on after a restart, ADR 0002 and 0003 | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed by independent readers, all serious findings fixed. The new button was not tried on a phone |
 | [#117](https://github.com/dynolabs-io/cinova/pull/117) | Model calls fit the gateway: JSON Schema, no repeat when no login is stored, a broken chat answer is not taken for a whole one | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live gateway yet |
 | [#118](https://github.com/dynolabs-io/cinova/pull/118) | Background jobs: a failed trailer search leaves the film open, themes of shows stay with the show, no long wait for a used-up quota | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live YouTube or gateway yet |
@@ -66,7 +66,7 @@ What is not proven: nothing has run on a phone or with production data.
 |---|---|---|
 | 103 | Flip repo back to private | **Overdue since 2026-07-20.** Repo admin only |
 | 106 | Build on the founder's iPhone | TestFlight builds expire after 90 days, so builds 14 and 18 are gone. Needs a new build. The last two `ios.yml` runs (2026-06-02) failed and their logs have expired |
-| 107 | Re-enable backend | Parked. `/healthz` returns 503 |
+| 107 | Re-enable backend | The old installation stays off. The backend runs on the test environment, without films until it has a TMDB key |
 | 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy draft was corrected on 2026-12-23 (microphone, AI chat, push) and needs the owner's approval. It lists AdMob, which is not built. Apple asks every app with sign-up for a way to delete the account in the app: written on 2026-12-23, not on a phone yet |
 | 45 | Chromecast | Parked, needs a Chromecast |
 

@@ -2,7 +2,7 @@
 
 > **WHAT**: Threat model, secrets policy, and identity model for Cinova.
 > **AUTHORITY**: 📐 Canon. Privacy policy (user-facing, store-required) lives at `mobile/store-assets/privacy-policy.md` and is the source served to Apple/Google reviewers — keep this doc and that document consistent.
-> **POINTER**: Operator how-tos (rotation procedures, manual rollback) in [RUNBOOKS.md](RUNBOOKS.md). Engineering rule "secrets are not committable" in [PRINCIPLES.md](PRINCIPLES.md).
+> **POINTER**: Going back to an older version is in [RUNBOOKS.md](RUNBOOKS.md), replacing a secret in the README of the chart `bp-cinova`. Engineering rule "secrets are not committable" in [PRINCIPLES.md](PRINCIPLES.md).
 
 ## Identity model
 
@@ -41,10 +41,10 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 
 | Secret | Where it lives | Rotation |
 |---|---|---|
-| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the installation, stored there by its operator (`tmdb-api-key`, `youtube-api-key`) | At the provider, on suspected compromise and every 12 months. |
-| `JWT_SECRET`, password of Valkey | Made by the installation in its secret store, never seen by a person | On incident; a new `JWT_SECRET` ends every access token (acceptable — clients hold refresh tokens). |
-| Access to PostgreSQL | Given by the platform with the binding of the database | By the platform. |
-| `AXON_API_KEY` | Key of the model gateway for Cinova, in the secret store of the platform | By the platform. |
+| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the platform, in the part of the Organization that all its applications can read (`tmdb-api-key`, `youtube-api-key`). An administrator puts them there | At the provider, on suspected compromise and every 12 months. |
+| `JWT_SECRET`, password of Valkey | Made by the installation in the secret store, never seen by a person | On incident, by raising `epoch` in the chart. A new `JWT_SECRET` ends every sign-in, because the refresh tokens are signed with it too: people with an account sign in again, the others get their session back by the ID of their device. |
+| Access to PostgreSQL | Given by the platform with the binding of the database | None by itself today. |
+| `AXON_API_KEY` | Key of the model gateway for Cinova, in the same part of the secret store. An administrator of the platform issues it | A new key at the gateway; then restart the API. |
 | `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
 | `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
 | App Store Connect API key, Apple Distribution certificate | GitHub repo secrets, used by `ios.yml` | The certificate is shared by the whole Apple team: replace it before it expires, never revoke it. |

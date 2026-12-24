@@ -99,7 +99,7 @@ Push to backend/**
 
 Images published: `ghcr.io/dynolabs-io/cinova/api:<sha>` and `ghcr.io/dynolabs-io/cinova/ingestion:<sha>`.
 
-Nothing is installed by itself. An installation of the chart `bp-cinova` names the tag and the digest of both images in its values (`api.image`, `ingestion.image`), and the platform rolls them out ([ADR 0005](adr/0005-installed-by-the-platform.md)). The log of each build prints the digest (`pushing manifest for …@sha256:…`).
+Nothing is installed by itself ([ADR 0005](adr/0005-installed-by-the-platform.md)): the test environment sets `repository`, `tag` and `digest` of both images in its values (`api.image`, `ingestion.image`), so that it runs the images of this repository. In a release the platform builds and signs the images itself from a commit of this repository, and a new version comes with a new version of the chart. The log of each build prints the digest (`pushing manifest for …@sha256:…`).
 
 Required repo secrets:
 
@@ -183,7 +183,7 @@ Android EAS builds remain manual (`eas build --platform android`); the existing 
 
 ## Go back to an older version
 
-Put the tag and the digest of the older images back into the values of the installation, for both images, and let the platform roll them out. The database stays as it is: its changes only add, so the older program works with it.
+Put the tag and the digest of the older images back into the values of the test environment, for both images; in a release, install the earlier version of the chart (its README says how). Look first at what changed in the tables in between (`backend/internal/store/postgres.go`, `backend/internal/graph`): the older program must work with them. Between #123 and #126 nothing changed. No version before #123 can come back: it needs Neo4j, and its copies of the ratings are dropped (see [below](#from-a-version-with-neo4j)).
 
 ## Ingestion operations
 
@@ -194,7 +194,7 @@ Put the tag and the digest of the older images back into the values of the insta
 | Enrichment | `--mode=enrich-only` | Nightly CronJob — themes, moods and texts via Axon. The only mode that calls the model: one call at a time, and it waits while somebody uses the chat or the search. A title without a result is tried again after three days, alone. Stops with an error after five failed calls in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Daily, after 08:00 UTC, when YouTube gives a new quota. Reels shows only films with such a trailer. One day is enough for 25 to 100 films, the most popular first |
 | Plots | `--mode=plot-recovery` | By hand, for films that were loaded while Wikipedia did not answer. Asks Wikipedia for each film without a plot, the most popular first. A film for which Wikipedia has none gets a mark that nobody sees, and this mode does not ask for it again; a full load asks for every film. A film for which nobody answered is only in the log, and the next run asks for it again. When Wikidata refuses because of too many questions, it waits as long as told, one minute at most. Fails after ten failed searches in a row, or when no film got an answer |
-| Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
+| Notifications | `--mode=notify` | Daily CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
 
 The chart `bp-cinova` holds a CronJob for each mode that runs by itself ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 
@@ -263,7 +263,7 @@ When user-global `~/.claude/CLAUDE.md` §-3 requires walk-screenshot in an issue
 5. Commit relevant screenshots to `docs/walks/YYYY-MM-DD-<context>.png`.
 6. Embed in GitHub issue with `![alt](https://raw.githubusercontent.com/dynolabs-io/cinova/main/docs/walks/...)`.
 
-This is autonomous walk-evidence for the **iOS-binary layer**. CONTENT-FACING surfaces (Home feed, Reels swipe, Search results, Watchlist render, AI chat) require the backend at `api.cinova.openova.io` to be running — currently scaled-to-0 + Flux Kustomization suspended on the `contabo-mkt` Sovereign per `openova-private` commit `faeffea2`. Re-enable via `flux resume kustomization cinova -n flux-system` on the cluster (or by editing the Kustomization YAML to remove `suspend: true`) when backend-dependent surfaces need to be walked.
+This is autonomous walk-evidence for the **iOS-binary layer**. CONTENT-FACING surfaces (Home feed, Reels swipe, Search results, Watchlist render, AI chat) need an app that is built with the address of an installation (`EXPO_PUBLIC_API_URL`) that has films. The test environment has none until it gets a TMDB key.
 
 ## TestFlight build distribution checklist
 

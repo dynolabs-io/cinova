@@ -78,11 +78,10 @@ cinova/
 │   ├── store-assets/               # App-store metadata (privacy policy, icons)
 │   └── package.json
 ├── catalog/                        # Static catalog assets (vertical-trailers.html)
-├── data-samples/                   # Reference JSON samples
-└── deploy/                         # empty: the chart belongs to the platform (ADR 0005)
+└── data-samples/                   # Reference JSON samples
 ```
 
-> This repository builds the two images. The chart that installs them is `bp-cinova`, a Blueprint of the platform ([ADR 0005](adr/0005-installed-by-the-platform.md)).
+> This repository tests the backend and builds its two images. The chart that installs them is `bp-cinova`, a Blueprint of the platform ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 
 ## Runtime topology
 
@@ -96,7 +95,7 @@ cinova/
                           │ HTTPS / JWT
                           ▼
 ┌──────────────────────────────────────────────────────────┐
-│            Go API  (api.cinova.openova.io)               │
+│                        Go API                            │
 │                                                          │
 │  /auth/*   /trending   /recommend   /search              │
 │  /movie/*  /tv/*       /me/*        /person/*            │
@@ -151,7 +150,7 @@ The platform's list of supported technologies decides. These are not on it:
 
 | What | Why | Until |
 |---|---|---|
-| Temporal | Existing installation only | That installation ends ([ADR 0003](adr/0003-schedules-without-temporal.md)) |
+| Temporal | Old installation only, switched off | The code for it goes ([ADR 0003](adr/0003-schedules-without-temporal.md)) |
 | Own passwords and tokens | Built before the platform's sign-in | Before the first real users: Keycloak |
 | React Native with Expo | One code base for iOS and Android. The platform's list covers web consoles, not phone apps | Stays |
 
@@ -251,7 +250,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 
 ## Push notifications
 
-`ingestion --mode=notify` runs once a day at 17:00 UTC. In the existing installation Temporal starts it (`cinova-notify-daily`, with its own task queue, because a full ingestion occupies the other one for up to two days).
+`ingestion --mode=notify` runs once a day at 17:00 UTC. A CronJob of the chart starts it.
 
 1. For every movie on the watchlist of someone with alerts on, it asks TMDB which services offer it and compares that with the last check (`streaming_checks`). The first check of a movie only records what is there.
 2. A new subscription service becomes one alert per device in `push_alerts`. An offer that is free, with ads, for rent or for sale does not. The catalogue is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.
