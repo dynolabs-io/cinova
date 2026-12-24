@@ -6,6 +6,7 @@ import (
 	"go.temporal.io/sdk/worker"
 
 	"github.com/dynolabs-io/cinova/backend/internal/chat"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // Start creates a Temporal client + worker, registers the chat workflow and
@@ -23,6 +24,7 @@ func Start(temporalAddress, namespace string, chatSvc *chat.Service) (func(), cl
 	c, err := client.Dial(client.Options{
 		HostPort:  temporalAddress,
 		Namespace: namespace,
+		Logger:    telemetry.Library{},
 	})
 	if err != nil {
 		log.Warn().Err(err).Str("address", temporalAddress).Msg("temporal: dial failed — falling back to direct execution")

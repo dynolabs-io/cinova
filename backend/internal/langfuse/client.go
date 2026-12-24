@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // Client sends trace events to a Langfuse server.
@@ -28,10 +30,10 @@ type Client struct {
 // no-op (tracing disabled) so the app runs fine without Langfuse configured.
 func NewClient(baseURL, publicKey, secretKey string) *Client {
 	return &Client{
-		baseURL:   baseURL,
-		publicKey: publicKey,
-		secretKey: secretKey,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		baseURL:    baseURL,
+		publicKey:  publicKey,
+		secretKey:  secretKey,
+		httpClient: &http.Client{Timeout: 10 * time.Second, Transport: telemetry.Outgoing{}},
 	}
 }
 
@@ -60,18 +62,18 @@ type traceBody struct {
 }
 
 type generationBody struct {
-	ID                 string                 `json:"id"`
-	TraceID            string                 `json:"traceId"`
-	ParentObservationID string               `json:"parentObservationId,omitempty"`
-	Name               string                 `json:"name"`
-	StartTime          time.Time              `json:"startTime"`
-	EndTime            time.Time              `json:"endTime"`
-	Model              string                 `json:"model,omitempty"`
-	Input              interface{}            `json:"input,omitempty"`
-	Output             interface{}            `json:"output,omitempty"`
-	Usage              *usage                 `json:"usage,omitempty"`
-	Metadata           map[string]interface{} `json:"metadata,omitempty"`
-	Level              string                 `json:"level,omitempty"`
+	ID                  string                 `json:"id"`
+	TraceID             string                 `json:"traceId"`
+	ParentObservationID string                 `json:"parentObservationId,omitempty"`
+	Name                string                 `json:"name"`
+	StartTime           time.Time              `json:"startTime"`
+	EndTime             time.Time              `json:"endTime"`
+	Model               string                 `json:"model,omitempty"`
+	Input               interface{}            `json:"input,omitempty"`
+	Output              interface{}            `json:"output,omitempty"`
+	Usage               *usage                 `json:"usage,omitempty"`
+	Metadata            map[string]interface{} `json:"metadata,omitempty"`
+	Level               string                 `json:"level,omitempty"`
 }
 
 type spanBody struct {
@@ -111,11 +113,11 @@ type ChatTrace struct {
 	IntentOutput interface{} // parsed intentResult JSON
 
 	// Pass 1b — candidate fetch
-	CandidateStart    time.Time
-	CandidateEnd      time.Time
-	CandidateFilters  interface{} // ChatFilters
-	CandidateCount    int
-	ProviderDropped   bool
+	CandidateStart   time.Time
+	CandidateEnd     time.Time
+	CandidateFilters interface{} // ChatFilters
+	CandidateCount   int
+	ProviderDropped  bool
 
 	// Pass 2 — recommendation generation
 	RecommendStart  time.Time
@@ -137,7 +139,7 @@ func (c *Client) Send(trace ChatTrace) {
 	}
 	go func() {
 		if err := c.send(trace); err != nil {
-			log.Warn().Err(err).Str("trace_id", trace.TraceID).Msg("langfuse: send failed")
+			log.Warn().Err(err).Str("langfuse_trace", trace.TraceID).Msg("langfuse: send failed")
 		}
 	}()
 }
@@ -231,7 +233,7 @@ func (c *Client) send(t ChatTrace) error {
 				Model:     t.RecommendModel,
 				Input:     t.RecommendInput,
 				Output:    t.RecommendOutput,
-				Level:     func() string {
+				Level: func() string {
 					if t.Error != "" {
 						return "ERROR"
 					}

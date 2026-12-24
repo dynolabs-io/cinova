@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 const (
@@ -62,7 +64,7 @@ func NewExpoClient(accessToken string) *ExpoClient {
 	return &ExpoClient{
 		baseURL:     expoBaseURL,
 		accessToken: accessToken,
-		http:        &http.Client{Timeout: 30 * time.Second},
+		http:        &http.Client{Timeout: 30 * time.Second, Transport: telemetry.Outgoing{}},
 	}
 }
 

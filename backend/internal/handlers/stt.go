@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/config"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // STTHandler handles speech-to-text transcription via Groq Whisper.
@@ -25,7 +26,7 @@ type STTHandler struct {
 func NewSTTHandler(cfg *config.Config) *STTHandler {
 	return &STTHandler{
 		cfg:    cfg,
-		client: &http.Client{Timeout: 30 * time.Second},
+		client: &http.Client{Timeout: 30 * time.Second, Transport: telemetry.Outgoing{}},
 	}
 }
 

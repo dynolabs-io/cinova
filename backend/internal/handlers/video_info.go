@@ -12,6 +12,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog/log"
+
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // VideoInfoHandler serves YouTube video aspect ratio data.
@@ -23,7 +25,7 @@ type VideoInfoHandler struct {
 func NewVideoInfoHandler(youtubeAPIKey string) *VideoInfoHandler {
 	return &VideoInfoHandler{
 		youtubeAPIKey: youtubeAPIKey,
-		httpClient:    &http.Client{Timeout: 5 * time.Second},
+		httpClient:    &http.Client{Timeout: 5 * time.Second, Transport: telemetry.Outgoing{}},
 	}
 }
 

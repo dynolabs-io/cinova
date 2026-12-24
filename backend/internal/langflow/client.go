@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // Client calls the Langflow run API.
@@ -29,7 +30,7 @@ func New(url, flowID, apiKey string) *Client {
 		url:    url,
 		flowID: flowID,
 		apiKey: apiKey,
-		hc:     &http.Client{Timeout: 120 * time.Second},
+		hc:     &http.Client{Timeout: 120 * time.Second, Transport: telemetry.Outgoing{}},
 	}
 }
 
