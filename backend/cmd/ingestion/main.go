@@ -191,6 +191,7 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph.
 		start     = time.Now()
 		wiki      = newWikiLoad(wikiClient)
 	)
+	wiki.minVotes = minVotes
 
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
@@ -292,6 +293,7 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 		start     = time.Now()
 		wiki      = newWikiLoad(wikiClient)
 	)
+	wiki.minVotes = minVotes
 
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
@@ -578,7 +580,7 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, id
 		Revenue:       movie.Revenue,
 	}
 
-	if movie.WikidataID != "" {
+	if movie.WikidataID != "" && int(movie.VoteCount) >= wiki.minVotes {
 		enrichData, complete, plot := wiki.about(ctx, id, movie.WikidataID)
 		movie.PlotSummary, movie.KeepScore = plot, !complete
 		if enrichData != nil {
@@ -648,7 +650,7 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, i
 		GraphPrestige: 0,
 	}
 
-	if show.WikidataID != "" {
+	if show.WikidataID != "" && int(show.VoteCount) >= wiki.minVotes {
 		enrichData, complete, plot := wiki.about(ctx, id, show.WikidataID)
 		show.PlotSummary, show.KeepScore = plot, !complete
 		if enrichData != nil {

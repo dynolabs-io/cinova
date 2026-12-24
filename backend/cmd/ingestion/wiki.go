@@ -28,6 +28,7 @@ type wikiLoad struct {
 	client               *wikidata.Client
 	forCritics, forPlots source
 	unanswered           atomic.Int64 // titles for which critics or awards are missing
+	minVotes             int          // nobody is asked about a title with fewer: the load does not store it
 }
 
 func newWikiLoad(client *wikidata.Client) *wikiLoad {

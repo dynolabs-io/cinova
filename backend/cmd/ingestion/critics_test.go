@@ -199,8 +199,8 @@ func TestALoadTellsWhatIsMissing(t *testing.T) {
 	})
 
 	for end, load := range map[string]func() error{
-		"all movies stored":           func() error { return runFullIngestion(ctx, films, repo, wiki, "US", 1, 1, limiter, name, true) },
-		"all TV shows stored":         func() error { return runFullTVIngestion(ctx, films, wiki, repo, "US", 1, 1, limiter, name, true) },
+		"all movies stored":           func() error { return runFullIngestion(ctx, films, repo, wiki, "US", 9000, 1, limiter, name, true) },
+		"all TV shows stored":         func() error { return runFullTVIngestion(ctx, films, wiki, repo, "US", 9000, 1, limiter, name, true) },
 		"delta movie ingest complete": func() error { return runDeltaIngestion(ctx, films, repo, wiki, "US", limiter) },
 		"delta TV ingest complete":    func() error { return runDeltaTVIngestion(ctx, films, wiki, repo, "US", limiter) },
 	} {
@@ -218,6 +218,16 @@ func TestALoadTellsWhatIsMissing(t *testing.T) {
 		}
 		if warnings != 2 || !told {
 			t.Errorf("%s: %d warnings, told at the end: %t\n%s", end, warnings, told, out)
+		}
+	}
+
+	// A title with too few votes is not stored, so nobody is asked about it.
+	for name, load := range map[string]func() error{
+		"films": func() error { return runFullIngestion(ctx, films, repo, wiki, "US", 9001, 1, limiter, name, true) },
+		"shows": func() error { return runFullTVIngestion(ctx, films, wiki, repo, "US", 9001, 1, limiter, name, true) },
+	} {
+		if out := logOf(func() { _ = load() }); strings.Contains(out, "no answer") || !strings.Contains(out, `"skipped":2`) {
+			t.Errorf("%s with too few votes: %s", name, out)
 		}
 	}
 }
