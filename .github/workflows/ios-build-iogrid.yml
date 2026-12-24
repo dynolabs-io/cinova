@@ -3,7 +3,9 @@ name: ios-build-iogrid
 # Builds the iPhone app on a Mac of ioGrid instead of one of GitHub. Signs nothing:
 # ios.yml makes the releases, and no Apple key goes into an order.
 #
-# By hand and from main only, never for a pull request: its code could read the key.
+# By hand, and never for a pull request: its code could read the key. The line "if" below
+# keeps away a start from an old branch by mistake. It does not protect the key from people
+# who may write to this repository: they can change it in a branch.
 on:
   workflow_dispatch:
     inputs:
@@ -14,17 +16,19 @@ on:
 permissions:
   contents: read
 
+# ioGrid has one Mac: a new start replaces the same build that still waits or runs.
 concurrency:
-  group: ios-build-iogrid
+  group: ios-build-iogrid-${{ inputs.simulator && 'simulator' || 'archive' }}
+  cancel-in-progress: true
 
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # 90 minutes in the queue, 90 for the build, and the way there and back.
+    # Normally at most 90 minutes in the queue and 90 for the build.
     timeout-minutes: 200
     steps:
-      # The whole checkout goes to the Mac: without the login that checkout would leave in it.
+      # The action runs a program of ioGrid: it does not need the login of this job.
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
