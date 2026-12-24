@@ -89,7 +89,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 | `ios.yml` | manual dispatch. It stops in its first step until the secrets hold a valid certificate | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
 
-Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`), `eas-build.yml` (EAS no longer in the build path — `ios.yml` builds natively on macOS runners; EAS retained only as a manual local fallback via `eas build` for developer-machine builds).
+Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`), `eas-build.yml` (EAS no longer in the build path — `ios.yml` builds natively on macOS runners; EAS retained only as a manual local fallback via `eas build` for developer-machine builds). Deleted in #136, last used in May and June 2026: `asc-current.yml` (a list of the builds in TestFlight) and `register-iogrid-bundles.yml` (registered the app IDs of ioGrid once).
 
 ### Backend: from a push to an installation
 
