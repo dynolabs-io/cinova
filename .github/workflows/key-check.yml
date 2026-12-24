@@ -1,0 +1,24 @@
+name: key-check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: # the whole history of all branches
+
+permissions:
+  contents: read
+
+jobs:
+  key-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Look for keys and passwords
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/key-check.sh ${BASE:+"$BASE..HEAD"}
