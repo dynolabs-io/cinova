@@ -107,31 +107,51 @@ func (c *Collector) Spans() map[string]int {
 	return names
 }
 
-// Values are the last values of a metric by its attributes, as in "mode=full outcome=done". A
-// histogram gives the number of its measurements.
+// Values are the last values of a counter or gauge by its attributes, as in "mode=full outcome=done".
 func (c *Collector) Values(metric string) map[string]float64 {
+	values := map[string]float64{}
+	c.each(metric, func(m *metricspb.Metric) {
+		for _, p := range append(m.GetSum().GetDataPoints(), m.GetGauge().GetDataPoints()...) {
+			values[labels(p.GetAttributes())] = number(p)
+		}
+	})
+	return values
+}
+
+// Histogram is how often something was measured, and the sum of it.
+type Histogram struct {
+	Count  uint64
+	Sum    float64
+	Bounds []float64
+}
+
+// Histograms are the last values of a histogram by its attributes.
+func (c *Collector) Histograms(metric string) map[string]Histogram {
+	values := map[string]Histogram{}
+	c.each(metric, func(m *metricspb.Metric) {
+		for _, p := range m.GetHistogram().GetDataPoints() {
+			values[labels(p.GetAttributes())] = Histogram{p.GetCount(), p.GetSum(), p.GetExplicitBounds()}
+		}
+	})
+	return values
+}
+
+// each calls do with everything that came for a metric, in its order.
+func (c *Collector) each(metric string, do func(*metricspb.Metric)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	values := map[string]float64{}
 	for _, message := range c.received {
 		r, _ := message.(*metricsv1.ExportMetricsServiceRequest)
 		for _, resource := range r.GetResourceMetrics() {
 			for _, scope := range resource.GetScopeMetrics() {
 				for _, m := range scope.GetMetrics() {
-					if m.GetName() != metric {
-						continue
-					}
-					for _, p := range append(m.GetSum().GetDataPoints(), m.GetGauge().GetDataPoints()...) {
-						values[labels(p.GetAttributes())] = number(p)
-					}
-					for _, p := range m.GetHistogram().GetDataPoints() {
-						values[labels(p.GetAttributes())] = float64(p.GetCount())
+					if m.GetName() == metric {
+						do(m)
 					}
 				}
 			}
 		}
 	}
-	return values
 }
 
 func number(p *metricspb.NumberDataPoint) float64 {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -165,7 +166,12 @@ func echo(w http.ResponseWriter, r *http.Request) {
 	}
 	text, _ := json.Marshal(content)
 	if req.Stream {
-		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\ndata: [DONE]\n\n", text)
+		fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", text)
+		if strings.Contains(asked, "breaks") {
+			fmt.Fprintf(w, "data: {\"error\":{\"type\":\"overloaded_error\",\"message\":%s}}\n\n", text)
+			return
+		}
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 		return
 	}
 	fmt.Fprintf(w, `{"choices":[{"message":{"content":%s}}]}`, text)
@@ -176,6 +182,10 @@ func echo(w http.ResponseWriter, r *http.Request) {
 func TestTheAPITellsWhatItDoesAndNothingAboutThePerson(t *testing.T) {
 	collector := telemetrytest.Start(t)
 	a := startAPI(t, echo, "LOG_LEVEL=debug", "OTEL_TRACES_SAMPLER=always_on", "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL)
+
+	// Without a film the chat does not ask the model for a stream
+	_, err := a.db.Exec(context.Background(), `INSERT INTO titles (media_type, tmdb_id, title, cinova_score) VALUES ('movie', 8, 'Heat', 80)`)
+	must(t, err)
 
 	_, anonymous := a.ask(t, "POST", "/api/v1/auth/anonymous", "", `{"device_id":"zebra-device"}`)
 	_, account := a.ask(t, "POST", "/api/v1/auth/signup", "", fmt.Sprintf(
@@ -199,6 +209,7 @@ func TestTheAPITellsWhatItDoesAndNothingAboutThePerson(t *testing.T) {
 		{"POST", "/api/v1/me/chat", `{"message":"zebra nonsense","conv_id":"zebra-1"}`},
 		{"POST", "/api/v1/me/chat/stream", `{"message":"zebra stream","conv_id":"zebra-1"}`},
 		{"POST", "/api/v1/me/chat/stream", `{"message":"zebra nonsense","conv_id":"zebra-1"}`},
+		{"POST", "/api/v1/me/chat/stream", `{"message":"zebra breaks","conv_id":"zebra-1"}`},
 		{"GET", "/api/v1/me/chat/sessions/zebra-1/messages", ""},
 		{"POST", "/api/v1/me/push-token", `{"token":"ExponentPushToken[zebra]","platform":"ios","country":"US"}`},
 		{"DELETE", "/api/v1/me/push-token", `{"token":"ExponentPushToken[zebra]"}`},
@@ -218,7 +229,7 @@ func TestTheAPITellsWhatItDoesAndNothingAboutThePerson(t *testing.T) {
 		}
 	}
 	// The same again with a database that refuses every statement
-	_, err := a.db.Exec(context.Background(), `DROP TABLE titles, user_titles, push_devices, chat_messages, scoring_profiles CASCADE`)
+	_, err = a.db.Exec(context.Background(), `DROP TABLE titles, user_titles, push_devices, chat_messages, scoring_profiles CASCADE`)
 	must(t, err)
 	for _, p := range person {
 		a.ask(t, p.method, p.path, token, p.body)
@@ -236,9 +247,13 @@ func TestTheAPITellsWhatItDoesAndNothingAboutThePerson(t *testing.T) {
 
 	traced := map[string]bool{}
 	for _, line := range a.lines(t) {
+		id, _ := line["trace_id"].(string)
 		if line["message"] == "request" {
-			id, _ := line["trace_id"].(string)
 			traced[fmt.Sprint(line["method"], " ", line["route"], " ", line["status"])] = len(id) == 32
+		}
+		atStart := strings.HasPrefix(fmt.Sprint(line["message"]), "temporal: address not configured")
+		if (line["level"] == "error" || line["level"] == "warn") && id == "" && !atStart {
+			t.Errorf("a line about a failure without its trace: %v", line)
 		}
 	}
 	for _, want := range []string{
@@ -262,21 +277,75 @@ func TestTheAPITellsWhatItDoesAndNothingAboutThePerson(t *testing.T) {
 	for _, m := range [][2]string{
 		{"http.server.request.duration", "http.request.method=GET http.response.status_class=5xx http.route=/api/v1/me/watchlist"},
 		{"http.server.request.duration", "cinova.cache=MISS http.request.method=GET http.response.status_class=2xx http.route=/api/v1/search"},
+		{"http.server.request.duration", "cinova.cache=MISS http.request.method=GET http.response.status_class=2xx http.route=/api/v1/recommend"},
 		{"cinova.model.call.duration", "kind=search outcome=200"},
 		{"cinova.model.call.duration", "kind=chat outcome=200"},
-		{"cinova.model.slot.wait", ""},
-		{"db.client.connection.count", "db.client.connection.state=idle"},
-		{"db.client.connection.max", ""},
 	} {
-		metric, want := m[0], m[1]
-		values := collector.Values(metric)
-		if _, there := values[want]; !there {
-			t.Errorf("%s: no value for %q in %v", metric, want, values)
+		if values := collector.Histograms(m[0]); values[m[1]].Count == 0 {
+			t.Errorf("%s: no value for %q in %v", m[0], m[1], values)
 		}
+	}
+	if broken := collector.Histograms("cinova.model.call.duration")["kind=chat outcome=broken"].Count; broken != 1 {
+		t.Errorf("%d answers are counted as broken off, want the one that did", broken)
+	}
+	if most := collector.Values("db.client.connection.max")[""]; most != 20 {
+		t.Errorf("the pool has a place for %v connections", most)
 	}
 	for _, want := range []string{`"stringValue":"cinova-api"`, "service.instance.id", "$1"} {
 		if !strings.Contains(received, want) {
 			t.Errorf("%s was not sent", want)
+		}
+	}
+}
+
+// All times are seconds. The model takes one of them and answers one call at a time, so that one of
+// two searches waits for the other.
+func TestTheTimesAreSeconds(t *testing.T) {
+	collector := telemetrytest.Start(t)
+	a := startAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(time.Second)
+		echo(w, r)
+	}, "AXON_MAX_CALLS=1", "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL)
+	_, anonymous := a.ask(t, "POST", "/api/v1/auth/anonymous", "", `{"device_id":"phone"}`)
+	begin := time.Now()
+	var searches sync.WaitGroup
+	for _, q := range []string{"heists", "trains"} {
+		searches.Add(1)
+		go func() {
+			defer searches.Done()
+			req, err := http.NewRequest("GET", a.url+"/api/v1/search?q="+q, nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			req.Header.Set("Authorization", fmt.Sprint("Bearer ", anonymous["access_token"]))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if _ = resp.Body.Close(); resp.StatusCode != http.StatusOK {
+				t.Errorf("status %d", resp.StatusCode)
+			}
+		}()
+	}
+	searches.Wait()
+	took := time.Since(begin).Seconds()
+	a.stop(t)
+	for _, m := range []struct {
+		metric, labels string
+		least, most    float64
+	}{
+		{"http.server.request.duration", "cinova.cache=MISS http.request.method=GET http.response.status_class=2xx http.route=/api/v1/search", 2.5, 2 * took},
+		{"cinova.model.call.duration", "kind=search outcome=200", 2.5, 2 * took},
+		{"cinova.model.slot.wait", "", 0.5, took - 1},
+	} {
+		got := collector.Histograms(m.metric)[m.labels]
+		if got.Count != 2 || got.Sum < m.least || got.Sum > m.most {
+			t.Errorf("%s: %d in %v s, want 2 in %v to %v s", m.metric, got.Count, got.Sum, m.least, m.most)
+		}
+		if bounds := "[0.005 0.01 0.025 0.05 0.1 0.25 0.5 1 2.5 5 10 30 60 120 300]"; fmt.Sprint(got.Bounds) != bounds {
+			t.Errorf("%s has the bounds %v", m.metric, got.Bounds)
 		}
 	}
 }
@@ -291,8 +360,12 @@ func TestOneTraceInFourIsKept(t *testing.T) {
 	if n := collector.Spans()["GET /api/v1/popular"]; n < 20 || n > 80 {
 		t.Errorf("%d of 200 requests are traced, want about 50", n)
 	}
-	if counted := collector.Values("http.server.request.duration"); !strings.Contains(fmt.Sprint(counted), "/api/v1/popular:") {
-		t.Errorf("the requests are not measured: %v", counted)
+	measured := uint64(0)
+	for _, h := range collector.Histograms("http.server.request.duration") {
+		measured += h.Count
+	}
+	if measured != 200 {
+		t.Errorf("%d of 200 requests are measured", measured)
 	}
 }
 

@@ -17,6 +17,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -30,13 +35,16 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	os.Exit(m.Run())
 }
 
-// runJob runs a job for a catalogue with one film without a synopsis. It returns the exit code and
-// the lines of the log, each of which must be JSON. It needs disposable databases in
-// TEST_DATABASE_URL and TEST_REDIS_URL.
-func runJob(t *testing.T, mode string, settings ...string) (int, []map[string]any) {
+var reader = sdkmetric.NewManualReader() // for what runs inside the test
+
+// runJob runs a job for a catalogue with one film without a synopsis, after the SQL statement
+// before. It returns the exit code and the lines of the log, each of which must be JSON. It needs
+// disposable databases in TEST_DATABASE_URL and TEST_REDIS_URL.
+func runJob(t *testing.T, mode, before string, settings ...string) (int, []map[string]any) {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -68,6 +76,8 @@ func runJob(t *testing.T, mode string, settings ...string) (int, []map[string]an
 	must(err)
 	defer pg.Close()
 	must(graph.NewRepository(pg.Pool()).UpsertMovie(ctx, &models.Movie{TMDBID: 1, Title: "Heat", Overview: "Thieves"}))
+	_, err = pg.Pool().Exec(ctx, before)
+	must(err)
 
 	cache, err := url.Parse(redisURL)
 	must(err)
@@ -104,25 +114,26 @@ func TestAJobReportsHowItEnded(t *testing.T) {
 	}))
 	defer model.Close()
 
-	collector := telemetrytest.Start(t)
-	if code, _ := runJob(t, "enrich-only", "AXON_URL="+model.URL, "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL); code != exitFinal {
+	collector, begin := telemetrytest.Start(t), time.Now()
+	if code, _ := runJob(t, "enrich-only", "", "AXON_URL="+model.URL, "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL); code != exitFinal {
 		t.Errorf("the model is down: exit code %d, want %d", code, exitFinal)
 	}
-	for metric, want := range map[string]string{
-		"cinova.job.duration":        "mode=enrich-only outcome=failed",
-		"cinova.job.titles":          "mode=enrich-only outcome=failed",
-		"cinova.model.call.duration": "kind=enrichment outcome=503",
-	} {
-		if values := collector.Values(metric); values[want] == 0 {
-			t.Errorf("%s: no value for %q in %v", metric, want, values)
-		}
+	const failed = "mode=enrich-only outcome=failed"
+	if took := collector.Values("cinova.job.duration")[failed]; took <= 0 || took > time.Since(begin).Seconds() {
+		t.Errorf("the run took %v s, and %s with everything around it", took, time.Since(begin))
+	}
+	if values := collector.Values("cinova.job.titles"); values[failed] != 1 {
+		t.Errorf("titles: %v, want one that failed", values)
+	}
+	if values := collector.Histograms("cinova.model.call.duration"); values["kind=enrichment outcome=503"].Count == 0 {
+		t.Errorf("no call that failed in %v", values)
 	}
 	if values := collector.Values("cinova.job.last_success.timestamp"); len(values) != 0 {
 		t.Errorf("a failed run counts as a success: %v", values)
 	}
 
 	status, collector = http.StatusOK, telemetrytest.Start(t)
-	if code, _ := runJob(t, "enrich-only", "AXON_URL="+model.URL, "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL); code != 0 {
+	if code, _ := runJob(t, "enrich-only", "", "AXON_URL="+model.URL, "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL); code != 0 {
 		t.Errorf("exit code %d", code)
 	}
 	if values := collector.Values("cinova.job.titles"); values["mode=enrich-only outcome=done"] != 1 || values["mode=enrich-only outcome=failed"] != 0 {
@@ -137,8 +148,77 @@ func TestAJobReportsHowItEnded(t *testing.T) {
 	}
 }
 
+// A run whose database refuses its first question has failed, also when it did nothing else.
+func TestAFailedRunIsNoSuccess(t *testing.T) {
+	for mode, before := range map[string]string{
+		"notify":        `ALTER TABLE push_devices RENAME COLUMN country TO other`,
+		"plot-recovery": `ALTER TABLE titles RENAME COLUMN plot_summary TO other`,
+		"assess":        `ALTER TABLE titles RENAME COLUMN overview TO other`,
+	} {
+		collector := telemetrytest.Start(t)
+		code, lines := runJob(t, mode, before, "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL)
+		ended, succeeded := collector.Values("cinova.job.duration"), collector.Values("cinova.job.last_success.timestamp")
+		if code != 1 || ended["mode="+mode+" outcome=failed"] == 0 || len(ended) != 1 || len(succeeded) != 0 {
+			t.Errorf("%s: exit code %d, ended %v, last success %v, log %v", mode, code, ended, succeeded, lines)
+		}
+	}
+}
+
+// Films that cannot be assessed do not keep the shows from it, and both are told, in both formats.
+func TestAnAssessmentReturnsItsFailures(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://nobody@127.0.0.1:1/none")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for _, format := range []string{"", "text"} {
+		t.Setenv("LOG_FORMAT", format)
+		err := fmt.Sprint(runAssessment(context.Background(), graph.NewRepository(pool)))
+		if !strings.Contains(err, "AssessEnrichedMovies") || !strings.Contains(err, "AssessEnrichedTVShows") {
+			t.Errorf("format %q: %s", format, err)
+		}
+	}
+}
+
+func TestTrailersAreCounted(t *testing.T) {
+	counted := func() map[string]int64 {
+		t.Helper()
+		var all metricdata.ResourceMetrics
+		if err := reader.Collect(context.Background(), &all); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]int64{}
+		for _, scope := range all.ScopeMetrics {
+			for _, m := range scope.Metrics {
+				if sum, ok := m.Data.(metricdata.Sum[int64]); ok && m.Name == "cinova.job.titles" {
+					for _, p := range sum.DataPoints {
+						out[p.Attributes.Encoded(attribute.DefaultEncoder())] = p.Value
+					}
+				}
+			}
+		}
+		return out
+	}
+	before := counted()
+	s := &trailers{open: []string{"found", "none", "broken"}, stored: map[string]string{}}
+	err := runVerticalTrailerIngestion(context.Background(), s, func(title string, _ int) (string, error) {
+		switch title {
+		case "found":
+			return "abc", nil
+		case "broken":
+			return "", fmt.Errorf("API key not valid")
+		}
+		return "", nil
+	}, 50)
+	after := counted()
+	const done, failed = "mode=vertical-trailers,outcome=done", "mode=vertical-trailers,outcome=failed"
+	if err == nil || after[done]-before[done] != 2 || after[failed]-before[failed] != 3 { // the third failure ends the run
+		t.Errorf("error %v, before %v, after %v", err, before, after)
+	}
+}
+
 func TestTheAssessmentIsJSON(t *testing.T) {
-	code, lines := runJob(t, "assess")
+	code, lines := runJob(t, "assess", "")
 	reports := 0
 	for _, l := range lines {
 		if report, _ := l["report"].(map[string]any); report["Sampled"] != nil {
@@ -158,7 +238,7 @@ func TestAJobDoesNotWaitForACollectorThatHangs(t *testing.T) {
 	}
 	defer hanging.Close()
 	start := time.Now()
-	code, lines := runJob(t, "assess", "OTEL_EXPORTER_OTLP_ENDPOINT=http://"+hanging.Addr().String())
+	code, lines := runJob(t, "assess", "", "OTEL_EXPORTER_OTLP_ENDPOINT=http://"+hanging.Addr().String())
 	if took := time.Since(start); code != 0 || took > 20*time.Second {
 		t.Errorf("exit code %d after %s", code, took)
 	}
@@ -173,7 +253,7 @@ func TestAJobDoesNotWaitForACollectorThatHangs(t *testing.T) {
 	}
 
 	// Nor an address without http://
-	code, lines = runJob(t, "assess", "OTEL_EXPORTER_OTLP_ENDPOINT="+hanging.Addr().String())
+	code, lines = runJob(t, "assess", "", "OTEL_EXPORTER_OTLP_ENDPOINT="+hanging.Addr().String())
 	if code != 0 || !strings.Contains(fmt.Sprint(lines), "parse url") {
 		t.Errorf("exit code %d, and nothing about the address: %v", code, lines)
 	}
