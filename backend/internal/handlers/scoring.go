@@ -140,27 +140,27 @@ func presetDescriptions() []presetDescription {
 		{
 			ID: "mainstream", Name: "Mainstream", Emoji: "🎯",
 			Description: "Audience ratings drive recommendations",
-			Audience: 0.50, Critic: 0.20, Award: 0.15, Prestige: 0.10, Commercial: 0.05,
+			Audience:    0.50, Critic: 0.20, Award: 0.15, Prestige: 0.10, Commercial: 0.05,
 		},
 		{
 			ID: "cinephile", Name: "Cinephile", Emoji: "🎬",
 			Description: "Critics and awards matter most",
-			Audience: 0.25, Critic: 0.35, Award: 0.25, Prestige: 0.15, Commercial: 0.00,
+			Audience:    0.25, Critic: 0.35, Award: 0.25, Prestige: 0.15, Commercial: 0.00,
 		},
 		{
 			ID: "arthouse", Name: "Arthouse", Emoji: "🎨",
 			Description: "Director influence and auteur cinema",
-			Audience: 0.20, Critic: 0.30, Award: 0.20, Prestige: 0.25, Commercial: 0.05,
+			Audience:    0.20, Critic: 0.30, Award: 0.20, Prestige: 0.25, Commercial: 0.05,
 		},
 		{
 			ID: "blockbuster", Name: "Blockbuster", Emoji: "💥",
 			Description: "Commercial success and spectacle",
-			Audience: 0.45, Critic: 0.15, Award: 0.10, Prestige: 0.05, Commercial: 0.25,
+			Audience:    0.45, Critic: 0.15, Award: 0.10, Prestige: 0.05, Commercial: 0.25,
 		},
 		{
 			ID: "award_season", Name: "Award Season", Emoji: "🏆",
 			Description: "Oscars, BAFTAs, and film festivals",
-			Audience: 0.20, Critic: 0.25, Award: 0.45, Prestige: 0.10, Commercial: 0.00,
+			Audience:    0.20, Critic: 0.25, Award: 0.45, Prestige: 0.10, Commercial: 0.00,
 		},
 	}
 }

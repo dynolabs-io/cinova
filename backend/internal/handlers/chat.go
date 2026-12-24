@@ -24,7 +24,7 @@ import (
 type ChatHandler struct {
 	svc            *chat.Service
 	pg             *store.PostgresStore
-	langflowClient *langflow.Client     // preferred — nil falls back to Temporal or direct
+	langflowClient *langflow.Client      // preferred — nil falls back to Temporal or direct
 	temporalClient temporalclient.Client // optional — nil means direct execution
 }
 
@@ -253,8 +253,8 @@ func (h *ChatHandler) streamViaWorkflow(
 	}()
 
 	stepLabels := map[string]string{
-		"extracting_intent":        "Analyzing your request…",
-		"fetching_candidates":      "Searching films…",
+		"extracting_intent":          "Analyzing your request…",
+		"fetching_candidates":        "Searching films…",
 		"generating_recommendations": "Writing recommendations…",
 	}
 	var lastStep string
