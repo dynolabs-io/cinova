@@ -17,7 +17,9 @@ cd backend
 
 # Copy and configure environment
 cp .env.example .env
-# Edit .env with your TMDB_API_KEY, DB URLs, AXON_URL, JWT_SECRET, etc.
+# Edit .env with your TMDB_API_KEY, DB URLs, AXON_URL, JWT_SECRET, etc., then load it:
+# the programs read the environment, not the file
+set -a; . ./.env; set +a
 
 # Run the API server (default :8080)
 go run ./cmd/api
@@ -29,7 +31,7 @@ go run ./cmd/ingestion --mode=delta --country=US
 go run ./cmd/ingestion --mode=full --country=US
 ```
 
-Required env vars are documented in `backend/.env.example`. Secrets policy is in [SECURITY.md](SECURITY.md).
+All settings are in `backend/.env.example`, the required ones first. Secrets policy is in [SECURITY.md](SECURITY.md).
 
 ### Database tests
 

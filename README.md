@@ -17,6 +17,7 @@ AI-powered movie and TV discovery. Cinova surfaces what to watch next through a 
 # Backend (Go 1.23+, Postgres, Valkey required locally)
 cd backend
 cp .env.example .env             # fill TMDB_API_KEY, DB URLs, AXON_URL, JWT_SECRET
+set -a; . ./.env; set +a         # the programs read the environment, not the file
 go run ./cmd/api                 # API on :8080
 go run ./cmd/ingestion --mode=delta --country=US
 
