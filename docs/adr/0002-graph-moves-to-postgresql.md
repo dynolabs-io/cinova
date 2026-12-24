@@ -60,6 +60,8 @@ The comparison was tried on 59 deliberate mistakes in the PostgreSQL version and
 
 It does not cover real TMDB data, many people at once, or a database with half a processor and 512 MB. The data also avoids cases in which the two differ by design or Neo4j has no rule: equal ranks (PostgreSQL has a rule and a test of its own), other small letters for a capital İ and for Greek, unknown media types, awards and offers that the loaders never write, actions without an owner, dates after 2100, genres and people that a title loses, a person who comes again without a picture, renamed keywords, and methods that nothing calls.
 
+Known, and the same as before: a title that was saved in an anonymous session and later removed in the account comes back when that session is merged, because a removal leaves no trace.
+
 Neo4j, its settings and the nightly copy are removed from the code. Nothing was moved: an installation loads the films again ([RUNBOOKS.md](../RUNBOOKS.md#from-a-version-with-neo4j)).
 
 ## Consequences
