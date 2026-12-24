@@ -11,9 +11,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,7 +33,7 @@ const (
 	intentTimeout    = 15 * time.Second
 	recommendTimeout = 60 * time.Second
 	tasteTimeout     = 3 * time.Second
-	historyLimit     = 10 // turns kept as context
+	historyLimit     = 10   // turns kept as context
 	defaultMinScore  = 55.0 // raised from 40 — filters out low-quality titles
 )
 
@@ -73,9 +73,7 @@ type axonStreamChunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error"`
+	Error *axon.Failure `json:"error"`
 }
 
 // ── Intent extraction ────────────────────────────────────────────────────────
@@ -198,7 +196,7 @@ RULES FOR PART 1 (intro text before |||):
 RULES FOR PART 2 (JSON array after |||):
 - Select 3-5 films from the candidates that BEST match the request
 - Each reason must connect THIS film to THIS user's request specifically
-- Reference streaming availability when known ("Streaming on Netflix")
+- Reference streaming availability when known ("Streaming on Netflix", "Free on Tubi")
 - Be opinionated: explain WHY to watch THIS film RIGHT NOW
 - Do NOT reveal major spoilers, twist endings, or who dies
 - NEVER add any text after the closing ] of the JSON array`
@@ -220,7 +218,7 @@ Return ONLY valid JSON — no markdown:
 Rules:
 - Your reply MUST acknowledge what the user specifically asked for
 - Each reason must connect THIS film to THIS user's request — be a knowledgeable friend recommending something you love
-- Reference streaming availability in reasons when known ("Streaming on Netflix")
+- Reference streaming availability in reasons when known ("Streaming on Netflix", "Free on Tubi")
 - If user named a director/actor, explain what makes their specific work distinctive
 - If user expressed emotion, acknowledge it briefly in the reply before recommending
 - Reference user's saved/rated titles only when highly relevant
@@ -236,13 +234,18 @@ type titleSource interface {
 	GetUserChatContext(ctx context.Context, ownerID string) (*graph.UserChatContext, error)
 }
 
+// messageStore keeps the conversations.
+type messageStore interface {
+	SaveChatMessage(ctx context.Context, owner models.ChatOwner, convID, role, content string) (int64, error)
+}
+
 // Service is the AI film concierge chat service.
 type Service struct {
-	repo     titleSource
-	pg       *store.PostgresStore
-	cfg      *config.Config
-	client   *http.Client
-	tracer   *langfuse.Client
+	repo   titleSource
+	pg     messageStore
+	cfg    *config.Config
+	client *http.Client
+	tracer *langfuse.Client
 }
 
 // New creates a new chat Service.
@@ -255,6 +258,10 @@ func New(repo *graph.Repository, pg *store.PostgresStore, cfg *config.Config, mo
 		tracer: langfuse.NewClient(cfg.LangfuseURL, cfg.LangfusePublicKey, cfg.LangfuseSecretKey),
 	}
 }
+
+// nothingFound is the reply when there is no film at all, not even without a filter. The model
+// is not asked then: it would recommend films that the app cannot show.
+const nothingFound = "I'm sorry, I found no films just now. Please try again later."
 
 // Chat handles a single user turn. It saves both the user message and the
 // assistant reply to postgres, then returns the reply with movie suggestions.
@@ -275,7 +282,7 @@ func (s *Service) Chat(
 	// If Claude wants to ask a clarifying question, still fetch popular candidates
 	// so the user sees movie cards alongside the question (never a blank response).
 	if intent.NeedsClarification && intent.ClarifyingQuestion != "" {
-		popular, _ := s.repo.GetChatCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
+		popular, _ := s.fetchCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
 		s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, intent.ClarifyingQuestion)
 		return &models.ChatResponse{
 			Reply:       intent.ClarifyingQuestion,
@@ -288,16 +295,7 @@ func (s *Service) Chat(
 	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// ── Pass 1b: build graph filters ──────────────────────────────────────
-	minScore := intent.MinScore
-	if minScore <= 0 {
-		minScore = defaultMinScore
-	}
-	// No score floor when the user is searching by specific person or language —
-	// every ingested title by that director/actor/in that language must be shown.
-	if len(intent.Directors) > 0 || len(intent.Actors) > 0 || intent.Language != "" {
-		minScore = 0
-	}
-	filters := graph.ChatFilters{
+	filters := Filters(graph.ChatFilters{
 		Genres:     intent.Genres,
 		Themes:     intent.Themes,
 		Moods:      intent.Moods,
@@ -308,8 +306,8 @@ func (s *Service) Chat(
 		MaxRuntime: intent.MaxRuntime,
 		MinYear:    intent.MinYear,
 		MaxYear:    intent.MaxYear,
-		MinScore:   minScore,
-	}
+		MinScore:   intent.MinScore,
+	}, defaultMinScore)
 
 	// ── Query candidates (tiered fallback) ────────────────────────────────
 	candidates, providerDropped := s.fetchCandidates(ctx, filters, country)
@@ -383,6 +381,9 @@ func (s *Service) writeRecommendations(
 	requestedProviders []string,
 	providerDropped bool,
 ) (*recOutput, error) {
+	if len(candidates) == 0 {
+		return &recOutput{Reply: nothingFound}, nil
+	}
 
 	// Build user context section
 	var ctxParts []string
@@ -408,14 +409,6 @@ func (s *Service) writeRecommendations(
 		for _, g := range c.Genres {
 			genres = append(genres, g.Name)
 		}
-		providers := make([]string, 0, len(c.Providers))
-		seen := map[string]bool{}
-		for _, p := range c.Providers {
-			if p.Type == "flatrate" && !seen[p.ProviderName] {
-				providers = append(providers, p.ProviderName)
-				seen[p.ProviderName] = true
-			}
-		}
 		// Use a short teaser (first 2 sentences) to keep prompt tokens low.
 		// The full synopsis is returned to the client separately.
 		synopsis := c.CinovaSynopsis
@@ -428,7 +421,7 @@ func (s *Service) writeRecommendations(
 		line := fmt.Sprintf("- [%d] %s (%s) Score:%.0f Genres:%s Streaming:%s | %s",
 			c.TMDBID, c.Title, c.ReleaseYear, c.CinovaScore,
 			strings.Join(genres, "/"),
-			strings.Join(providers, "/"),
+			streamsOn(c.Providers),
 			synopsis,
 		)
 		candidateSB.WriteString(line + "\n")
@@ -466,6 +459,31 @@ func (s *Service) writeRecommendations(
 	return &out, nil
 }
 
+// streamsOn names the services for the model that have a film without a price for it, and says which
+// are free. One that has the film in several ways is named once, by the first of kinds.
+func streamsOn(offers []models.Provider) string {
+	kinds := []string{"flatrate", "free", "ads"}
+	notes := []string{"", " (free)", " (free with ads)"}
+	var names []string
+	kindOf := map[string]int{}
+	for _, p := range offers {
+		kind := slices.Index(kinds, p.Type)
+		if kind < 0 {
+			continue // for rent or for sale
+		}
+		if known, ok := kindOf[p.ProviderName]; !ok {
+			names = append(names, p.ProviderName)
+		} else {
+			kind = min(kind, known)
+		}
+		kindOf[p.ProviderName] = kind
+	}
+	for i, name := range names {
+		names[i] = name + notes[kindOf[name]]
+	}
+	return strings.Join(names, "/")
+}
+
 // callAxon sends a chat completions request and returns the text content.
 func (s *Service) callAxon(ctx context.Context, messages []axonMessage, maxTokens int, format *axon.Format) (string, error) {
 	reqBody := axonRequest{
@@ -500,8 +518,7 @@ func (s *Service) callAxon(ctx context.Context, messages []axonMessage, maxToken
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("axon returned %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return "", axon.StatusError(resp)
 	}
 
 	var axonResp axonResponse
@@ -575,11 +592,11 @@ func (s *Service) StreamChat(
 ) error {
 	traceID := uuid.NewString()
 	trace := langfuse.ChatTrace{
-		TraceID:      traceID,
-		UserID:       userID,
-		SessionID:    sessionID,
-		Country:      country,
-		UserMessage:  newMessage,
+		TraceID:        traceID,
+		UserID:         userID,
+		SessionID:      sessionID,
+		Country:        country,
+		UserMessage:    newMessage,
 		RecommendModel: s.cfg.ChatModel,
 		IntentModel:    s.cfg.ChatModel,
 	}
@@ -609,7 +626,7 @@ func (s *Service) StreamChat(
 
 	// Clarification path — stream the question then send popular suggestions
 	if intent.NeedsClarification && intent.ClarifyingQuestion != "" {
-		popular, _ := s.repo.GetChatCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
+		popular, _ := s.fetchCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
 		sendSSE(map[string]string{"type": "delta", "text": intent.ClarifyingQuestion})
 		sendSSE(map[string]interface{}{"type": "suggestions", "items": popular, "conv_id": convID})
 		sendSSE(map[string]string{"type": "done"})
@@ -621,15 +638,7 @@ func (s *Service) StreamChat(
 	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// Build filters
-	minScore := intent.MinScore
-	if minScore <= 0 {
-		minScore = defaultMinScore
-	}
-	// No score floor for director/actor/language searches
-	if len(intent.Directors) > 0 || len(intent.Actors) > 0 || intent.Language != "" {
-		minScore = 0
-	}
-	filters := graph.ChatFilters{
+	filters := Filters(graph.ChatFilters{
 		Genres:     intent.Genres,
 		Themes:     intent.Themes,
 		Moods:      intent.Moods,
@@ -640,8 +649,8 @@ func (s *Service) StreamChat(
 		MaxRuntime: intent.MaxRuntime,
 		MinYear:    intent.MinYear,
 		MaxYear:    intent.MaxYear,
-		MinScore:   minScore,
-	}
+		MinScore:   intent.MinScore,
+	}, defaultMinScore)
 
 	sendSSE(map[string]string{"type": "status", "text": "Searching films…"})
 
@@ -653,6 +662,16 @@ func (s *Service) StreamChat(
 	trace.CandidateFilters = filters
 	trace.CandidateCount = len(candidates)
 	trace.ProviderDropped = providerDropped
+
+	if len(candidates) == 0 {
+		sendSSE(map[string]string{"type": "delta", "text": nothingFound})
+		sendSSE(map[string]interface{}{"type": "suggestions", "items": []models.MovieSummary{}, "conv_id": convID})
+		sendSSE(map[string]string{"type": "done"})
+		s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, nothingFound)
+		trace.Reply = nothingFound
+		s.tracer.Send(trace)
+		return nil
+	}
 
 	sendSSE(map[string]string{"type": "status", "text": "Writing recommendations…"})
 
@@ -670,8 +689,8 @@ func (s *Service) StreamChat(
 	defer cancel()
 
 	trace.RecommendInput = map[string]interface{}{
-		"candidate_count": len(candidates),
-		"history_len":     len(history),
+		"candidate_count":  len(candidates),
+		"history_len":      len(history),
 		"provider_dropped": providerDropped,
 	}
 	recommendStart := time.Now()
@@ -770,14 +789,6 @@ func (s *Service) buildStreamMessages(
 		for _, g := range c.Genres {
 			genres = append(genres, g.Name)
 		}
-		providers := make([]string, 0)
-		seen := map[string]bool{}
-		for _, p := range c.Providers {
-			if p.Type == "flatrate" && !seen[p.ProviderName] {
-				providers = append(providers, p.ProviderName)
-				seen[p.ProviderName] = true
-			}
-		}
 		synopsis := c.CinovaSynopsis
 		if synopsis == "" {
 			synopsis = c.Overview
@@ -788,7 +799,7 @@ func (s *Service) buildStreamMessages(
 		line := fmt.Sprintf("- [%d] %s (%s) Score:%.0f Genres:%s Streaming:%s | %s",
 			c.TMDBID, c.Title, c.ReleaseYear, c.CinovaScore,
 			strings.Join(genres, "/"),
-			strings.Join(providers, "/"),
+			streamsOn(c.Providers),
 			synopsis,
 		)
 		sb.WriteString(line + "\n")
@@ -818,7 +829,7 @@ func (s *Service) buildStreamMessages(
 	return msgs
 }
 
-/// streamAxonToSSE sends a streaming request to Axon and:
+// streamAxonToSSE sends a streaming request to Axon and:
 //   - Forwards text deltas (before the "|||" separator) to the SSE client immediately
 //   - Collects the JSON recommendations (after "|||") and returns them
 //
@@ -866,15 +877,14 @@ func (s *Service) streamAxonToSSE(
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", "", fmt.Errorf("axon stream returned %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return "", "", axon.StatusError(resp)
 	}
 
 	const separator = "|||"
 	var accumulated strings.Builder
-	sentBytes := 0      // bytes of accumulated text already forwarded as deltas
-	foundSep := false   // true once "|||" detected
-	separatorPos := -1  // byte offset of "|||" in accumulated
+	sentBytes := 0     // bytes of accumulated text already forwarded as deltas
+	foundSep := false  // true once "|||" detected
+	separatorPos := -1 // byte offset of "|||" in accumulated
 
 	finish, failure := "", "no end"
 
@@ -894,7 +904,7 @@ func (s *Service) streamAxonToSSE(
 			continue
 		}
 		if chunk.Error != nil {
-			failure = chunk.Error.Message
+			failure = chunk.Error.String()
 			break
 		}
 		if len(chunk.Choices) == 0 {

@@ -30,16 +30,22 @@ const (
 	providersOfTitle = `title_providers x JOIN providers n ON n.provider_id = x.provider_id AND x.country = $1`
 )
 
+// NoPlot stands in place of the plot of a film for which Wikipedia has none, so that the job which
+// asks for the plots leaves it out. It is no text for anybody: queries read plotOfTitle.
+const NoPlot = "__no_plot__"
+
 // The pieces that several queries share. In all of them t is a row of titles, and $1 is the
 // country where one is needed.
 const (
+	plotOfTitle = `CASE t.plot_summary WHEN '` + NoPlot + `' THEN '' ELSE t.plot_summary END`
+
 	// movieColumns are what movieFields reads, in the same order.
 	movieColumns = `t.media_type, t.tmdb_id, t.imdb_id, t.wikidata_id, t.title, t.original_title,
 		t.tagline, t.overview, t.released, t.runtime, t.vote_average, t.vote_count, t.popularity,
 		t.budget, t.revenue, t.certification, t.trailer_youtube_key, t.poster_path, t.backdrop_path,
 		t.original_language, t.spoken_languages, t.collection_id, t.collection_name, t.adult,
 		t.cinova_score, t.imdb_score, t.rt_score, t.metacritic_score,
-		t.plot_summary, t.cinova_synopsis, t.cinova_editorial,
+		` + plotOfTitle + `, t.cinova_synopsis, t.cinova_editorial,
 		CASE t.vertical_trailer_youtube_key WHEN 'NOT_FOUND' THEN '' ELSE t.vertical_trailer_youtube_key END`
 
 	// showColumns are what showFields reads, in the same order.
@@ -55,11 +61,14 @@ const (
 		FROM ` + genresOfTitle + `
 		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id)`
 
+	// offerOrder sorts the offers x of one provider, the best for a person first.
+	offerOrder = `array_position(ARRAY['flatrate', 'free', 'ads', 'rent', 'buy'], x.type)`
+
 	// providerList begins a query that makes one []models.Provider of its rows.
 	providerList = `
 		SELECT jsonb_agg(jsonb_build_object('provider_id', n.provider_id, 'provider_name', n.name,
 		                                    'logo_path', n.logo_path, 'type', x.type)
-		                 ORDER BY n.display_priority, n.provider_id, x.type)`
+		                 ORDER BY n.display_priority, n.provider_id, ` + offerOrder + `)`
 
 	// titleProviders is a []models.Provider: those in the country $1.
 	titleProviders = `(` + providerList + `
@@ -76,7 +85,7 @@ const (
 	pageJoin    = ` FROM page JOIN titles t USING (media_type, tmdb_id) ORDER BY page.place`
 	pageTail    = pageColumns + pageJoin
 
-	// available is the condition that a title can be streamed, rented or bought in the country $1.
+	// available is the condition that a title is offered in any way in the country $1.
 	available = `EXISTS (
 		SELECT 1 FROM title_providers a
 		WHERE a.media_type = t.media_type AND a.tmdb_id = t.tmdb_id AND a.country = $1)`

@@ -316,122 +316,138 @@ LIMIT 50
 	return result, nil
 }
 
-// GetWikipediaPlot fetches the Plot section from Wikipedia for a film by Wikidata QID.
-// Returns the raw section text (may contain light wiki markup — Sonnet handles it).
-// Returns empty string if no Wikipedia article or Plot section is found.
+// GetWikipediaPlot returns the plot of a film or show from Wikipedia. The text can still contain a
+// little wiki markup. It is the introduction of an article without a section about the plot, and
+// empty when there is no article. An error means that Wikidata or Wikipedia did not answer: it says
+// nothing about the title.
 func (c *Client) GetWikipediaPlot(ctx context.Context, wikidataID string) (string, error) {
 	title, lang, err := c.getWikipediaSitelink(ctx, wikidataID)
-	if err != nil || title == "" {
-		return "", nil
-	}
-
-	sectionIdx, err := c.findPlotSectionIndex(ctx, title, lang)
-	if err != nil || sectionIdx < 0 {
-		// Fallback: use lead section (intro paragraph)
-		sectionIdx = 0
-	}
-
-	text, err := c.getWikipediaSection(ctx, title, lang, sectionIdx)
 	if err != nil {
+		return "", fmt.Errorf("Wikipedia article of %s: %w", wikidataID, err)
+	}
+	if title == "" {
 		return "", nil
+	}
+	section, err := c.findPlotSectionIndex(ctx, title, lang)
+	if err != nil {
+		return "", fmt.Errorf("sections of the article %q: %w", title, err)
+	}
+	text, err := c.getWikipediaSection(ctx, title, lang, section)
+	if err != nil {
+		return "", fmt.Errorf("text of the article %q: %w", title, err)
 	}
 	return stripWikiMarkup(text), nil
 }
 
 // ---- Wikipedia helpers ----
 
-type wikiSitelinksResponse struct {
-	Entities map[string]struct {
-		Sitelinks map[string]struct {
-			Site  string `json:"site"`
-			Title string `json:"title"`
-		} `json:"sitelinks"`
-	} `json:"entities"`
+// BusyError means that a server got too many questions. After is how long it wants to have none.
+type BusyError struct {
+	Host  string
+	After time.Duration
 }
 
-// getWikipediaSitelink returns the best Wikipedia article title and language code for a QID.
-// Prefers English; falls back to any available sitelink.
-func (c *Client) getWikipediaSitelink(ctx context.Context, wikidataID string) (title, lang string, err error) {
-	apiURL := "https://www.wikidata.org/w/api.php"
-	params := url.Values{}
-	params.Set("action", "wbgetentities")
-	params.Set("ids", wikidataID)
-	params.Set("props", "sitelinks")
-	params.Set("format", "json")
+func (e *BusyError) Error() string {
+	return fmt.Sprintf("%s answers with status 429, to be asked again after %s", e.Host, e.After)
+}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL+"?"+params.Encode(), nil)
+// askAgainAfter reads the header Retry-After, a number of seconds or a date. Without one it is a
+// few seconds.
+func askAgainAfter(header string) time.Duration {
+	if seconds, err := strconv.ParseUint(header, 10, 31); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 5 * time.Second
+}
+
+// askWiki asks the API of Wikidata or of a Wikipedia and reads the given part of the answer. When
+// they do not have the item or the article, out stays empty. They answer with status 200 also when
+// they refuse, for example because they are busy: the part is not there then.
+func (c *Client) askWiki(ctx context.Context, host string, params url.Values, part string, out any) error {
+	params.Set("format", "json")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+host+"/w/api.php?"+params.Encode(), nil)
 	if err != nil {
-		return "", "", fmt.Errorf("build sitelinks request: %w", err)
+		return err
 	}
 	req.Header.Set("User-Agent", userAgent)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", "", fmt.Errorf("sitelinks http: %w", err)
+		return err
 	}
 	defer resp.Body.Close()
-
-	var result wikiSitelinksResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", "", fmt.Errorf("decode sitelinks: %w", err)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return &BusyError{host, askAgainAfter(resp.Header.Get("Retry-After"))}
 	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s answers with status %d", host, resp.StatusCode)
+	}
+	var answer map[string]json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&answer); err != nil {
+		return fmt.Errorf("answer of %s: %w", host, err)
+	}
+	if asked, ok := answer[part]; ok {
+		return json.Unmarshal(asked, out)
+	}
+	var refusal struct{ Code, Info string }
+	_ = json.Unmarshal(answer["error"], &refusal)
+	switch refusal.Code {
+	case "no-such-entity", "missingtitle", "nosuchsection":
+		return nil
+	}
+	return fmt.Errorf("%s answers without %s: %s %s", host, part, refusal.Code, refusal.Info)
+}
 
-	entity, ok := result.Entities[wikidataID]
-	if !ok {
-		return "", "", nil
+// getWikipediaSitelink returns the best Wikipedia article title and language code for a QID.
+// Prefers English; falls back to any available sitelink. The title is empty without an article.
+func (c *Client) getWikipediaSitelink(ctx context.Context, wikidataID string) (title, lang string, err error) {
+	var entities map[string]struct {
+		Sitelinks map[string]struct {
+			Title string `json:"title"`
+		} `json:"sitelinks"`
+	}
+	err = c.askWiki(ctx, "www.wikidata.org", url.Values{
+		"action": {"wbgetentities"}, "ids": {wikidataID}, "props": {"sitelinks"},
+	}, "entities", &entities)
+	if err != nil {
+		return "", "", err
 	}
 
 	// Prefer English
-	if sl, ok := entity.Sitelinks["enwiki"]; ok {
+	links := entities[wikidataID].Sitelinks
+	if sl, ok := links["enwiki"]; ok {
 		return sl.Title, "en", nil
 	}
 	// Fallback to first available Wikipedia sitelink
-	for site, sl := range entity.Sitelinks {
-		if strings.HasSuffix(site, "wiki") && !strings.Contains(site, "wikidata") {
-			langCode := strings.TrimSuffix(site, "wiki")
-			return sl.Title, langCode, nil
+	for site, sl := range links {
+		code, isWiki := strings.CutSuffix(site, "wiki")
+		if isWiki && code != "commons" && code != "wikidata" { // these two are no Wikipedia
+			return sl.Title, strings.ReplaceAll(code, "_", "-"), nil // zh_yuewiki is zh-yue.wikipedia.org
 		}
 	}
 	return "", "", nil
 }
 
-type wikiSectionsResponse struct {
-	Parse struct {
+// findPlotSectionIndex returns the numeric section index for the Plot/Synopsis section. Without one
+// it is 0, the introduction.
+func (c *Client) findPlotSectionIndex(ctx context.Context, title, lang string) (int, error) {
+	var article struct {
 		Sections []struct {
 			Index string `json:"index"`
 			Line  string `json:"line"`
 		} `json:"sections"`
-	} `json:"parse"`
-}
-
-// findPlotSectionIndex returns the numeric section index for the Plot/Synopsis section.
-// Returns -1 if not found.
-func (c *Client) findPlotSectionIndex(ctx context.Context, title, lang string) (int, error) {
-	apiURL := fmt.Sprintf("https://%s.wikipedia.org/w/api.php", lang)
-	params := url.Values{}
-	params.Set("action", "parse")
-	params.Set("page", title)
-	params.Set("prop", "sections")
-	params.Set("format", "json")
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL+"?"+params.Encode(), nil)
+	}
+	err := c.askWiki(ctx, lang+".wikipedia.org", url.Values{
+		"action": {"parse"}, "page": {title}, "prop": {"sections"},
+	}, "parse", &article)
 	if err != nil {
-		return -1, err
-	}
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return -1, err
-	}
-	defer resp.Body.Close()
-
-	var result wikiSectionsResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return -1, err
+		return 0, err
 	}
 
-	for _, s := range result.Parse.Sections {
+	for _, s := range article.Sections {
 		lower := strings.ToLower(s.Line)
 		if lower == "plot" || lower == "synopsis" || lower == "story" ||
 			strings.HasPrefix(lower, "plot") || strings.HasPrefix(lower, "synopsis") {
@@ -441,44 +457,20 @@ func (c *Client) findPlotSectionIndex(ctx context.Context, title, lang string) (
 			}
 		}
 	}
-	return -1, nil
-}
-
-type wikiTextResponse struct {
-	Parse struct {
-		Wikitext struct {
-			Content string `json:"*"`
-		} `json:"wikitext"`
-	} `json:"parse"`
+	return 0, nil
 }
 
 // getWikipediaSection fetches the wikitext for a specific section of a Wikipedia article.
 func (c *Client) getWikipediaSection(ctx context.Context, title, lang string, sectionIdx int) (string, error) {
-	apiURL := fmt.Sprintf("https://%s.wikipedia.org/w/api.php", lang)
-	params := url.Values{}
-	params.Set("action", "parse")
-	params.Set("page", title)
-	params.Set("prop", "wikitext")
-	params.Set("section", strconv.Itoa(sectionIdx))
-	params.Set("format", "json")
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL+"?"+params.Encode(), nil)
-	if err != nil {
-		return "", err
+	var article struct {
+		Wikitext struct {
+			Content string `json:"*"`
+		} `json:"wikitext"`
 	}
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	var result wikiTextResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", err
-	}
-	return result.Parse.Wikitext.Content, nil
+	err := c.askWiki(ctx, lang+".wikipedia.org", url.Values{
+		"action": {"parse"}, "page": {title}, "prop": {"wikitext"}, "section": {strconv.Itoa(sectionIdx)},
+	}, "parse", &article)
+	return article.Wikitext.Content, err
 }
 
 // stripWikiMarkup removes the noisiest wiki markup so the text is cleaner for Sonnet.

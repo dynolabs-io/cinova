@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 
 	"github.com/rs/zerolog/log"
 
@@ -159,6 +158,11 @@ func (h *InteractionHandler) Unsave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Invalidate recommendation cache: Home has rows from what is saved.
+	if err := h.redis.InvalidateRecommendations(r.Context(), ownerID); err != nil {
+		log.Warn().Err(err).Str("owner", ownerID).Msg("invalidate rec cache after unsave")
+	}
+
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"ok":      true,
 		"tmdb_id": req.TMDBID,
@@ -200,18 +204,7 @@ func (h *InteractionHandler) Dismiss(w http.ResponseWriter, r *http.Request) {
 
 // GetWatchlist handles GET /api/v1/me/watchlist?page=1&limit=20
 func (h *InteractionHandler) GetWatchlist(w http.ResponseWriter, r *http.Request) {
-	limit := 20
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 {
-			limit = v
-		}
-	}
-	page := 1
-	if p := r.URL.Query().Get("page"); p != "" {
-		if v, err := strconv.Atoi(p); err == nil && v > 0 {
-			page = v
-		}
-	}
+	page, limit := pageOf(r)
 
 	ownerID, _ := ownerInfo(r)
 
@@ -223,21 +216,13 @@ func (h *InteractionHandler) GetWatchlist(w http.ResponseWriter, r *http.Request
 	}
 
 	// Apply pagination in-memory (GetWatchlist returns all, ordered by saved_at DESC)
-	start := (page - 1) * limit
-	if start >= len(movies) {
-		movies = nil
-	} else {
-		end := start + limit
-		if end > len(movies) {
-			end = len(movies)
-		}
-		movies = movies[start:end]
-	}
+	total := len(movies)
+	start := min((page-1)*limit, total)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"results": movies,
+		"results": movies[start:min(start+limit, total)],
 		"page":    page,
 		"limit":   limit,
-		"total":   len(movies),
+		"total":   total,
 	})
 }

@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"time"
 
@@ -47,9 +46,9 @@ type PipelineInput struct {
 
 // PipelineOutput is the JSON the Langflow component returns as its message text.
 type PipelineOutput struct {
-	Reply       string               `json:"reply"`
+	Reply       string                `json:"reply"`
 	Suggestions []models.MovieSummary `json:"suggestions"`
-	ConvID      string               `json:"conv_id"`
+	ConvID      string                `json:"conv_id"`
 }
 
 // runRequest mirrors the Langflow /api/v1/run/{flow_id} body.
@@ -109,8 +108,7 @@ func (c *Client) Run(ctx context.Context, input PipelineInput) (*PipelineOutput,
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("langflow: status %d: %s", resp.StatusCode, b)
+		return nil, fmt.Errorf("langflow: status %d", resp.StatusCode) // its text can repeat the message
 	}
 
 	var runResp runResponse
@@ -125,7 +123,10 @@ func (c *Client) Run(ctx context.Context, input PipelineInput) (*PipelineOutput,
 
 	var out PipelineOutput
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		return nil, fmt.Errorf("langflow: parse component output: %w (raw: %.200s)", err, text)
+		return nil, fmt.Errorf("langflow: parse component output of %d bytes: %w", len(text), err)
+	}
+	if out.Suggestions == nil { // the component may leave the list out, and the app gets it as it is
+		out.Suggestions = []models.MovieSummary{}
 	}
 	return &out, nil
 }

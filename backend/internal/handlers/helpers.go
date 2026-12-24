@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/rs/zerolog/log"
 
@@ -27,6 +28,25 @@ func writeError(w http.ResponseWriter, errCode, message string, status int) {
 		Message: message,
 		Code:    status,
 	})
+}
+
+const (
+	defaultPageSize = 20
+	maxPageSize     = 100       // one request does not read the whole catalogue
+	maxPage         = 1_000_000 // far behind the last one, and page times size is still a number
+)
+
+// pageOf returns which page of a list a request asks for, the first one is 1, and how many titles
+// it has.
+func pageOf(r *http.Request) (page, size int) {
+	number := func(name string, missing, most int) int {
+		v, err := strconv.Atoi(r.URL.Query().Get(name))
+		if err != nil || v <= 0 {
+			return missing
+		}
+		return min(v, most)
+	}
+	return number("page", 1, maxPage), number("limit", defaultPageSize, maxPageSize)
 }
 
 // ownerGone answers 401 if the account or the session behind a request is gone: the app then

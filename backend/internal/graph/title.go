@@ -81,7 +81,7 @@ func (r *Repository) GetStreamingProviders(ctx context.Context, tmdbID int, medi
 		       p.provider_id, p.name, p.logo_path, x.type, x.country
 		FROM title_providers x JOIN providers p ON p.provider_id = x.provider_id
 		WHERE x.media_type = $1 AND x.tmdb_id = $2 AND x.country = $3
-		ORDER BY p.display_priority, p.provider_id, array_position(ARRAY['flatrate', 'free', 'rent', 'buy'], x.type)`,
+		ORDER BY p.display_priority, p.provider_id, `+offerOrder,
 		mediaType, tmdbID, clean(country))
 	providers, err := collect(rows, func(p *models.Provider) []any {
 		return []any{&p.ProviderID, &p.ProviderName, &p.LogoPath, &p.Type, &p.Country}

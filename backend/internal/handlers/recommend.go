@@ -1,23 +1,30 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
+	"github.com/dynolabs-io/cinova/backend/internal/models"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 )
 
 const recCacheTTL = 30 * time.Minute
 
+// recommendations is the part of the graph repository that finds films for a person.
+type recommendations interface {
+	GetRecommendations(ctx context.Context, ownerID, country string, limit int) ([]models.Movie, error)
+	GetTrending(ctx context.Context, country string, limit int) ([]models.Movie, error)
+}
+
 // RecommendHandler handles personalized recommendation requests.
 type RecommendHandler struct {
-	repo  *graph.Repository
+	repo  recommendations
 	redis *store.RedisStore
 }
 
@@ -34,12 +41,7 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 	if country == "" {
 		country = "US"
 	}
-	limit := 20
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 {
-			limit = v
-		}
-	}
+	_, limit := pageOf(r)
 
 	subjectID, _ := ownerInfo(r)
 	cacheKey := fmt.Sprintf("cinova:rec:%s:%s", subjectID, country)

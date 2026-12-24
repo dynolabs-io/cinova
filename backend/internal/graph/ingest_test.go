@@ -258,6 +258,17 @@ func TestListsAreReplaced(t *testing.T) {
 	wantStored(t, "lists", r, []models.Movie{film}, []models.TVShow{show})
 }
 
+func TestOffersThatEnded(t *testing.T) {
+	film, show := fullMovie, fullShow
+	r, ctx := postgresWith(t, testData{movies: []models.Movie{film}, shows: []models.TVShow{show}}), context.Background()
+	film.Providers, film.ProvidersCountry = nil, "US"
+	show.Providers, show.ProvidersCountry = nil, "US"
+	must(t, r.UpsertMovie(ctx, &film))
+	must(t, r.UpsertTVShow(ctx, &show))
+	film.Providers = []models.Provider{inTR} // nobody asked about the other country
+	wantStored(t, "no offers left", r, []models.Movie{film}, []models.TVShow{show})
+}
+
 // storeAll writes titles with all methods that write something of a title.
 func storeAll(t *testing.T, r *Repository, d testData) {
 	t.Helper()
@@ -653,7 +664,7 @@ func TestEveryJobWaitsForTheDatabase(t *testing.T) {
 		{"GetMoviesWithoutSynopsis", func() error { _, err := r.GetMoviesWithoutSynopsis(ctx, now, 5); return err }},
 		{"GetTVShowsWithoutSynopsis", func() error { _, err := r.GetTVShowsWithoutSynopsis(ctx, now, 5); return err }},
 		{"GetMoviesWithoutVerticalTrailer", func() error { _, err := r.GetMoviesWithoutVerticalTrailer(ctx, 5); return err }},
-		{"GetMoviesWithoutPlot", func() error { _, err := r.GetMoviesWithoutPlot(ctx, 5); return err }},
+		{"GetMoviesWithoutPlot", func() error { _, err := r.GetMoviesWithoutPlot(ctx, nil, 5); return err }},
 		{"LoadPosition", func() error { _, _, err := r.LoadPosition(ctx, "movie", now); return err }},
 	}
 	away.begin()
@@ -875,13 +886,32 @@ func TestTrailersAndPlotsByHand(t *testing.T) {
 	must(t, r.SetVerticalTrailerKey(ctx, 77, "vertical"))
 	check("after the search", r.GetMoviesWithoutVerticalTrailer, 9, 1)
 
-	check("no plot", r.GetMoviesWithoutPlot, 9, 2, 1)
-	check("no plot, limit", r.GetMoviesWithoutPlot, 1, 2)
+	noPlot := func(except ...int64) func(context.Context, int) ([]models.Movie, error) {
+		return func(ctx context.Context, limit int) ([]models.Movie, error) {
+			return r.GetMoviesWithoutPlot(ctx, except, limit)
+		}
+	}
+	check("no plot", noPlot(), 9, 2, 1)
+	check("no plot, limit", noPlot(), 1, 2)
+	check("no plot, the first one failed", noPlot(2), 1, 1)
 	must(t, r.UpdateMoviePlotSummary(ctx, 2, "Plot"))
-	must(t, r.UpdateMoviePlotSummary(ctx, 1, "__no_plot__"))
-	check("all have a plot", r.GetMoviesWithoutPlot, 9)
-	films[0].PlotSummary, films[1].PlotSummary, films[3].VerticalTrailerYouTubeKey = "__no_plot__", "Plot", "vertical"
+	must(t, r.UpdateMoviePlotSummary(ctx, 1, NoPlot))
+	check("all have a plot or a mark", noPlot(), 9)
+	must(t, r.UpsertMovie(ctx, &films[0]))
+	check("loaded again, still without a plot", noPlot(), 9)
+	films[1].PlotSummary, films[3].VerticalTrailerYouTubeKey = "Plot", "vertical"
+	wantStored(t, "nobody sees the mark", r, films, []models.TVShow{show})
+	films[0].PlotSummary = "Written since"
+	must(t, r.UpsertMovie(ctx, &films[0]))
 	wantStored(t, "at the end", r, films, []models.TVShow{show})
+}
+
+func TestTheMarkIsNoPlotForThePrompt(t *testing.T) {
+	r, ctx := postgresWith(t, testData{movies: []models.Movie{{TMDBID: 1, Title: "Heat", Overview: "Thieves", PlotSummary: NoPlot}}}), context.Background()
+	films, err := r.GetMoviesWithoutSynopsis(ctx, time.Time{}, 5)
+	must(t, err)
+	want(t, "films", ids(films), []int64{1})
+	want(t, "plot", films[0].PlotSummary, "")
 }
 
 func TestPositionOfALoad(t *testing.T) {
@@ -914,16 +944,16 @@ func TestQualityReports(t *testing.T) {
 	longText := strings.Repeat("word ", 260)
 	d := testData{
 		movies: []models.Movie{fullMovie, bareMovie,
-			{TMDBID: 950, Title: "Ali", WikidataID: "Q2", CinovaSynopsis: "One. Two. Three.", CinovaEditorial: longText,
+			{TMDBID: 950, Title: "Ali", WikidataID: "Q2", PlotSummary: NoPlot, CinovaSynopsis: "One. Two. Three.", CinovaEditorial: longText,
 				Themes: []models.Theme{{Name: "Heist", Score: 0.9}}, Providers: []models.Provider{inTR}}},
 		shows: []models.TVShow{fullShow, bareShow},
 	}
 	rate := func(failures, checks float64) float64 { return 1 - failures/checks }
 	r, ctx := postgresWith(t, d), context.Background()
 	for n, expected := range map[int]QualityReport{
-		2: {Sampled: 2, MissingOverview: 1, ZeroCinovaScore: 1, MissingProviders: 1, MissingPlot: 1, MissingMoods: 1, PassRate: rate(5, 16)},
+		2: {Sampled: 2, MissingOverview: 1, ZeroCinovaScore: 1, MissingProviders: 1, MissingPlot: 1, MissingMoods: 1, PassRate: rate(5, 18)},
 		9: {Sampled: 3, MissingOverview: 2, ZeroCinovaScore: 2, MissingProviders: 2, MissingPlot: 1, MissingSynopsis: 1, MissingEditorial: 1,
-			MissingThemes: 1, MissingMoods: 2, PassRate: rate(12, 24)},
+			MissingThemes: 1, MissingMoods: 2, PassRate: rate(12, 27)},
 	} {
 		got, err := r.SampleQuality(ctx, n)
 		must(t, err)
@@ -939,6 +969,10 @@ func TestQualityReports(t *testing.T) {
 	films, err = r.AssessEnrichedMovies(ctx, 1)
 	must(t, err)
 	want(t, "one film", []int{films.TotalEnriched, films.Sampled}, []int{2, 1})
+	must(t, r.UpdateMovieEnrichmentText(ctx, 950, "One. Two.", longText))
+	films, err = r.AssessEnrichedMovies(ctx, 9)
+	must(t, err)
+	want(t, "synopses with fewer than three sentences", films.SynopsisTooShort, 2)
 	shows, err := r.AssessEnrichedTVShows(ctx, 9)
 	must(t, err)
 	want(t, "shows", *shows, AssessmentReport{TotalEnriched: 1, Sampled: 1, EditorialTooShort: 1, SynopsisTooShort: 1,
@@ -949,6 +983,19 @@ func TestQualityReports(t *testing.T) {
 	films, err = r.AssessEnrichedMovies(ctx, 9)
 	must(t, err)
 	want(t, "without titles", []any{*sample, *films}, []any{QualityReport{}, AssessmentReport{}})
+}
+
+func TestSentences(t *testing.T) {
+	for text, expected := range map[string]int{
+		"One":                               1,
+		"One. Two.":                         2,
+		"One. Two. Three":                   3,
+		"One! Two? Three… Four. ":           4,
+		"“No.” She leaves... and is back.":  3,
+		"It cost 3.5 million.\nHe paid it.": 2,
+	} {
+		want(t, text, sentences(text), expected)
+	}
 }
 
 // scores returns the score of each title by its media type and number.

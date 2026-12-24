@@ -209,6 +209,7 @@ func (r *Runner) checkMovie(ctx context.Context, id int64, country string, offer
 	if prev != nil && now.Sub(prev.CheckedAt) >= forgetProviderAfter {
 		prev = nil // start again, or everything would look new after a long pause
 	}
+	// Only a subscription is news. The movie page shows also what is free, with ads, or for rent
 	var streaming []models.Provider
 	for _, p := range offers {
 		if p.Type == "flatrate" {

@@ -201,10 +201,11 @@ func TestNowStreamingAlert(t *testing.T) {
 		t.Fatalf("the first check must only record what is there, sent %+v", send.messages)
 	}
 
-	// Netflix adds it in the US. Renting it in the UK is not streaming.
+	// Netflix adds it in the US. Only a subscription is news, not what is free or for rent in the UK.
 	p.offers[949] = map[string][]tmdb.TMDBProvider{
-		"US": {flatrate(15, "Hulu"), flatrate(8, "Netflix")},
-		"GB": {{ProviderID: 2, ProviderName: "Apple TV", Type: "rent"}},
+		"US": {flatrate(15, "Hulu"), flatrate(8, "Netflix"), {ProviderID: 73, ProviderName: "Tubi TV", Type: "ads"}},
+		"GB": {{ProviderID: 191, ProviderName: "Kanopy", Type: "free"}, {ProviderID: 300, ProviderName: "Pluto TV", Type: "ads"},
+			{ProviderID: 2, ProviderName: "Apple TV", Type: "rent"}},
 	}
 	mustRun(t, today.Add(day), s, g, p, send)
 	if len(send.messages) != 1 {
@@ -222,6 +223,40 @@ func TestNowStreamingAlert(t *testing.T) {
 	mustRun(t, today.Add(2*day), s, g, p, send)
 	if len(send.messages) != 1 {
 		t.Fatal("the same news was sent twice")
+	}
+}
+
+func TestOneServiceOverSomeWeeks(t *testing.T) {
+	s := newStore(phone("us", "ann", "US"))
+	g := &fakeGraph{saved: map[string][]models.SavedMovie{"ann": {heat(today.Add(-10 * day))}}}
+	p := &fakeTMDB{}
+	send := &fakeSender{}
+	if err := run(t, today, s, g, p, send); err == nil || len(s.checks) != 0 {
+		t.Fatalf("a check without an answer: %v, recorded %v", err, s.checks)
+	}
+	for _, c := range []struct {
+		day    int
+		offer  string
+		alerts int // so far
+	}{
+		{1, "free", 0},
+		{2, "flatrate", 1},
+		{3, "flatrate", 1},
+		{4, "", 1},
+		{14, "", 1},
+		{16, "flatrate", 1}, // was away for 13 days
+		{17, "", 1},
+		{29, "", 1},
+		{31, "flatrate", 2}, // was away for 15 days
+	} {
+		p.offers = map[int]map[string][]tmdb.TMDBProvider{949: {}}
+		if c.offer != "" {
+			p.offers[949]["US"] = []tmdb.TMDBProvider{{ProviderID: 8, ProviderName: "Netflix", Type: c.offer}}
+		}
+		mustRun(t, today.Add(time.Duration(c.day)*day), s, g, p, send)
+		if len(s.alerts) != c.alerts {
+			t.Fatalf("day %d: %d alerts, want %d", c.day, len(s.alerts), c.alerts)
+		}
 	}
 }
 

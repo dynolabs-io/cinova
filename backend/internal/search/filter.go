@@ -7,21 +7,18 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 )
 
-const (
-	maxListLen  = 5
-	maxTextLen  = 80
-	maxReplyLen = 200
-)
+const maxReplyLen = 200
 
 const filterSystemPrompt = `You turn a search request for films and TV shows into a filter.
 
 Answer with one JSON object and nothing else. Leave out every field that the request does not ask for:
 - "media_type": "movie" or "tv"
 - "title": part of a title, only if the request is a title and nothing else. For "something like Parasite" do not use the title: describe that film with genres and topics
-- "genres": list, all must match. Use only: ` + genreList + `
+- "genres": list, all must match. Use only: ` + axon.Genres + `
 - "topics": list of single English words or short phrases for plot, theme or mood, at least one must match, for example "heist", "revenge", "uplifting"
 - "people": list of names of actors, directors or creators, all must match
 - "providers": list of streaming services, at least one must match, for example "netflix"
@@ -47,13 +44,11 @@ const filterSchema = `{"type": "object", "additionalProperties": false, "propert
 	"explanation": {"type": "string"}
 }}`
 
-const genreList = `Action, Adventure, Animation, Comedy, Crime, Documentary, Drama, Family, Fantasy, History, Horror, Music, Mystery, Romance, Science Fiction, Thriller, War, Western`
-
 // genreNames has the names that films and shows use for a genre. TMDB calls science
 // fiction "Science Fiction" for films and "Sci-Fi & Fantasy" for shows.
 var genreNames = func() map[string][]string {
 	m := map[string][]string{}
-	for _, g := range strings.Split(strings.ToLower(genreList), ", ") {
+	for _, g := range strings.Split(strings.ToLower(axon.Genres), ", ") {
 		m[g] = []string{g}
 	}
 	m["science fiction"] = []string{"science fiction", "sci-fi"}
@@ -89,21 +84,18 @@ func parseFilter(content string) (f graph.SearchFilter, explanation string, err 
 	if a.MediaType == "movie" || a.MediaType == "tv" {
 		f.MediaType = a.MediaType
 	}
-	f.Title = clean(a.Title, maxTextLen)
-	f.People = cleanAll(a.People)
-	f.Providers = cleanAll(a.Providers)
-	for _, g := range cleanAll(a.Genres) {
+	f.Title = axon.Text(a.Title, axon.MaxText)
+	f.People = axon.Texts(a.People)
+	f.Providers = axon.Texts(a.Providers)
+	for _, g := range axon.Texts(a.Genres) {
 		if names := genreNames[strings.ToLower(g)]; names != nil {
 			f.Genres = append(f.Genres, names)
 		} else {
 			a.Topics = append(a.Topics, g)
 		}
 	}
-	f.Topics = cleanAll(a.Topics)
-	f.MinYear, f.MaxYear = year(a.MinYear), year(a.MaxYear)
-	if f.MaxYear > 0 && f.MinYear > f.MaxYear {
-		f.MinYear, f.MaxYear = f.MaxYear, f.MinYear
-	}
+	f.Topics = axon.Texts(a.Topics)
+	f.MinYear, f.MaxYear = axon.Years(a.MinYear, a.MaxYear)
 	if a.MinRating > 0 && a.MinRating <= 10 {
 		f.MinRating = a.MinRating
 	}
@@ -113,31 +105,5 @@ func parseFilter(content string) (f graph.SearchFilter, explanation string, err 
 	if reflect.ValueOf(f).IsZero() {
 		return f, "", errors.New("the answer filters nothing")
 	}
-	return f, clean(a.Explanation, maxReplyLen), nil
-}
-
-func year(y int) int {
-	if y < 1870 || y > 2100 {
-		return 0
-	}
-	return y
-}
-
-func clean(s string, max int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > max {
-		s = strings.TrimSpace(string(r[:max]))
-	}
-	return s
-}
-
-// cleanAll drops empty entries: every text contains the empty text, so one would match all titles.
-func cleanAll(ss []string) []string {
-	var out []string
-	for _, s := range ss {
-		if s = clean(s, maxTextLen); s != "" && len(out) < maxListLen {
-			out = append(out, s)
-		}
-	}
-	return out
+	return f, axon.Text(a.Explanation, maxReplyLen), nil
 }
