@@ -10,14 +10,16 @@
 
 ### Backend
 
-**Prerequisites:** Go 1.23+, a running Neo4j instance, PostgreSQL 16, and Valkey/Redis.
+**Prerequisites:** Go 1.23+, PostgreSQL 16, and Valkey/Redis.
 
 ```bash
 cd backend
 
 # Copy and configure environment
 cp .env.example .env
-# Edit .env with your TMDB_API_KEY, DB URLs, AXON_URL, JWT_SECRET, etc.
+# Edit .env with your TMDB_API_KEY, DB URLs, AXON_URL, JWT_SECRET, etc., then load it:
+# the programs read the environment, not the file
+set -a; . ./.env; set +a
 
 # Run the API server (default :8080)
 go run ./cmd/api
@@ -29,15 +31,14 @@ go run ./cmd/ingestion --mode=delta --country=US
 go run ./cmd/ingestion --mode=full --country=US
 ```
 
-Required env vars are documented in `backend/.env.example`. Secrets policy is in [SECURITY.md](SECURITY.md).
+All settings are in `backend/.env.example`, the required ones first. Secrets policy is in [SECURITY.md](SECURITY.md).
 
 ### Database tests
 
-The store and graph tests are skipped unless they get a database. **Use a disposable one: the graph tests delete everything in it.**
+Tests that need a database or the cache are skipped unless they get one. **Use disposable ones: the tests leave data in them.**
 
 ```bash
-TEST_DATABASE_URL=postgres://… go test ./internal/store/
-TEST_NEO4J_URI=bolt://… TEST_NEO4J_PASSWORD=… go test ./internal/graph/
+TEST_DATABASE_URL=postgres://… TEST_REDIS_URL=redis://… go test -race ./...
 ```
 
 ### Mobile
@@ -67,7 +68,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres, Neo4j and Valkey |
+| `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
 | `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on an Intel Mac of GitHub that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
@@ -198,41 +199,36 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Mode | Command | When |
 |---|---|---|
 | Delta | `go run ./cmd/ingestion --mode=delta --country=<ISO>` | Daily CronJob — syncs recent TMDB changes, without the texts |
-| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. Loads the titles, without the texts. A run that was cut off goes on where it stopped if it began less than 6 days ago with the same settings, `--restart` loads everything again (only by hand: a job that repeats itself would start from zero each time). Stops with an error when more than half of 500 titles in a row fail |
+| Full | `go run ./cmd/ingestion --mode=full --country=<ISO>` | First-time setup and weekly; takes hours. Loads the titles, without the texts. A run that was cut off goes on where it stopped if it began less than 6 days ago with the same settings, `--restart` loads everything again (only by hand: a job that repeats itself would start from zero each time). Stops with an error when more than half of 500 titles in a row fail. Ends with new statistics for the database, also for `--media-type=movie` alone |
 | Enrichment | `--mode=enrich-only` | Nightly CronJob — themes, moods and texts via Axon. The only mode that calls the model: one call at a time, and it waits while somebody uses the chat or the search. A title without a result is tried again after three days, alone. Stops with an error after five failed calls in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Daily, after 08:00 UTC, when YouTube gives a new quota. Reels shows only films with such a trailer. One day is enough for 25 to 100 films, the most popular first |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
-| Copy of the user data | `--mode=copy-users` | Daily 01:00 UTC. Copies ratings, watchlists, dismissals and scoring profiles from Neo4j to Postgres. A successful run deletes the copies older than 14 days. See [Neo4j was lost](#neo4j-was-lost) when it fails |
-| Restore of the user data | `--mode=restore-users --copy=<time>` | By hand. Without `--copy` it lists the copies |
 
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
 
-A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer, or user data is gone and somebody has to look.
+A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer.
 
-### Neo4j was lost
+### An empty database
 
-`--mode=copy-users` ends with an error when the graph has less than half of the records of an earlier copy, and names that copy. It then deletes no copies, so there is time to look.
+The programs create the tables themselves. Run `--mode=full` to load the films, then `--mode=enrich-only` for the texts. What people did can only come from a backup of PostgreSQL.
 
-1. Start Neo4j with an empty volume. The API and the ingestion create the schema themselves.
-2. `ingestion --mode=restore-users --copy=<time>` with the copy from the error. Titles that are missing are loaded from TMDB first, one after the other, about one to two seconds each. If it ends with an error, or if people used the app meanwhile, run it again.
-3. Run `--mode=full` to load the rest of the films, then `--mode=enrich-only` for the texts.
+### After a restore
 
-The restore keeps whatever is newer than the copy. Things that somebody removed after the copy was taken come back.
+A dump does not hold the statistics of the database. Renew them before people come back, or Home and a search with several filters can take far too long (measured for the search: more than 20 seconds without, 47 ms with them):
 
-If the records went down for a good reason, delete the earlier copies: `DELETE FROM user_copies WHERE taken_at < '<time>'`.
-
-People delete their account in the app. That also deletes their records in all copies.
-
-## GitHub issue bootstrap
-
-> Source: previously the "GitHub Issues" section of `README.md` (merged here on 2026-05-21).
-
-```bash
-chmod +x create-github-issues.sh
-./create-github-issues.sh
+```sql
+VACUUM (ANALYZE);
 ```
 
-Creates 48 issues across 9 phases with appropriate labels on `dynolabs-io/cinova`. The script is idempotent at the level of "issue with same title already exists" — re-run safely.
+### From a version with Neo4j
+
+Nothing is moved: a new version starts with empty catalogue tables and loads the films. Its first start drops the nightly copies of the ratings and watchlists, because deleting an account no longer reaches them. Accounts, sign-ins, conversations and devices stay.
+
+Whoever wants the old ratings and watchlists reads them before the new version starts on this database: the last version with Neo4j (commit `f96f4a2`) writes them to `user_copies` and `user_copy_records` with `--mode=copy-users`. After that start, only the volume of Neo4j still has them.
+
+From that start on, an old version that still runs beside the new one can delete no account: stop it. Delete the Temporal schedule `cinova-users-copy-daily`.
+
+## GitHub labels
 
 Existing label taxonomy:
 

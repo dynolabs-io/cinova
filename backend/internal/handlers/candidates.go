@@ -10,7 +10,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 )
 
-// CandidatesHandler exposes Neo4j candidate lookup to internal callers (e.g. Langflow).
+// CandidatesHandler exposes the candidate lookup to internal callers (e.g. Langflow).
 // This endpoint is NOT exposed via the public ingress — it is internal-only.
 type CandidatesHandler struct {
 	svc *chat.Service
@@ -27,7 +27,7 @@ type candidatesRequest struct {
 	Country string           `json:"country"`
 }
 
-// candidatesIntent mirrors the intent fields that drive Neo4j filtering.
+// candidatesIntent mirrors the intent fields that filter the candidates.
 type candidatesIntent struct {
 	Genres     []string `json:"genres"`
 	Themes     []string `json:"themes"`

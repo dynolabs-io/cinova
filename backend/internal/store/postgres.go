@@ -28,6 +28,8 @@ func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 	cfg.MaxConns = 20
 	cfg.MinConns = 2
 	cfg.MaxConnLifetime = 30 * time.Minute
+	// PostgreSQL would compile a query that looks expensive, which can take longer than to run it
+	cfg.ConnConfig.RuntimeParams["jit"] = "off"
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -59,8 +61,32 @@ func (s *PostgresStore) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
-// migrate applies idempotent DDL for the Cinova schema. Everything runs in one
-// transaction, and the lock makes processes that start together take turns.
+// newIndex creates an index if it is not there. CREATE INDEX IF NOT EXISTS locks the table in both
+// cases: each start would wait for whoever writes to it, and all others would wait for the start.
+func newIndex(name, columns string) string {
+	return fmt.Sprintf(`
+DO $$ BEGIN
+    IF to_regclass('%[1]s') IS NULL THEN
+        CREATE INDEX %[1]s ON %[2]s;
+    END IF;
+END $$;`, name, columns)
+}
+
+// newColumn adds a text column if it is not there, for the same reason, and then fills it.
+func newColumn(table, column, fill string) string {
+	return fmt.Sprintf(`
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = '%[1]s'::regclass AND attname = '%[2]s') THEN
+        ALTER TABLE %[1]s ADD COLUMN %[2]s TEXT;
+        %[3]s
+    END IF;
+END $$;`, table, column, fill)
+}
+
+// migrate applies idempotent DDL for the Cinova schema. It locks no table when nothing has to
+// change, because other processes use them. If something has to change, it is in two transactions:
+// tables that people use must not stay locked while the second one waits for a job that writes
+// titles. The lock at the start of both makes processes that start together take turns.
 func (s *PostgresStore) migrate(ctx context.Context) error {
 	ddl := `
 SELECT pg_advisory_xact_lock(811023740);
@@ -93,14 +119,6 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
     revoked_at TIMESTAMPTZ
 );
 
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_token_hash ON refresh_tokens(token_hash);
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id    ON refresh_tokens(user_id);
--- The token that was used to get this one
-ALTER TABLE refresh_tokens ADD COLUMN IF NOT EXISTS replaces TEXT;
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_replaces   ON refresh_tokens(replaces);
-CREATE INDEX IF NOT EXISTS idx_anon_sessions_user_id     ON anonymous_sessions(user_id);
-CREATE INDEX IF NOT EXISTS idx_anon_sessions_device_id   ON anonymous_sessions(device_id);
-
 CREATE TABLE IF NOT EXISTS chat_messages (
     id         BIGSERIAL    PRIMARY KEY,
     user_id    TEXT,
@@ -109,17 +127,34 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     content    TEXT         NOT NULL,
     created_at TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
-
-CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages (session_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_chat_messages_user    ON chat_messages (user_id,    created_at);
-
--- Conversations: rows written before conv_id existed form one conversation per owner.
--- Signed-in users have an empty session_id, so those rows fall back to the user ID.
-ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conv_id TEXT;
-UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '') WHERE conv_id IS NULL;
-CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conv_id, created_at);
-` + pushSchema + userCopySchema
-	_, err := s.pool.Exec(ctx, ddl)
+` + pushTables +
+		// The token that was used to get this one
+		newColumn("refresh_tokens", "replaces", "") +
+		newIndex("idx_refresh_tokens_token_hash", "refresh_tokens (token_hash)") +
+		newIndex("idx_refresh_tokens_user_id", "refresh_tokens (user_id)") +
+		newIndex("idx_refresh_tokens_replaces", "refresh_tokens (replaces)") +
+		newIndex("idx_anon_sessions_user_id", "anonymous_sessions (user_id)") +
+		newIndex("idx_anon_sessions_device_id", "anonymous_sessions (device_id)") +
+		// Conversations: rows written before conv_id existed form one conversation per owner.
+		// Signed-in users have an empty session_id, so those rows fall back to the user ID.
+		newColumn("chat_messages", "conv_id",
+			`UPDATE chat_messages SET conv_id = COALESCE(NULLIF(session_id, ''), user_id, '');`) +
+		newIndex("idx_chat_messages_session", "chat_messages (session_id, created_at)") +
+		newIndex("idx_chat_messages_user", "chat_messages (user_id, created_at)") +
+		newIndex("idx_chat_messages_conv", "chat_messages (conv_id, created_at)") +
+		newIndex("idx_push_devices_owner", "push_devices (owner_id)") +
+		newIndex("idx_push_alerts_token", "push_alerts (token, kind, created_at)") +
+		newIndex("idx_push_alerts_pending", "push_alerts (created_at) WHERE sent_at IS NULL")
+	if _, err := s.pool.Exec(ctx, ddl); err != nil {
+		return err
+	}
+	// The version with Neo4j copied ratings and watchlists every night. Deleting an account no longer
+	// reaches the copies, so they go. They go first: that version, which may still run beside this
+	// one, deletes from the copies before it deletes from users
+	_, err := s.pool.Exec(ctx, `
+SELECT pg_advisory_xact_lock(811023740);
+DROP TABLE IF EXISTS user_copies, user_copy_records;
+`+CatalogSchema)
 	return err
 }
 
@@ -133,20 +168,22 @@ func chatOwnerFilter(owner models.ChatOwner) (cond string, arg string) {
 	return "user_id IS NULL AND session_id = $1", owner.SessionID
 }
 
-// SaveChatMessage persists a single chat turn. Returns the new row ID. An answer that comes
-// after the user deleted the account is not saved, and has ID 0.
+// SaveChatMessage persists a single chat turn. Returns the new row ID. An answer takes a while:
+// if the session was merged meanwhile, it belongs to the account, as the rest of the
+// conversation does. If the account was deleted, it is not saved, and has ID 0.
 func (s *PostgresStore) SaveChatMessage(ctx context.Context, owner models.ChatOwner, convID, role, content string) (int64, error) {
-	var uid *string
+	who, ownerID := `SELECT CASE WHEN merged_at IS NOT NULL THEN user_id END AS account
+		FROM anonymous_sessions WHERE uuid = $1 FOR SHARE`, owner.SessionID
 	if owner.UserID != "" {
-		uid = &owner.UserID
+		who, ownerID = `SELECT id AS account FROM users WHERE id = $1 FOR KEY SHARE`, owner.UserID
 	}
 	var id int64
 	err := s.pool.QueryRow(ctx,
-		`INSERT INTO chat_messages (user_id, session_id, conv_id, role, content)
-		 SELECT $1::text, $2::text, $3::text, $4::text, $5::text
-		 WHERE $1::text IS NULL OR EXISTS (SELECT 1 FROM users WHERE id = $1 FOR KEY SHARE)
+		`WITH owner AS (`+who+`)
+		 INSERT INTO chat_messages (user_id, session_id, conv_id, role, content)
+		 SELECT account, $2::text, $3::text, $4::text, $5::text FROM owner
 		 RETURNING id`,
-		uid, owner.SessionID, convID, role, content,
+		ownerID, owner.SessionID, convID, role, content,
 	).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
@@ -287,24 +324,47 @@ func (s *PostgresStore) CreateAnonymousSession(ctx context.Context, uuid, device
 }
 
 // MergeAnonymousSessions marks anonymous sessions as merged into the given user
-// account and moves their chat messages and devices there. The caller is responsible
-// for also merging Neo4j graph edges (see graph.MergeSessionsToUser).
+// account and moves what belongs to them there: chat messages, devices, ratings, watchlist and
+// dismissals. If a title has several ratings, one of the account included, the latest wins. The
+// same goes for saves and dismissals.
 func (s *PostgresStore) MergeAnonymousSessions(ctx context.Context, sessionUUIDs []string, userID string) error {
-	_, err := s.pool.Exec(ctx, `
-		WITH merged AS (
-		    UPDATE anonymous_sessions
-		    SET merged_at = now(), user_id = $1
-		    WHERE uuid = ANY($2) AND merged_at IS NULL
-		), devices AS (
-		    UPDATE push_devices
-		    SET owner_id = $1, owner_type = 'User'
-		    WHERE owner_id = ANY($2) AND owner_type = 'Session'
-		)
-		UPDATE chat_messages
-		SET user_id = $1
-		WHERE session_id = ANY($2) AND user_id IS NULL
-	`, userID, sessionUUIDs)
-	return err
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Merges into one account take turns, also with its deletion. Actions of the account go on
+		account, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID)
+		if err != nil {
+			return err
+		}
+		if account.RowsAffected() == 0 {
+			return errors.New("the account does not exist")
+		}
+		for _, stmt := range []string{
+			// This waits for actions of the sessions that are being stored. The statements after it
+			// see them, and later actions find the session closed
+			`UPDATE anonymous_sessions SET merged_at = now(), user_id = $1
+			 WHERE uuid = ANY($2) AND merged_at IS NULL`,
+			// The tables in the order of migrate, as in DeleteUser
+			`UPDATE chat_messages SET user_id = $1
+			 WHERE session_id = ANY($2) AND user_id IS NULL`,
+			`UPDATE push_devices SET owner_id = $1, owner_type = 'User'
+			 WHERE owner_id = ANY($2) AND owner_type = 'Session'`,
+			`WITH moved AS (DELETE FROM user_titles WHERE owner_id = ANY($2) RETURNING *)
+			 INSERT INTO user_titles (owner_id, kind, media_type, tmdb_id, score, acted_at)
+			 SELECT DISTINCT ON (kind, media_type, tmdb_id) $1::text, kind, media_type, tmdb_id, score, acted_at
+			 FROM moved ORDER BY kind, media_type, tmdb_id, acted_at DESC
+			 ON CONFLICT (owner_id, kind, media_type, tmdb_id) DO UPDATE
+			 SET score = excluded.score, acted_at = excluded.acted_at
+			 WHERE user_titles.acted_at < excluded.acted_at`,
+		} {
+			if _, err := tx.Exec(ctx, stmt, userID, sessionUUIDs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("merge sessions: %w", err)
+	}
+	return nil
 }
 
 // ResumeSession returns the latest session of a client that belongs to no account. If
@@ -362,32 +422,31 @@ func (s *PostgresStore) UserExists(ctx context.Context, id string) (found bool, 
 	return found, err
 }
 
-// UserSessions returns all anonymous sessions of an account, also the merged ones.
-func (s *PostgresStore) UserSessions(ctx context.Context, userID string) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT uuid FROM anonymous_sessions WHERE user_id = $1`, userID)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
-}
-
-// DeleteUser deletes an account with everything that belongs to it, also in the copies of the
-// user data. sessions are its anonymous sessions.
-func (s *PostgresStore) DeleteUser(ctx context.Context, userID string, sessions []string) error {
-	owners := append([]string{userID}, sessions...)
+// DeleteUser deletes an account with everything that belongs to it.
+func (s *PostgresStore) DeleteUser(ctx context.Context, userID string) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Whoever saves something for this user now waits, and then finds no account
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+			return err
+		}
+		// From here on no other session can be claimed for the account
+		rows, err := tx.Query(ctx, `SELECT uuid FROM anonymous_sessions WHERE user_id = $1`, userID)
+		if err != nil {
+			return err
+		}
+		sessions, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		owners := append(sessions, userID)
 		for _, stmt := range []string{
-			// Whoever saves something for this user now waits, and then finds no account
-			`SELECT 1 FROM users WHERE id = ANY($1) FOR UPDATE`,
 			// The tables in the order of migrate, which can run at the same time
 			`DELETE FROM refresh_tokens WHERE user_id = ANY($1) OR session_id = ANY($1)`,
-			`DELETE FROM anonymous_sessions WHERE uuid = ANY($1) OR user_id = ANY($1)`,
+			// This waits for actions of the sessions that are being stored, so it comes before user_titles
+			`DELETE FROM anonymous_sessions WHERE uuid = ANY($1)`,
 			`DELETE FROM chat_messages WHERE user_id = ANY($1) OR session_id = ANY($1)`,
 			`DELETE FROM push_devices WHERE owner_id = ANY($1)`,
-			// Without the new number, the next copy would look as if data was lost
-			`WITH deleted AS (DELETE FROM user_copy_records WHERE owner_id = ANY($1) RETURNING taken_at)
-			 UPDATE user_copies c SET records = c.records - d.n
-			 FROM (SELECT taken_at, count(*) AS n FROM deleted GROUP BY taken_at) d WHERE c.taken_at = d.taken_at`,
+			`DELETE FROM user_titles WHERE owner_id = ANY($1)`,
 			`DELETE FROM users WHERE id = ANY($1)`,
 		} {
 			if _, err := tx.Exec(ctx, stmt, owners); err != nil {

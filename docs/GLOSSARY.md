@@ -31,7 +31,7 @@
   | Blockbuster | Higher vote-count + recency weight |
   | AwardSeason | Award + critic-score weight |
 
-- **Influence Graph** — the Neo4j graph of `(:Person)-[:INFLUENCED]->(:Person)` and `(:Movie/:TV)-[:HAS_PERSON]->(:Person)` relationships sourced from Wikidata.
+- **Influence Graph** — who influenced which director, by name, sourced from Wikidata (table `influences`).
 - **Discover Reels** — the vertical-swipe trailer feed surface in the mobile app (mobile route `(tabs)/discover`). Each "reel" is one vertical YouTube trailer.
 - **Vertical trailer** — a portrait-orientation YouTube clip ingested via the `--mode=vertical-trailers` job. Stored as `youtube_key_vertical` on the movie/TV row.
 - **Watchlist** — the user's collection of `saved` + `rated` + `dismissed` interactions, queryable via `/api/v1/me/watchlist`.

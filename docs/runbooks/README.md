@@ -10,7 +10,7 @@
 ## When to add a runbook
 
 - A failure mode you've now seen ≥ 2 times.
-- A known-tricky recovery path (e.g., "Neo4j refuses to start after OOMKill — wipe-and-restore-from-backup procedure").
+- A known-tricky recovery path (e.g., "PostgreSQL does not start on a full volume — free space, then restore").
 - A coordinated procedure across multiple repos (e.g., "rotate JWT_SECRET — invalidates all clients; coordinated comms required").
 
 ## Template

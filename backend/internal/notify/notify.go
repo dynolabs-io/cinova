@@ -64,8 +64,8 @@ type Store interface {
 
 // Graph is the part of the movie graph that the runner needs.
 type Graph interface {
-	GetSavedMovies(ctx context.Context, ownerType string, ownerIDs []string) (map[string][]models.SavedMovie, error)
-	GetRecommendations(ctx context.Context, ownerID, ownerType, country string, limit int) ([]models.Movie, error)
+	GetSavedMovies(ctx context.Context, ownerIDs []string) (map[string][]models.SavedMovie, error)
+	GetRecommendations(ctx context.Context, ownerID, country string, limit int) ([]models.Movie, error)
 	UpsertProvider(ctx context.Context, tmdbID int, mediaType string, providers []models.Provider, country string) error
 }
 
@@ -115,7 +115,11 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err := r.Store.PrunePushAlerts(ctx, r.now().Add(-keepAlertsFor), r.now().Add(-retryFor)); err != nil {
 		errs = append(errs, fmt.Errorf("prune alerts: %w", err))
 	}
-	saved, err := r.savedMovies(ctx, devices)
+	owners := make([]string, len(devices))
+	for i, d := range devices {
+		owners[i] = d.OwnerID
+	}
+	saved, err := r.Graph.GetSavedMovies(ctx, owners)
 	if err != nil {
 		errs = append(errs, err)
 	} else {
@@ -132,25 +136,6 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-// savedMovies returns the watchlists of all device owners, by owner ID.
-func (r *Runner) savedMovies(ctx context.Context, devices []models.PushDevice) (map[string][]models.SavedMovie, error) {
-	owners := map[string][]string{}
-	for _, d := range devices {
-		if !slices.Contains(owners[d.OwnerType], d.OwnerID) {
-			owners[d.OwnerType] = append(owners[d.OwnerType], d.OwnerID)
-		}
-	}
-	saved := map[string][]models.SavedMovie{}
-	for ownerType, ids := range owners {
-		part, err := r.Graph.GetSavedMovies(ctx, ownerType, ids)
-		if err != nil {
-			return nil, fmt.Errorf("watchlists of %s owners: %w", ownerType, err)
-		}
-		maps.Copy(saved, part)
-	}
-	return saved, nil
 }
 
 // watcher is a device whose owner has a movie on the watchlist.
@@ -315,7 +300,7 @@ func (r *Runner) recommendTo(ctx context.Context, d models.PushDevice, saved []m
 	if r.now().Sub(last) < recommendEvery {
 		return nil
 	}
-	movies, err := r.Graph.GetRecommendations(ctx, d.OwnerID, d.OwnerType, d.Country, recommendationPool)
+	movies, err := r.Graph.GetRecommendations(ctx, d.OwnerID, d.Country, recommendationPool)
 	if err != nil {
 		return err
 	}

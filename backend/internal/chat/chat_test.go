@@ -3,13 +3,16 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dynolabs-io/cinova/backend/internal/config"
+	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
@@ -77,5 +80,38 @@ func TestSchemasAreJSON(t *testing.T) {
 	}
 	if out, err := s.writeRecommendations(context.Background(), nil, "a heist film", nil, []models.MovieSummary{}, "US", nil, false); err != nil || out.Reply != "Hi" {
 		t.Errorf("%v, %v", out, err)
+	}
+}
+
+type fakeTitles struct {
+	titleSource
+	err   error
+	asked string
+	limit time.Duration
+}
+
+func (f *fakeTitles) GetUserChatContext(ctx context.Context, ownerID string) (*graph.UserChatContext, error) {
+	f.asked = ownerID
+	if deadline, ok := ctx.Deadline(); ok {
+		f.limit = time.Until(deadline)
+	}
+	return &graph.UserChatContext{SavedTitles: []string{"Heat"}}, f.err
+}
+
+func TestTheChatDoesNotDependOnTheTasteOfThePerson(t *testing.T) {
+	repo := &fakeTitles{}
+	s := &Service{repo: repo}
+	if got := s.userContext(context.Background(), "", "phone"); got == nil || got.SavedTitles[0] != "Heat" || repo.asked != "phone" {
+		t.Errorf("session: %+v of %q", got, repo.asked)
+	}
+	if s.userContext(context.Background(), "ann", "phone"); repo.asked != "ann" {
+		t.Errorf("account: asked for %q", repo.asked)
+	}
+	if repo.limit <= 0 || repo.limit > 5*time.Second {
+		t.Errorf("the person waits up to %v for it", repo.limit)
+	}
+	repo.err = errors.New("the database is away")
+	if got := s.userContext(context.Background(), "ann", ""); got != nil {
+		t.Errorf("after an error: %+v", got)
 	}
 }

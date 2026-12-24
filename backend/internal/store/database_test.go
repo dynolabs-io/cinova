@@ -2,14 +2,20 @@ package store
 
 import (
 	"context"
+	"errors"
+	"net/url"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/owner"
 )
 
 // testStore connects to the database in TEST_DATABASE_URL, which must be empty or
@@ -68,13 +74,90 @@ func TestMigrationCanRunAgain(t *testing.T) {
 	must(t, s.migrate(ctx))
 }
 
+// The tables of earlier versions: messages without conversations, and the nightly copies of the
+// ratings and watchlists.
+const oldTables = `
+CREATE TABLE users (
+    id            TEXT PRIMARY KEY,
+    email         TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    display_name  TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE anonymous_sessions (
+    uuid       TEXT PRIMARY KEY,
+    device_id  TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    merged_at  TIMESTAMPTZ,
+    user_id    TEXT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE chat_messages (
+    id         BIGSERIAL   PRIMARY KEY,
+    user_id    TEXT,
+    session_id TEXT        NOT NULL,
+    role       TEXT        NOT NULL,
+    content    TEXT        NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE user_copies (taken_at TIMESTAMPTZ PRIMARY KEY, records INTEGER NOT NULL);
+CREATE TABLE user_copy_records (
+    taken_at TIMESTAMPTZ NOT NULL REFERENCES user_copies(taken_at) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL,
+    tmdb_id  BIGINT NOT NULL,
+    PRIMARY KEY (taken_at, owner_id, tmdb_id)
+);
+INSERT INTO users (id, email, password_hash) VALUES ('ann', 'ann@example.com', 'hash');
+INSERT INTO anonymous_sessions (uuid) VALUES ('phone');
+INSERT INTO chat_messages (user_id, session_id, role, content) VALUES
+    ('ann', '', 'user', 'Hello'), (NULL, 'phone', 'user', 'Hello');
+INSERT INTO user_copies VALUES (now(), 1);
+INSERT INTO user_copy_records SELECT taken_at, 'ann', 949 FROM user_copies;`
+
+func TestTheStartOnAnOldDatabase(t *testing.T) {
+	address := os.Getenv("TEST_DATABASE_URL")
+	if address == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, address)
+	must(t, err)
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+	// The other tests use the public schema at the same time
+	schema := "store_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	_, err = conn.Exec(ctx, `CREATE SCHEMA `+schema+`; SET search_path TO `+schema+`;`+oldTables)
+	must(t, err)
+	t.Cleanup(func() {
+		_, err := conn.Exec(ctx, `DROP SCHEMA `+schema+` CASCADE`)
+		must(t, err)
+	})
+
+	u, err := url.Parse(address)
+	must(t, err)
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	s, err := NewPostgresStore(ctx, u.String())
+	must(t, err)
+	t.Cleanup(s.Close)
+
+	var got string
+	must(t, s.pool.QueryRow(ctx, `
+		SELECT concat_ws(', ', to_regclass('user_copies'), to_regclass('user_copy_records'),
+			(SELECT string_agg(id, ' ') FROM users), (SELECT string_agg(uuid, ' ') FROM anonymous_sessions),
+			(SELECT string_agg(conv_id, ' ' ORDER BY id) FROM chat_messages))`).Scan(&got))
+	if want := "ann, phone, ann phone"; got != want {
+		t.Errorf("accounts, sessions and conversations: %q, want %q and no copies", got, want)
+	}
+}
+
 func TestPushDevices(t *testing.T) {
 	s, ctx := testStore(t)
-	d := device(uuid.NewString())
+	d := device(newUser(t, s, ctx))
 	must(t, s.SavePushDevice(ctx, d))
 
 	// The same phone, now with another account and region
-	d.OwnerID, d.Country, d.Recommendations = uuid.NewString(), "GB", false
+	d.OwnerID, d.Country, d.Recommendations = newUser(t, s, ctx), "GB", false
 	must(t, s.SavePushDevice(ctx, d))
 	if got := findDevice(t, s, ctx, d.Token); got == nil || *got != d {
 		t.Fatalf("got %+v, want %+v", got, d)
@@ -92,7 +175,7 @@ func TestPushDevices(t *testing.T) {
 
 func TestStreamingChecksAndAlerts(t *testing.T) {
 	s, ctx := testStore(t)
-	d := device(uuid.NewString())
+	d := device(newUser(t, s, ctx))
 	must(t, s.SavePushDevice(ctx, d))
 	movieID := time.Now().UnixNano()
 	hourAgo := time.Now().Add(-time.Hour)
@@ -159,7 +242,7 @@ func TestStreamingChecksAndAlerts(t *testing.T) {
 
 	// Someone else signs in on this phone, before we learn that an alert was not delivered
 	must(t, s.MarkPushAlertsSent(ctx, []int64{queue[0].ID}, "ticket 2"))
-	d.OwnerID = uuid.NewString()
+	d.OwnerID = newUser(t, s, ctx)
 	must(t, s.SavePushDevice(ctx, d))
 	must(t, s.RequeuePushAlerts(ctx, []string{"ticket 2"}))
 	if q := pending(); len(q) != 0 {
@@ -287,8 +370,17 @@ func TestMergeMovesChatAndDevices(t *testing.T) {
 		t.Fatalf("still unmerged: %v", claimed)
 	}
 
+	alert := models.PushAlert{Token: d.Token, OwnerID: user, Kind: models.AlertRecommendation, TMDBID: 7, Title: "Ronin"}
+	must(t, s.AddPushAlert(ctx, alert))
+	// The app sent this before it knew of the account
+	if err := s.SavePushDevice(ctx, d); !errors.Is(err, owner.ErrGone) {
+		t.Fatalf("a merged session registers a device: %v", err)
+	}
 	if got := findDevice(t, s, ctx, d.Token); got == nil || got.OwnerID != user || got.OwnerType != "User" {
 		t.Fatalf("device = %+v", got)
+	}
+	if ids, _, err := s.PastRecommendations(ctx, d.Token); err != nil || len(ids) != 1 {
+		t.Fatalf("alerts of the account: %v, %v", ids, err)
 	}
 	chats, err := s.ListChatSessions(ctx, models.ChatOwner{UserID: user}, 10)
 	must(t, err)
@@ -318,54 +410,86 @@ func TestChatHistoryKeepsTheLatestMessages(t *testing.T) {
 	}
 }
 
+func TestAnAnswerFollowsItsConversation(t *testing.T) {
+	s, ctx := testStore(t)
+	p := newPerson(t, s, ctx, 0)
+	asGuest, asAccount := models.ChatOwner{SessionID: p.session}, models.ChatOwner{UserID: p.account}
+	say := func(text string) error {
+		_, err := s.SaveChatMessage(ctx, asGuest, "c", "assistant", text)
+		return err
+	}
+	check := func(when string, owner models.ChatOwner, want ...string) {
+		t.Helper()
+		msgs, err := s.GetChatHistory(ctx, owner, "c", 10)
+		must(t, err)
+		got := []string(nil)
+		for _, m := range msgs {
+			got = append(got, m.Content)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+	must(t, say("before"))
+	check("claimed, not merged", asGuest, "before")
+	check("claimed, not merged", asAccount)
+
+	holder, release := hold(t, s, ctx, `SELECT 1 FROM chat_messages WHERE session_id = $1 FOR UPDATE`, p.session)
+	merge := start(func() error { return s.MergeAnonymousSessions(ctx, []string{p.session}, p.account) })
+	middle := waitFor(t, s, ctx, holder, 1)[0]
+	answer := start(func() error { return say("during") })
+	waitFor(t, s, ctx, middle, 1)
+	release()
+	must(t, <-merge)
+	must(t, <-answer)
+	must(t, say("after"))
+	check("merged", asGuest)
+	check("merged", asAccount, "before", "during", "after")
+
+	must(t, s.DeleteUser(ctx, p.account))
+	if id, err := s.SaveChatMessage(ctx, asGuest, "c", "assistant", "late"); id != 0 || err != nil {
+		t.Errorf("after the deletion: ID %d, %v", id, err)
+	}
+}
+
 func TestDeleteUser(t *testing.T) {
 	s, ctx := testStore(t)
-	rows := func(owner, session string) (n int) {
+	rows := func(user, session string) (n int) {
 		must(t, s.pool.QueryRow(ctx, `
 			SELECT (SELECT count(*) FROM users WHERE id = $1)
 			     + (SELECT count(*) FROM anonymous_sessions WHERE uuid = $2)
 			     + (SELECT count(*) FROM refresh_tokens WHERE user_id = $1)
 			     + (SELECT count(*) FROM chat_messages WHERE user_id = $1 OR session_id = $2)
 			     + (SELECT count(*) FROM push_devices WHERE owner_id = $1)
-			     + (SELECT count(*) FROM user_copy_records WHERE owner_id IN ($1, $2))
-		`, owner, session).Scan(&n))
+			     + (SELECT count(*) FROM scoring_profiles WHERE user_id = $1)
+		`, user, session).Scan(&n))
 		return n
 	}
 	type person struct{ user, session string }
 	people := []person{}
-	records := []models.UserRecord{}
 	for range 2 {
 		p := person{newUser(t, s, ctx), uuid.NewString()}
 		people = append(people, p)
-		device := uuid.NewString()
-		must(t, s.CreateAnonymousSession(ctx, p.session, device))
-		must(t, s.ClaimSessions(ctx, device, p.user))
+		must(t, s.CreateAnonymousSession(ctx, p.session, ""))
+		must(t, s.ClaimSessions(ctx, p.session, p.user))
 		must(t, s.StoreRefreshToken(ctx, uuid.NewString(), p.user, "", uuid.NewString(), false, time.Now().Add(time.Hour), ""))
 		for _, owner := range []models.ChatOwner{{UserID: p.user}, {SessionID: p.session}} {
 			_, err := s.SaveChatMessage(ctx, owner, uuid.NewString(), "user", "Hello")
 			must(t, err)
 		}
-		must(t, s.SavePushDevice(ctx, models.PushDevice{Token: uuid.NewString(), OwnerID: p.user, OwnerType: "User", Platform: "ios", Country: "US"}))
-		records = append(records,
-			models.UserRecord{OwnerType: "User", OwnerID: p.user, Kind: "PROFILE", Props: map[string]any{}},
-			models.UserRecord{OwnerType: "Session", OwnerID: p.session, Kind: "PROFILE", Props: map[string]any{}})
+		must(t, s.SavePushDevice(ctx, device(p.user)))
+		must(t, graph.NewRepository(s.pool).UpsertScoringProfile(ctx, p.user, models.ScoringProfile{Preset: "cinephile"}))
 	}
-	takenAt := time.Now().UTC().Truncate(time.Second)
-	_, err := s.SaveUserCopy(ctx, takenAt, each(records, nil))
-	must(t, err)
-	t.Cleanup(func() { must(t, s.DeleteUserCopies(ctx, time.Now().Add(time.Hour))) })
 
 	for range 2 { // it can be repeated
-		must(t, s.DeleteUser(ctx, people[0].user, []string{people[0].session}))
-	}
-	copies, err := s.ListUserCopies(ctx)
-	must(t, err)
-	if len(copies) != 1 || copies[0].Records != 2 {
-		t.Errorf("the copy counts %v, want 2 records", copies)
+		must(t, s.DeleteUser(ctx, people[0].user))
 	}
 	// What was still on its way when the account went
 	if id, err := s.SaveChatMessage(ctx, models.ChatOwner{UserID: people[0].user}, uuid.NewString(), "assistant", "Late"); err != nil || id != 0 {
 		t.Errorf("late answer: ID %d, %v", id, err)
+	}
+	if err := s.SavePushDevice(ctx, device(people[0].user)); !errors.Is(err, owner.ErrGone) {
+		t.Errorf("a deleted account registers a device: %v", err)
 	}
 	if err := s.StoreRefreshToken(ctx, uuid.NewString(), people[0].user, "", uuid.NewString(), false, time.Now().Add(time.Hour), ""); err == nil {
 		t.Error("a deleted account got a new token")
@@ -373,7 +497,7 @@ func TestDeleteUser(t *testing.T) {
 	if n := rows(people[0].user, people[0].session); n != 0 {
 		t.Errorf("%d rows of the deleted account are left", n)
 	}
-	if n := rows(people[1].user, people[1].session); n != 8 {
-		t.Errorf("%d rows of the other account, want 8", n)
+	if n := rows(people[1].user, people[1].session); n != 7 {
+		t.Errorf("%d rows of the other account, want 7", n)
 	}
 }

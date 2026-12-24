@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/owner"
 )
 
 // writeJSON encodes v as JSON and writes it to w with the given status code.
@@ -25,4 +27,14 @@ func writeError(w http.ResponseWriter, errCode, message string, status int) {
 		Message: message,
 		Code:    status,
 	})
+}
+
+// ownerGone answers 401 if the account or the session behind a request is gone: the app then
+// renews its sign-in and repeats the request once.
+func ownerGone(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, owner.ErrGone) {
+		return false
+	}
+	writeError(w, "unauthorized", "this sign-in is no longer valid", http.StatusUnauthorized)
+	return true
 }

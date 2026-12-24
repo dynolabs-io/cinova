@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,6 +69,46 @@ func TestFullLoadGoesOn(t *testing.T) {
 	pos.began = time.Now().Add(-7 * 24 * time.Hour)
 	if got := run(false); len(got) != 6 {
 		t.Errorf("a week later: steps %v", got)
+	}
+}
+
+type fakeEnd struct {
+	influence, vacuum error
+	did               []string
+}
+
+func (f *fakeEnd) AddDirectorInfluence(context.Context, float64) error {
+	f.did = append(f.did, "influence")
+	return f.influence
+}
+
+func (f *fakeEnd) ForgetLoads(_ context.Context, loads []string) error {
+	f.did = append(f.did, "forget "+strings.Join(loads, ", "))
+	return nil
+}
+
+func (f *fakeEnd) Vacuum(context.Context) error {
+	f.did = append(f.did, "vacuum")
+	return f.vacuum
+}
+
+func TestTheEndOfAFullLoad(t *testing.T) {
+	bad := errors.New("away")
+	for name, tc := range map[string]struct {
+		load error
+		repo fakeEnd
+		want []string
+		err  error
+	}{
+		"all is well":          {nil, fakeEnd{}, []string{"influence", "forget movie, tv", "vacuum"}, nil},
+		"the load failed":      {bad, fakeEnd{}, []string{"influence", "vacuum"}, nil},
+		"the influence failed": {nil, fakeEnd{influence: bad}, []string{"influence", "vacuum"}, bad},
+		"no new statistics":    {nil, fakeEnd{vacuum: bad}, []string{"influence", "forget movie, tv", "vacuum"}, nil},
+	} {
+		err := endLoad(context.Background(), &tc.repo, []string{"movie", "tv"}, tc.load)
+		if err != tc.err || !reflect.DeepEqual(tc.repo.did, tc.want) {
+			t.Errorf("%s: %v, %q, want %v, %q", name, err, tc.repo.did, tc.err, tc.want)
+		}
 	}
 }
 

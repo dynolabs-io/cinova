@@ -242,13 +242,6 @@ func ensureSchedules(ctx context.Context, c client.Client) {
 			input:     IngestionInput{Mode: "notify"},
 			overlap:   enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		},
-		{
-			id:        "cinova-users-copy-daily",
-			cron:      "0 1 * * *",     // daily 01:00 UTC
-			taskQueue: notifyTaskQueue, // not behind a full ingestion
-			input:     IngestionInput{Mode: "copy-users"},
-			overlap:   enums.SCHEDULE_OVERLAP_POLICY_SKIP,
-		},
 	}
 
 	for _, s := range schedules {

@@ -1,13 +1,12 @@
 # Cinova
 
-AI-powered movie and TV discovery. Cinova surfaces what to watch next through a proprietary scoring system, natural-language search, and a knowledge graph that maps influences, themes, and moods across the entire film and television catalogue.
+AI-powered movie and TV discovery. Cinova surfaces what to watch next through a proprietary scoring system, natural-language search, and a catalogue that links influences, themes, and moods across films and television.
 
 | Layer | Tech |
 |---|---|
 | Backend | Go 1.23 modular monolith — API + ingestion |
 | Mobile | React Native 0.81 + Expo SDK 54 (expo-router) |
-| Graph | Neo4j Community Edition |
-| Relational | PostgreSQL 16 |
+| Database | PostgreSQL 16 |
 | Cache | Valkey |
 | AI gateway | Axon (Claude `claude-opus-4-6`) |
 | Deploy | K3s + Flux on `contabo-mkt` Sovereign; manifests in `openova-private` |
@@ -15,9 +14,10 @@ AI-powered movie and TV discovery. Cinova surfaces what to watch next through a 
 ## Quickstart
 
 ```bash
-# Backend (Go 1.23+, Neo4j, Postgres, Valkey required locally)
+# Backend (Go 1.23+, Postgres, Valkey required locally)
 cd backend
 cp .env.example .env             # fill TMDB_API_KEY, DB URLs, AXON_URL, JWT_SECRET
+set -a; . ./.env; set +a         # the programs read the environment, not the file
 go run ./cmd/api                 # API on :8080
 go run ./cmd/ingestion --mode=delta --country=US
 

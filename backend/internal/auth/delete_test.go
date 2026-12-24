@@ -2,11 +2,9 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -33,8 +31,7 @@ func TestDeleteAccount(t *testing.T) {
 	defer pg.Close()
 	redis, err := store.NewRedisStore(ctx, redisURL)
 	must(err)
-	graph := &fakeGraph{}
-	h := NewHandler(pg, redis, NewJWTService("test-secret-of-32-characters-long", 900, 3600), graph)
+	h := NewHandler(pg, redis, NewJWTService("test-secret-of-32-characters-long", 900, 3600))
 
 	user, session, device := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	_, err = pg.CreateUser(ctx, user, user+"@example.com", "hash", "Test")
@@ -54,19 +51,11 @@ func TestDeleteAccount(t *testing.T) {
 		h.ExtractSession(http.HandlerFunc(h.DeleteAccountHandler)).ServeHTTP(w, req)
 		return w.Code
 	}
-	if code := deleteWith(anonymous); code != http.StatusForbidden || graph.deleted != nil {
-		t.Errorf("without an account: status %d, deleted %v", code, graph.deleted)
+	if code := deleteWith(anonymous); code != http.StatusForbidden {
+		t.Errorf("without an account: status %d", code)
 	}
-	graph.err = errors.New("graph down")
-	if code := deleteWith(access); code != http.StatusInternalServerError {
-		t.Errorf("graph down: status %d", code)
-	}
-	graph.err = nil
 	if code := deleteWith(access); code != http.StatusOK {
 		t.Errorf("status %d", code)
-	}
-	if want := []string{user, session}; !reflect.DeepEqual(graph.deleted, want) {
-		t.Errorf("deleted %v in the graph, want %v", graph.deleted, want)
 	}
 	if found, err := pg.UserExists(ctx, user); err != nil || found {
 		t.Errorf("the account is still there: %v, %v", found, err)

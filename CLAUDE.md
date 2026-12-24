@@ -4,7 +4,7 @@
 
 ## What this is
 
-Cinova is a mobile-first AI-powered movie and TV discovery app. The repo contains a Go backend (modular monolith API + ingestion pipeline against TMDB and Wikidata), a React Native + Expo mobile client, and Flux-managed K8s manifests. Core surfaces are CinovaScore (Bayesian rating + graph prestige), natural-language search (Axon/Claude → Cypher), and a Neo4j influence graph.
+Cinova is a mobile-first AI-powered movie and TV discovery app. The repo contains a Go backend (modular monolith API + ingestion pipeline against TMDB and Wikidata), a React Native + Expo mobile client, and Flux-managed K8s manifests. Core surfaces are CinovaScore (Bayesian rating + graph prestige), natural-language search (Axon/Claude → a checked filter), and the influence graph of directors.
 
 ## What lives in this repo
 
@@ -16,14 +16,12 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The repo contain
 | Expo mobile app (Expo Router) | `mobile/app/` |
 | Mobile shared UI | `mobile/components/`, `mobile/hooks/` |
 | K8s manifests (Flux-managed) | `deploy/cinova/` |
-| Issue bootstrap script | `create-github-issues.sh` |
 
 ## Tech stack
 
 - Go 1.23 (backend)
 - React Native 0.81 + Expo SDK 54 + expo-router (mobile)
-- Neo4j Community Edition (graph)
-- PostgreSQL 16 (relational)
+- PostgreSQL 16 (all data)
 - Valkey (cache)
 - Axon (internal Claude API gateway)
 - Container registry: `ghcr.io/dynolabs-io/cinova`
@@ -33,7 +31,7 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The repo contain
 ## Development workflow
 
 ```bash
-# Backend (Go 1.23+, Neo4j, Postgres, Valkey required locally)
+# Backend (Go 1.23+, Postgres, Valkey required locally)
 cd backend
 cp .env.example .env  # fill TMDB_API_KEY, DB URLs, AXON_URL
 go run ./cmd/api                              # API server on :8080

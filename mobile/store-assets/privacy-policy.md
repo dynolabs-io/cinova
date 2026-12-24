@@ -1,6 +1,6 @@
 # Cinova Privacy Policy
 
-**Last updated: December 23, 2026**
+**Last updated: December 24, 2026**
 
 ## Data We Collect
 
@@ -14,8 +14,7 @@
 
 ## How Long We Keep Data
 
-- Your saves, ratings and messages stay on our servers until you delete your account or ask us to delete them. You delete your account in the app: Profile, Delete Account. This also removes them from our safety copies.
-- We make safety copies of saves and ratings and delete them after about 14 days.
+- Your saves, ratings and messages stay on our servers until you delete your account or ask us to delete them. You delete your account in the app: Profile, Delete Account.
 
 ## Data We Do NOT Collect
 

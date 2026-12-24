@@ -18,6 +18,7 @@ type fakeSessions struct {
 	claimed  []string
 	created  int
 	merged   []string
+	mergeErr error
 }
 
 func (f *fakeSessions) CreateAnonymousSession(_ context.Context, sessionUUID, device string) error {
@@ -44,30 +45,11 @@ func (f *fakeSessions) ClaimedSessions(context.Context, string) ([]string, error
 }
 
 func (f *fakeSessions) MergeAnonymousSessions(_ context.Context, sessionUUIDs []string, _ string) error {
+	if f.mergeErr != nil {
+		return f.mergeErr
+	}
 	f.merged = append(f.merged, sessionUUIDs...)
 	f.claimed = nil
-	return nil
-}
-
-type fakeGraph struct {
-	merged  []string
-	deleted []string
-	err     error
-}
-
-func (f *fakeGraph) MergeSessionsToUser(_ context.Context, sessionUUIDs []string, _ string) error {
-	if f.err != nil {
-		return f.err
-	}
-	f.merged = append(f.merged, sessionUUIDs...)
-	return nil
-}
-
-func (f *fakeGraph) DeleteOwners(_ context.Context, ids []string) error {
-	if f.err != nil {
-		return f.err
-	}
-	f.deleted = append(f.deleted, ids...)
 	return nil
 }
 
@@ -101,47 +83,41 @@ func TestPlaceholderDeviceIDsNeverShareASession(t *testing.T) {
 
 func TestMergeMovesEverySessionOfTheDevice(t *testing.T) {
 	pg := &fakeSessions{unmerged: map[string][]string{deviceID: {"s1", "s2"}}}
-	graph := &fakeGraph{}
-	if err := mergeAnonymousSessions(context.Background(), pg, graph, deviceID, userID); err != nil {
+	if err := mergeAnonymousSessions(context.Background(), pg, deviceID, userID); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"s1", "s2"}
-	if !reflect.DeepEqual(graph.merged, want) || !reflect.DeepEqual(pg.merged, want) {
-		t.Fatalf("graph merged %v, postgres merged %v, want %v", graph.merged, pg.merged, want)
+	if want := []string{"s1", "s2"}; !reflect.DeepEqual(pg.merged, want) {
+		t.Fatalf("merged %v, want %v", pg.merged, want)
 	}
 }
 
 func TestMergeRejectsPlaceholderClientID(t *testing.T) {
 	pg := &fakeSessions{unmerged: map[string][]string{"unknown": {"someone-elses-session"}}}
-	graph := &fakeGraph{}
-	if err := mergeAnonymousSessions(context.Background(), pg, graph, "unknown", userID); err == nil {
+	if err := mergeAnonymousSessions(context.Background(), pg, "unknown", userID); err == nil {
 		t.Fatal("want an error")
 	}
-	if len(graph.merged)+len(pg.merged) != 0 {
+	if len(pg.merged) != 0 {
 		t.Fatal("merged another client's session")
 	}
 }
 
 func TestFailedMergeIsRetried(t *testing.T) {
-	pg := &fakeSessions{unmerged: map[string][]string{deviceID: {"s1"}}}
-	if err := mergeAnonymousSessions(context.Background(), pg, &fakeGraph{err: errors.New("down")}, deviceID, userID); err == nil {
+	pg := &fakeSessions{unmerged: map[string][]string{deviceID: {"s1"}}, mergeErr: errors.New("down")}
+	if err := mergeAnonymousSessions(context.Background(), pg, deviceID, userID); err == nil {
 		t.Fatal("want an error")
-	}
-	if len(pg.merged) != 0 {
-		t.Fatal("session was marked as merged although its watchlist was not moved")
 	}
 	// The session belongs to the account now, so nobody else may continue it
 	if got, err := anonymousSessionFor(context.Background(), pg, deviceID); err != nil || got == "s1" {
 		t.Fatalf("anonymous session = %q, %v", got, err)
 	}
 
-	graph := &fakeGraph{}
+	pg.mergeErr = nil
 	for range 2 { // the second time there is nothing left to do
-		if err := mergeClaimedSessions(context.Background(), pg, graph, userID); err != nil {
+		if err := mergeClaimedSessions(context.Background(), pg, userID); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if want := []string{"s1"}; !reflect.DeepEqual(graph.merged, want) || !reflect.DeepEqual(pg.merged, want) {
-		t.Fatalf("graph merged %v, postgres merged %v, want %v", graph.merged, pg.merged, want)
+	if want := []string{"s1"}; !reflect.DeepEqual(pg.merged, want) {
+		t.Fatalf("merged %v, want %v", pg.merged, want)
 	}
 }

@@ -25,12 +25,12 @@ const (
 
 // MovieHandler handles movie and TV-related API requests.
 type MovieHandler struct {
-	repo  *graph.MovieRepository
+	repo  *graph.Repository
 	redis *store.RedisStore
 }
 
 // NewMovieHandler creates a new MovieHandler.
-func NewMovieHandler(repo *graph.MovieRepository, redis *store.RedisStore) *MovieHandler {
+func NewMovieHandler(repo *graph.Repository, redis *store.RedisStore) *MovieHandler {
 	return &MovieHandler{repo: repo, redis: redis}
 }
 

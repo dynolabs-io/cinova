@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,7 @@ func TestParseFilterLimitsWhatTheModelSays(t *testing.T) {
 	}
 }
 
+// fakeTitles knows one film, and nothing about the topic "nothing".
 type fakeTitles struct{ got []graph.SearchFilter }
 
 func (f *fakeTitles) SearchTitles(ctx context.Context, filter graph.SearchFilter, _ string, _ int) ([]models.SearchResult, error) {
@@ -59,6 +61,9 @@ func (f *fakeTitles) SearchTitles(ctx context.Context, filter graph.SearchFilter
 		return nil, err
 	}
 	f.got = append(f.got, filter)
+	if slices.Contains(filter.Topics, "nothing") {
+		return nil, nil
+	}
 	return []models.SearchResult{{TMDBID: 949, Title: "Heat"}}, nil
 }
 
@@ -119,6 +124,12 @@ func TestSearchUsesTheFilterOfTheModel(t *testing.T) {
 	}
 	if len(requests) != 1 || requests[0].ResponseFormat.Type != "json_schema" || kept != 1 {
 		t.Fatalf("kept %d, requests: %+v", kept, requests)
+	}
+}
+
+func TestAnEmptyAnswerIsNotKept(t *testing.T) {
+	if status, filters, _, _ := ask(t, "nothing", `{"topics":["nothing"]}`); status != 200 || len(filters) != 1 || kept != 0 {
+		t.Errorf("status %d, %+v, kept %d", status, filters, kept)
 	}
 }
 

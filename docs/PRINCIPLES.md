@@ -25,7 +25,7 @@ Each row is a real pattern that has bitten this repo. The "wrong response" colum
 | Reels surface broken after a "small" tweak | Add a null guard + ship | Revert to last-known-green commit; investigate forward fix on a branch | Commits `7d865f9`, `180f453` (revert-to-v12) |
 | Country filter silently scoping a feed | Add a default country fallback | Remove the filter; let server-side ranking handle preference | Commit `5f240fd` |
 | Tab icons render `?` glyphs | Replace icon strings | Fix the font preload order | Issue #77, fix commit `e4bc827` |
-| Movie detail "stuck on spinner" | Add a 5s timeout + show "Try again" | Trace the actual data-fetch path; usually a Neo4j query timing out | Issue #78 |
+| Movie detail "stuck on spinner" | Add a 5s timeout + show "Try again" | Trace the actual data-fetch path; usually a slow database query | Issue #78 |
 | Provider deep link opens App Store | Add a try/catch + JustWatch fallback | Fix the URL scheme detection upstream | Issue #91 |
 | AI chat answers in English when user country is non-US | Hardcode the country in the chat handler | Plumb the user's country preference end-to-end (handler → Axon prompt) | Issue #84 |
 | New "improvement" to a fragile surface | Ship it because tests pass | Walk DoD gate 4 before merging | Reels regression cluster (2026-05) |

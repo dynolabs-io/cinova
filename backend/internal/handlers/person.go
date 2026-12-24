@@ -13,11 +13,11 @@ import (
 
 // PersonHandler handles person (actor/director) API requests.
 type PersonHandler struct {
-	repo *graph.MovieRepository
+	repo *graph.Repository
 }
 
 // NewPersonHandler creates a new PersonHandler.
-func NewPersonHandler(repo *graph.MovieRepository) *PersonHandler {
+func NewPersonHandler(repo *graph.Repository) *PersonHandler {
 	return &PersonHandler{repo: repo}
 }
 

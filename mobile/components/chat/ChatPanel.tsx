@@ -1,6 +1,6 @@
 /**
- * ChatPanel — conversation with the AI film concierge, powered by Cinova's graph-based RAG.
- * Two-pass backend: intent extraction → Neo4j candidates → Claude recommendation.
+ * ChatPanel — conversation with the AI film concierge.
+ * Two-pass backend: intent extraction → film candidates → Claude recommendation.
  *
  * Fills its parent. The parent supplies the header and keeps the panel above the
  * keyboard. A reply that is still streaming when the panel unmounts is not aborted:

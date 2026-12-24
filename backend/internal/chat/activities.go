@@ -60,8 +60,6 @@ type WriteRecsInput struct {
 	UserID             string // empty for anonymous
 	SessionID          string
 	ConvID             string
-	UserOwnerType      string
-	UserOwnerID        string
 	Candidates         []models.MovieSummary
 	Country            string
 	RequestedProviders []string
@@ -137,7 +135,7 @@ func (s *Service) FetchCandidatesActivity(ctx context.Context, input FetchCandid
 // It also persists the user + assistant messages to Postgres so that
 // conversation history is available in subsequent workflow runs.
 func (s *Service) WriteRecsActivity(ctx context.Context, input WriteRecsInput) (*WriteRecsOutput, error) {
-	userCtx, _ := s.repo.GetUserChatContext(ctx, input.UserOwnerID, input.UserOwnerType)
+	userCtx := s.userContext(ctx, input.UserID, input.SessionID)
 
 	out, err := s.writeRecommendations(
 		ctx,

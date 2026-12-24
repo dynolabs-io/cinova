@@ -8,9 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/owner"
 )
 
-const pushSchema = `
+const pushTables = `
 CREATE TABLE IF NOT EXISTS push_devices (
     token           TEXT        PRIMARY KEY,
     owner_id        TEXT        NOT NULL,
@@ -22,8 +23,6 @@ CREATE TABLE IF NOT EXISTS push_devices (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-
-CREATE INDEX IF NOT EXISTS idx_push_devices_owner ON push_devices (owner_id);
 
 CREATE TABLE IF NOT EXISTS streaming_checks (
     tmdb_id    BIGINT      NOT NULL,
@@ -44,24 +43,21 @@ CREATE TABLE IF NOT EXISTS push_alerts (
     sent_at       TIMESTAMPTZ,
     ticket_id     TEXT
 );
-
-CREATE INDEX IF NOT EXISTS idx_push_alerts_token   ON push_alerts (token, kind, created_at);
-CREATE INDEX IF NOT EXISTS idx_push_alerts_pending ON push_alerts (created_at) WHERE sent_at IS NULL;
 `
 
 // SavePushDevice registers a device or updates its owner and settings. A token
 // identifies one installed app, so it moves along when someone else signs in. The
 // previous owner's alerts are dropped, also sent ones: those become pending again
-// when they turn out to be undelivered.
+// when they turn out to be undelivered. The error is owner.ErrGone if the owner is gone.
 func (s *PostgresStore) SavePushDevice(ctx context.Context, d models.PushDevice) error {
-	_, err := s.pool.Exec(ctx, `
-		WITH dropped AS (
+	stored, err := s.pool.Exec(ctx, `
+		WITH owner AS (`+owner.Lock[d.OwnerType]+`), dropped AS (
 		    DELETE FROM push_alerts a
-		    USING push_devices old
-		    WHERE a.token = $1 AND old.token = a.token AND old.owner_id <> $2
+		    USING push_devices old, owner
+		    WHERE a.token = $2 AND old.token = a.token AND old.owner_id <> owner.id
 		)
 		INSERT INTO push_devices (token, owner_id, owner_type, platform, country, streaming, recommendations)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		SELECT $2::text, id, $3::text, $4::text, $5::text, $6::boolean, $7::boolean FROM owner
 		ON CONFLICT (token) DO UPDATE
 		SET owner_id        = EXCLUDED.owner_id,
 		    owner_type      = EXCLUDED.owner_type,
@@ -70,7 +66,10 @@ func (s *PostgresStore) SavePushDevice(ctx context.Context, d models.PushDevice)
 		    streaming       = EXCLUDED.streaming,
 		    recommendations = EXCLUDED.recommendations,
 		    updated_at      = now()
-	`, d.Token, d.OwnerID, d.OwnerType, d.Platform, d.Country, d.Streaming, d.Recommendations)
+	`, d.OwnerID, d.Token, d.OwnerType, d.Platform, d.Country, d.Streaming, d.Recommendations)
+	if err == nil && stored.RowsAffected() == 0 {
+		return owner.ErrGone
+	}
 	return err
 }
 

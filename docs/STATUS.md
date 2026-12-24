@@ -2,7 +2,7 @@
 
 > **WHAT**: Snapshot of what's actually shipped today vs the target shape in [ARCHITECTURE.md](ARCHITECTURE.md). Refreshed on every code-complete PR. Live work + open backlog live in [ledger/TRACKER.md](ledger/TRACKER.md).
 > **AUTHORITY**: 📐 PERMANENT-refreshable. Each section dated; when reality drifts from this doc, fix the doc.
-> **AS-OF**: 2026-05-23, except the rows marked 2026-12-23 or 2026-12-24
+> **AS-OF**: 2026-05-23, except the rows marked with a later date
 
 ## Pillars at a glance
 
@@ -13,7 +13,8 @@
 | iOS app — CI sim launch + tab bar | 🟢 VERIFIED-PARTIAL | Screenshot at `docs/walks/2026-05-21-cinova-build14-launch.png` proves app launches without native crash + tab bar renders. iPhone-device install confirmation in #106. |
 | Ingestion (TMDB delta) | 🟢 Shipped — running as daily K8s CronJob on contabo-mkt. |
 | Ingestion (TMDB bulk) | 🟢 Shipped — operator runs manually for first-time / country addition. |
-| Ingestion (Wikidata influence graph) | 🟢 Shipped — Neo4j populated with director influences + TV award/critic data. |
+| Ingestion (Wikidata influence graph) | 🟢 Shipped — director influences + TV award/critic data. |
+| Catalogue in PostgreSQL | 🟡 2026-12-24: the code runs on PostgreSQL and Valkey alone ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)). Not yet loaded with the real catalogue in an installation. |
 | Ingestion (Axon enrichment) | 🟢 Shipped — nightly theme/mood extraction via Axon. |
 | Ingestion (vertical trailers) | 🟢 Shipped — `vertical-trailers-job` CronJob pulls portrait YouTube keys. |
 | CinovaScore | 🟢 Shipped — computed when a title is loaded; the influence of directors counts since [ADR 0004](adr/0004-one-score-formula.md) and shows after the next full load. |
@@ -39,12 +40,13 @@
 | `internal/chat` | AI chat session + history | 🟡 (quality gaps in #84) |
 | `internal/config` | Env-based config | 🟢 |
 | `internal/enrichment` | Axon theme/mood extraction | 🟢 |
-| `internal/graph` | Neo4j repositories | 🟢 |
+| `internal/graph` | Films, shows, people, and what users do with them | 🟢 |
 | `internal/handlers` | HTTP handlers (movie, person, chat, scoring, …) | 🟢 |
 | `internal/langflow` | Langflow workflow engine | 🟡 (integration shipped, walk-coverage thin) |
 | `internal/langfuse` | LLM call tracing | 🟢 |
 | `internal/notify` | Push notifications (daily run, Expo client) | 🟡 (tested, never delivered to a phone) |
 | `internal/models` | Shared types | 🟢 |
+| `internal/owner` | Who acts: an account or an anonymous session | 🟢 |
 | `internal/scoring` | CinovaScore | 🟢 |
 | `internal/search` | Request → checked filter → fixed query | 🟢 |
 | `internal/store` | PG + Valkey | 🟢 |

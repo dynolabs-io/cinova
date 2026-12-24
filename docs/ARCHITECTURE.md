@@ -10,7 +10,7 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The product surf
 
 - **CinovaScore** — audience, critics, awards, director influence and box office in one number, 0–100.
 - **Natural-language search** — ask "a slow-burn thriller set in Scandinavia" and get results. Axon (Claude) turns the request into a filter: genres, topics, people, years and so on.
-- **Influence Graph** — a Neo4j knowledge graph mapping director influences sourced from Wikidata, connecting Kubrick to his descendants, Kurosawa to his.
+- **Influence Graph** — who influenced which director, sourced from Wikidata, connecting Kubrick to his descendants, Kurosawa to his.
 - **AI Enrichment** — themes, moods, and discovery tags extracted by Claude (via Axon) from plot summaries.
 - **Streaming Availability** — real-time watch-provider data with deep links to apps and JustWatch fallback.
 
@@ -19,8 +19,7 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The product surf
 | Layer | Technology |
 |---|---|
 | Backend API | Go 1.23, modular monolith |
-| Graph database | Neo4j Community Edition 5.17 or newer, until it moves to PostgreSQL ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)) |
-| Relational DB | PostgreSQL 16 |
+| Database | PostgreSQL 16, for the films as for the users ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)) |
 | Cache | Valkey (Redis-compatible) |
 | AI gateway | Axon, behind the model gateway of the platform. The models are settings (`AXON_*_MODEL`) |
 | Data sources | TMDB API v3 + Wikidata SPARQL + YouTube (vertical trailers) |
@@ -44,14 +43,16 @@ cinova/
 │   │   ├── chat/                   # AI chat session state + history
 │   │   ├── config/                 # Environment-based configuration
 │   │   ├── enrichment/             # Axon AI theme/mood extraction
-│   │   ├── graph/                  # Neo4j repositories (movies, shows, people)
+│   │   ├── graph/                  # Films, shows, people, and what users do with them
 │   │   ├── handlers/               # HTTP handlers (movie, person, chat, etc.)
 │   │   ├── langflow/               # Langflow integration (workflow engine)
 │   │   ├── langfuse/               # Langfuse tracing for LLM calls
 │   │   ├── models/                 # Shared domain types
+│   │   ├── notify/                 # Push notifications (daily run)
+│   │   ├── owner/                  # Who acts: an account or an anonymous session
 │   │   ├── scoring/                # CinovaScore computation
 │   │   ├── search/                 # NL search → checked filter
-│   │   ├── store/                  # PostgreSQL + Valkey stores
+│   │   ├── store/                  # Schema, accounts, sessions, chats, devices; Valkey
 │   │   ├── streaming/              # Watch-provider data + deep links
 │   │   ├── tmdb/                   # TMDB API client
 │   │   ├── wikidata/               # Wikidata SPARQL client
@@ -78,8 +79,7 @@ cinova/
 │   └── package.json
 ├── catalog/                        # Static catalog assets (vertical-trailers.html)
 ├── data-samples/                   # Reference JSON samples
-├── deploy/                         # (reserved) — production manifests live in openova-private
-└── create-github-issues.sh         # Bootstrap GitHub project issues
+└── deploy/                         # (reserved) — production manifests live in openova-private
 ```
 
 > Production Kubernetes manifests live in [`openova-io/openova-private`](https://github.com/openova-io/openova-private) at `clusters/contabo-mkt/apps/cinova/`. This repo's `deploy/` directory is reserved for blueprint-style packaging once cinova migrates to a Sovereign Blueprint.
@@ -101,13 +101,13 @@ cinova/
 │  /auth/*   /trending   /recommend   /search              │
 │  /movie/*  /tv/*       /me/*        /person/*            │
 │                     │                                    │
-│          ┌──────────┼──────────┐                         │
-│          ▼          ▼          ▼                         │
-│    PostgreSQL     Neo4j      Valkey                      │
-│    (accounts,    (films,     (search 1h,                 │
-│     sessions,    scores,     trending 15m)               │
-│     chats,       ratings,                                │
-│     push)        watchlist)                              │
+│          ┌──────────┴──────────┐                         │
+│          ▼                     ▼                         │
+│    PostgreSQL                Valkey                      │
+│    (films, scores,           (search 1h,                 │
+│     ratings, watchlists,      trending 15m,              │
+│     accounts, sessions,       home 15m)                  │
+│     chats, push)                                         │
 └──────────────────────────────────────────────────────────┘
            ▲
            │  Axon (Claude)
@@ -117,11 +117,10 @@ cinova/
 ┌──────────────────────────────────────────────────────────┐
 │              Go Ingestion (background)                   │
 │                                                          │
-│  TMDB bulk + delta ► Neo4j (titles, people, providers)   │
-│  Wikidata SPARQL ──► Neo4j (awards, influence graph)     │
-│  Theme extraction ─► Neo4j (nightly, via Axon)           │
-│  Vertical trailers ► Neo4j (YouTube portrait keys)       │
-│  User data copy ───► Neo4j to PostgreSQL (nightly)       │
+│  TMDB bulk + delta ► titles, people, providers           │
+│  Wikidata SPARQL ──► awards, influences                  │
+│  Theme extraction ─► themes, moods, texts (via Axon)     │
+│  Vertical trailers ► YouTube portrait keys               │
 │  Notifications ────► Expo push service (daily)           │
 └──────────────────────────────────────────────────────────┘
 ```
@@ -140,7 +139,7 @@ GitOps:
 │                  │ → ASC: assign build to "Founders"     │
 │                     ▼                                    │
 │  Flux CD → K3s (namespace: cinova) on contabo-mkt        │
-│    neo4j, postgres, valkey, api, ingestion CronJobs      │
+│    postgres, valkey, api, ingestion CronJobs             │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -152,10 +151,23 @@ The platform's list of supported technologies decides. These are not on it:
 
 | What | Why | Until |
 |---|---|---|
-| Neo4j | The queries were written for it | The move to PostgreSQL ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)) |
 | Temporal | Existing installation only | That installation ends ([ADR 0003](adr/0003-schedules-without-temporal.md)) |
 | Own passwords and tokens | Built before the platform's sign-in | Before the first real users: Keycloak |
 | React Native with Expo | One code base for iOS and Android. The platform's list covers web consoles, not phone apps | Stays |
+
+## Data
+
+One PostgreSQL database. Each program creates the tables when it starts, and locks none of them when nothing has to change (`internal/store`).
+
+| Tables | What they hold | Who writes them |
+|---|---|---|
+| `titles`, `title_search`, `genres`, `tags`, `people`, `awards`, `providers`, `influences`, `full_loads`, and the links `title_*` | The catalogue, and how far a full load came. All of it can be loaded again | Ingestion |
+| `user_titles`, `scoring_profiles` | Ratings, watchlists, dismissals, scoring profiles | API |
+| `users`, `anonymous_sessions`, `refresh_tokens`, `chat_messages`, `push_*`, `streaming_checks` | Accounts, sign-ins, conversations, notifications | API and the notification run |
+
+- A film and a show can have the same TMDB number: `media_type` and `tmdb_id` together name a title.
+- What Go prepares for the search (lower case, without accents) is stored with the title.
+- An action holds the row of the account or session it belongs to. So a merge or a deletion at the same moment neither loses nor leaves anything (`internal/owner`).
 
 ## CinovaScore — computation
 
@@ -220,10 +232,9 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 |---|---|---|
 | `GET` | `/api/v1/me/watchlist?type=all&status=saved` | User watchlist |
 | `POST` | `/api/v1/me/rate` | Rate content (1–10) |
-| `DELETE` | `/api/v1/me` | Delete the account and all its data, also in the nightly copies |
+| `DELETE` | `/api/v1/me` | Delete the account and all its data |
 | `POST` | `/api/v1/me/save` | Save to watchlist |
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
-| `PATCH` | `/api/v1/me/country` | Update country preference |
 | `POST` | `/api/v1/me/push-token` | Register a device for push notifications, or update its region and settings |
 | `DELETE` | `/api/v1/me/push-token` | Remove a device, sent before signing out |
 | `GET` | `/api/v1/me/chat/sessions` | The caller's past AI conversations |
@@ -241,7 +252,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 `ingestion --mode=notify` runs once a day at 17:00 UTC. In the existing installation Temporal starts it (`cinova-notify-daily`, with its own task queue, because a full ingestion occupies the other one for up to two days).
 
 1. For every movie on the watchlist of someone with alerts on, it asks TMDB which services offer it and compares that with the last check (`streaming_checks`). The first check of a movie only records what is there.
-2. A new subscription service becomes one alert per device in `push_alerts`. The graph is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.
+2. A new subscription service becomes one alert per device in `push_alerts`. The catalogue is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.
 3. Devices that opted in get one recommendation a week.
 4. Alerts go out through the Expo push service, at most three per device for streaming, or one summary when there are more. After 15 minutes the run reads the delivery receipts and removes devices that are gone. Alerts that were not sent or not delivered are retried for three days, so an alert can arrive twice in rare cases. Alerts that wait for one person are dropped when someone else signs in on the phone.
 
@@ -255,5 +266,6 @@ The app asks for permission after the first saved movie, never at launch.
 |---|---|---|
 | Search results | 1h | Valkey |
 | Trending feed | 15m | Valkey |
-| Movie/TV detail | request-scope | none (Neo4j/PG queries) |
-| Provider data | Refreshed when a title is loaded (changed ones daily), and daily for films on a watchlist | Neo4j |
+| Home, and the names of its editorial rows per country | 15m | Valkey |
+| Movie/TV detail | request-scope | none (PostgreSQL queries) |
+| Provider data | Refreshed when a title is loaded (changed ones daily), and daily for films on a watchlist | PostgreSQL |

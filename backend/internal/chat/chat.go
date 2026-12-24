@@ -1,7 +1,7 @@
 // Package chat implements the AI film concierge service.
 // It uses a two-pass approach:
 //  1. Intent extraction — Claude parses the conversation into structured filters.
-//  2. Recommendation — Neo4j candidates are injected into Claude's context;
+//  2. Recommendation — candidates from the database are injected into Claude's context;
 //     Claude selects 3-5 films and writes personalised reasons.
 package chat
 
@@ -32,6 +32,7 @@ import (
 const (
 	intentTimeout    = 15 * time.Second
 	recommendTimeout = 60 * time.Second
+	tasteTimeout     = 3 * time.Second
 	historyLimit     = 10 // turns kept as context
 	defaultMinScore  = 55.0 // raised from 40 — filters out low-quality titles
 )
@@ -229,9 +230,15 @@ Rules:
 
 // ── Service ──────────────────────────────────────────────────────────────────
 
+// titleSource is the part of the graph repository that the chat needs.
+type titleSource interface {
+	GetChatCandidates(ctx context.Context, f graph.ChatFilters, country string) ([]models.MovieSummary, error)
+	GetUserChatContext(ctx context.Context, ownerID string) (*graph.UserChatContext, error)
+}
+
 // Service is the AI film concierge chat service.
 type Service struct {
-	repo     *graph.MovieRepository
+	repo     titleSource
 	pg       *store.PostgresStore
 	cfg      *config.Config
 	client   *http.Client
@@ -239,7 +246,7 @@ type Service struct {
 }
 
 // New creates a new chat Service.
-func New(repo *graph.MovieRepository, pg *store.PostgresStore, cfg *config.Config, models http.RoundTripper) *Service {
+func New(repo *graph.Repository, pg *store.PostgresStore, cfg *config.Config, models http.RoundTripper) *Service {
 	return &Service{
 		repo:   repo,
 		pg:     pg,
@@ -278,13 +285,7 @@ func (s *Service) Chat(
 	}
 
 	// ── Fetch personalisation context ─────────────────────────────────────
-	ownerType := "Session"
-	ownerID := sessionID
-	if userID != "" {
-		ownerType = "User"
-		ownerID = userID
-	}
-	userCtx, _ := s.repo.GetUserChatContext(ctx, ownerID, ownerType)
+	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// ── Pass 1b: build graph filters ──────────────────────────────────────
 	minScore := intent.MinScore
@@ -310,7 +311,7 @@ func (s *Service) Chat(
 		MinScore:   minScore,
 	}
 
-	// ── Query Neo4j for candidates (tiered fallback) ──────────────────────
+	// ── Query candidates (tiered fallback) ────────────────────────────────
 	candidates, providerDropped := s.fetchCandidates(ctx, filters, country)
 
 	// ── Pass 2: write recommendations ─────────────────────────────────────
@@ -617,11 +618,7 @@ func (s *Service) StreamChat(
 	}
 
 	// Personalisation context
-	ownerType, ownerID := "Session", sessionID
-	if userID != "" {
-		ownerType, ownerID = "User", userID
-	}
-	userCtx, _ := s.repo.GetUserChatContext(ctx, ownerID, ownerType)
+	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// Build filters
 	minScore := intent.MinScore
@@ -648,7 +645,7 @@ func (s *Service) StreamChat(
 
 	sendSSE(map[string]string{"type": "status", "text": "Searching films…"})
 
-	// Neo4j query (tiered fallback)
+	// Candidates (tiered fallback)
 	candidateStart := time.Now()
 	candidates, providerDropped := s.fetchCandidates(ctx, filters, country)
 	trace.CandidateStart = candidateStart
@@ -1006,6 +1003,23 @@ func (s *Service) streamAxonToSSE(
 	return replyText, afterSep, nil
 }
 
+// userContext returns what is known about the taste of the account or, without one, the session.
+// The chat works without it, so it is nil when the database does not give it quickly.
+func (s *Service) userContext(ctx context.Context, userID, sessionID string) *graph.UserChatContext {
+	ownerID := userID
+	if ownerID == "" {
+		ownerID = sessionID
+	}
+	ctx, cancel := context.WithTimeout(ctx, tasteTimeout)
+	defer cancel()
+	userCtx, err := s.repo.GetUserChatContext(ctx, ownerID)
+	if err != nil {
+		log.Warn().Err(err).Str("owner", ownerID).Msg("chat: the answer does not know the taste of the person")
+		return nil
+	}
+	return userCtx
+}
+
 // fetchCandidates runs a tiered fallback to always return ≥3 candidates:
 //  1. Full filters (genres + providers + score)
 //  2. Provider kept, content filters relaxed (if < 3)
@@ -1023,9 +1037,8 @@ func (s *Service) fetchCandidates(ctx context.Context, filters graph.ChatFilters
 	if len(candidates) < 3 && len(filters.Providers) > 0 {
 		log.Info().Int("n", len(candidates)).Msg("chat: relaxing content filters, keeping provider")
 		providerOnly := graph.ChatFilters{
-			Providers:  filters.Providers,
-			MinScore:   defaultMinScore,
-			ExcludeIDs: filters.ExcludeIDs,
+			Providers: filters.Providers,
+			MinScore:  defaultMinScore,
 		}
 		if more, err2 := s.repo.GetChatCandidates(ctx, providerOnly, country); err2 == nil && len(more) > len(candidates) {
 			candidates = more
@@ -1037,7 +1050,7 @@ func (s *Service) fetchCandidates(ctx context.Context, filters graph.ChatFilters
 	hasPersonFilter := len(filters.Directors) > 0 || len(filters.Actors) > 0
 	if len(candidates) < 3 && !(hasPersonFilter && len(candidates) > 0) {
 		log.Info().Int("n", len(candidates)).Msg("chat: dropping all filters")
-		bare := graph.ChatFilters{MinScore: defaultMinScore, ExcludeIDs: filters.ExcludeIDs}
+		bare := graph.ChatFilters{MinScore: defaultMinScore}
 		if more, err2 := s.repo.GetChatCandidates(ctx, bare, country); err2 == nil && len(more) > len(candidates) {
 			if len(filters.Providers) > 0 {
 				providerDropped = true

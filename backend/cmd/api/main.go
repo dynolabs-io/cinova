@@ -57,31 +57,19 @@ func main() {
 	}
 	defer rdb.Close()
 
-	// Connect to Neo4j
-	neo, err := graph.NewDriver(cfg.Neo4jURI, cfg.Neo4jUser, cfg.Neo4jPassword)
-	if err != nil {
-		log.Fatal().Err(err).Msg("failed to connect to neo4j")
-	}
-	defer neo.Close(ctx)
-
-	// Ensure Neo4j schema
-	if err := neo.EnsureSchema(ctx); err != nil {
-		log.Fatal().Err(err).Msg("failed to ensure neo4j schema")
-	}
-
 	// Auth
 	jwtSvc := auth.NewJWTService(cfg.JWTSecret, cfg.JWTAccessTTLSec, cfg.JWTRefreshTTLSec)
-	movieRepo := graph.NewMovieRepository(neo)
-	authHandler := auth.NewHandler(pg, rdb, jwtSvc, movieRepo)
+	authHandler := auth.NewHandler(pg, rdb, jwtSvc)
 
 	// Handlers
-	movieHandler := handlers.NewMovieHandler(movieRepo, rdb)
-	interactionHandler := handlers.NewInteractionHandler(movieRepo, pg, rdb)
-	recommendHandler := handlers.NewRecommendHandler(movieRepo, rdb)
-	homeHandler := handlers.NewHomeHandler(movieRepo, rdb)
-	personHandler := handlers.NewPersonHandler(movieRepo)
+	repo := graph.NewRepository(pg.Pool())
+	movieHandler := handlers.NewMovieHandler(repo, rdb)
+	interactionHandler := handlers.NewInteractionHandler(repo, pg, rdb)
+	recommendHandler := handlers.NewRecommendHandler(repo, rdb)
+	homeHandler := handlers.NewHomeHandler(repo, rdb)
+	personHandler := handlers.NewPersonHandler(repo)
 	pushTokenHandler := handlers.NewPushTokenHandler(pg)
-	scoringHandler := handlers.NewScoringHandler(movieRepo)
+	scoringHandler := handlers.NewScoringHandler(repo)
 	sttHandler := handlers.NewSTTHandler(cfg)
 	videoInfoHandler := handlers.NewVideoInfoHandler(cfg.YouTubeAPIKey)
 
@@ -91,10 +79,10 @@ func main() {
 			log.Warn().Err(err).Msg("batch jobs cannot see that the model is in use")
 		}
 	})
-	searchHandler := search.NewHandler(neo, rdb, cfg, modelCalls)
+	searchHandler := search.NewHandler(repo, rdb, cfg, modelCalls)
 
 	// Chat service
-	chatSvc := chat.New(movieRepo, pg, cfg, modelCalls)
+	chatSvc := chat.New(repo, pg, cfg, modelCalls)
 
 	// Langflow client (optional — preferred runtime when LANGFLOW_URL + LANGFLOW_FLOW_ID are set)
 	var langflowClient *langflow.Client
@@ -157,11 +145,6 @@ func main() {
 		if err := rdb.Ping(rCtx); err != nil {
 			log.Error().Err(err).Msg("readyz: redis not ready")
 			http.Error(w, `{"status":"not ready","reason":"redis"}`, http.StatusServiceUnavailable)
-			return
-		}
-		if err := neo.Ping(rCtx); err != nil {
-			log.Error().Err(err).Msg("readyz: neo4j not ready")
-			http.Error(w, `{"status":"not ready","reason":"neo4j"}`, http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
