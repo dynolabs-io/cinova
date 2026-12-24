@@ -78,6 +78,7 @@ function SuggestionCard({ suggestion: s }: { suggestion: ChatSuggestion }) {
   const poster = s.posterPath ? `${TMDB_IMAGE}${s.posterPath}` : null;
   const streamers = (s.providers ?? [])
     .filter((p) => ['flatrate', 'free', 'ads'].includes(p.type)) // not for rent or for sale
+    .sort((a, b) => Number(b.type === 'flatrate') - Number(a.type === 'flatrate')) // two fit on the card
     .map((p) => p.providerName)
     .filter((v, i, a) => a.indexOf(v) === i)
     .slice(0, 2)
