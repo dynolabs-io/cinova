@@ -107,8 +107,8 @@ type Movie struct {
 	// there are none. It is empty when TMDB told nothing about offers.
 	ProvidersCountry string `json:"-"`
 
-	// KeepScore means that a load got no answer about critics and awards. CinovaScore is without
-	// them then, and only counts when no score is stored.
+	// KeepScore means that a load did not hear of all critics and awards. CinovaScore is without
+	// the others then, and only counts when no score is stored.
 	KeepScore bool `json:"-"`
 }
 

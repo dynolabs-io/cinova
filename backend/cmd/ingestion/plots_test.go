@@ -199,8 +199,8 @@ func TestARecoveryWaitsAsItIsTold(t *testing.T) {
 		err         string
 	}{
 		"a second":                  {1, "1", time.Minute, time.Minute, 3, time.Second, "<nil>"},
-		"an hour is too long":       {1, "3600", time.Millisecond, time.Minute, 3, 0, "<nil>"},
-		"the run ends meanwhile":    {1, "3600", time.Hour, 200 * time.Millisecond, 1, 0, "deadline exceeded"},
+		"an hour is too long":       {1, "3600", time.Millisecond, 5 * time.Second, 3, 0, "<nil>"},
+		"the run ends meanwhile":    {1, "3", time.Hour, 200 * time.Millisecond, 1, 0, "deadline exceeded"},
 		"it does not wait for ever": {99, "0", time.Minute, time.Minute, 10, 0, "status 429"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -209,11 +209,20 @@ func TestARecoveryWaitsAsItIsTold(t *testing.T) {
 			defer cancel()
 			start := time.Now()
 			err := runPlotRecovery(ctx, &plots{films: "--", stored: map[int64]string{}}, find, c.longestWait)
-			if took := time.Since(start); !strings.Contains(fmt.Sprint(err), c.err) || *asked != c.asked || took < c.takes {
+			if took := time.Since(start); !strings.Contains(fmt.Sprint(err), c.err) || *asked != c.asked || took < c.takes || took > c.takes+2*time.Second {
 				t.Errorf("asked %d times in %s, want %d, error %v", *asked, took, c.asked, err)
 			}
 		})
 	}
+}
+
+func TestARecoveryAsksWithALimit(t *testing.T) {
+	_, _ = findPatiently(context.Background(), func(ctx context.Context, _ string) (string, error) {
+		if limit, ok := ctx.Deadline(); !ok || time.Until(limit) > 20*time.Second {
+			t.Errorf("a search ends at %s", limit)
+		}
+		return "", nil
+	}, "Q1", time.Minute)
 }
 
 func TestALoadDoesNotWaitForAPlot(t *testing.T) {
@@ -225,7 +234,7 @@ func TestALoadDoesNotWaitForAPlot(t *testing.T) {
 	}
 }
 
-// A load must go on when Wikipedia is slow, and must not wait for it twice.
+// A load must go on when Wikidata and Wikipedia are slow, and must not wait for them twice.
 func TestALoadGoesOnWithoutWikipedia(t *testing.T) {
 	asked := map[string]int{}
 	replaceNetwork(t, func(r *http.Request) (*http.Response, error) {
@@ -248,5 +257,8 @@ func TestALoadGoesOnWithoutWikipedia(t *testing.T) {
 	}
 	if n := asked["www.wikidata.org/w/api.php"]; n != 2 {
 		t.Errorf("asked %d times for the articles of a film and a show", n)
+	}
+	if n := asked["query.wikidata.org/sparql"]; n != 2 {
+		t.Errorf("asked %d times for the critics of a film and a show", n)
 	}
 }

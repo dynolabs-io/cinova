@@ -224,7 +224,8 @@ type MovieEnrichment struct {
 
 // GetMovieEnrichment fetches critic scores and award data for a film by Wikidata QID.
 // Runs separate SPARQL queries to avoid timeout. An error means that one of them got no answer:
-// it says nothing about the film. A film that Wikidata does not know has no critics and awards.
+// the result is what came before it, and nobody knows the rest. A film that Wikidata does not know
+// has no critics and awards.
 func (c *Client) GetMovieEnrichment(ctx context.Context, wikidataID string) (*MovieEnrichment, error) {
 	result := &MovieEnrichment{
 		WikidataID: wikidataID,
@@ -245,7 +246,7 @@ LIMIT 20
 `, wikidataID)
 	scoreRows, err := c.query(ctx, scoreSPARQL)
 	if err != nil {
-		return nil, fmt.Errorf("review scores of %s: %w", wikidataID, err)
+		return result, fmt.Errorf("review scores of %s: %w", wikidataID, err)
 	}
 	for _, row := range scoreRows {
 		scoreStr := extractLiteral(row["score"])
@@ -272,7 +273,7 @@ LIMIT 50
 `, wikidataID)
 	awardRows, err := c.query(ctx, awardSPARQL)
 	if err != nil {
-		return nil, fmt.Errorf("awards of %s: %w", wikidataID, err)
+		return result, fmt.Errorf("awards of %s: %w", wikidataID, err)
 	}
 	for _, row := range awardRows {
 		qid := extractQID(row["award"])
@@ -306,7 +307,7 @@ LIMIT 50
 `, wikidataID)
 	nomRows, err := c.query(ctx, nomSPARQL)
 	if err != nil {
-		return nil, fmt.Errorf("nominations of %s: %w", wikidataID, err)
+		return result, fmt.Errorf("nominations of %s: %w", wikidataID, err)
 	}
 	for _, row := range nomRows {
 		qid := extractQID(row["award"])

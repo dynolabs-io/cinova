@@ -579,9 +579,8 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, id
 	}
 
 	if movie.WikidataID != "" {
-		enrichData, plot := wiki.about(ctx, id, movie.WikidataID)
-		movie.PlotSummary = plot
-		movie.KeepScore = enrichData == nil
+		enrichData, complete, plot := wiki.about(ctx, id, movie.WikidataID)
+		movie.PlotSummary, movie.KeepScore = plot, !complete
 		if enrichData != nil {
 			movie.Awards = enrichData.Awards
 			movie.IMDbScore = displayScore(enrichData.IMDbScore, 10, 1)
@@ -650,9 +649,8 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, i
 	}
 
 	if show.WikidataID != "" {
-		enrichData, plot := wiki.about(ctx, id, show.WikidataID)
-		show.PlotSummary = plot
-		show.KeepScore = enrichData == nil
+		enrichData, complete, plot := wiki.about(ctx, id, show.WikidataID)
+		show.PlotSummary, show.KeepScore = plot, !complete
 		if enrichData != nil {
 			var criticSignals []float64
 			if enrichData.RTScore >= 0 {
@@ -786,7 +784,7 @@ func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot, longest
 		}
 
 		for _, m := range movies {
-			plot, _, err := askPatiently(ctx, find, m.WikidataID, longestWait)
+			plot, err := findPatiently(ctx, find, m.WikidataID, longestWait)
 			if err != nil {
 				if inARow++; inARow == 10 {
 					return fmt.Errorf("plots: ten searches failed one after another, the last one with: %w", err)
@@ -815,28 +813,22 @@ func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot, longest
 	return nil
 }
 
-// askPatiently asks Wikidata or Wikipedia about a title. When they got too many questions, it waits
-// as long as they say, but never longer than longestWait, and asks about the same title again. It
-// gives up when they refuse five times. lost is the time that went by without an answer: until the
-// try that got one, or all of it.
-func askPatiently[T any](ctx context.Context, ask func(context.Context, string) (T, error), wikidataID string, longestWait time.Duration) (answer T, lost time.Duration, err error) {
-	start := time.Now()
+// findPatiently asks for a plot in a job that has time. When Wikidata or Wikipedia got too many
+// questions, it waits as long as they say, but never longer than longestWait, and asks for the same
+// film again. It gives up when they refuse five times.
+func findPatiently(ctx context.Context, find findPlot, wikidataID string, longestWait time.Duration) (string, error) {
 	for try := 1; ; try++ {
-		lost = time.Since(start)
 		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		answer, err = ask(askCtx, wikidataID)
+		plot, err := find(askCtx, wikidataID)
 		cancel()
-		if err == nil {
-			return answer, lost, nil
-		}
 		var busy *wikidata.BusyError
 		if try == 5 || !errors.As(err, &busy) {
-			return answer, time.Since(start), err
+			return plot, err
 		}
-		log.Info().Err(err).Msg("waiting")
+		log.Info().Err(err).Msg("plots: waiting")
 		select {
 		case <-ctx.Done():
-			return answer, time.Since(start), ctx.Err()
+			return "", ctx.Err()
 		case <-time.After(min(busy.After, longestWait)):
 		}
 	}

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -12,33 +14,31 @@ import (
 )
 
 const (
-	// patience is how long a load waits in vain for critics and awards, besides a tenth of its own
-	// time, and as long again for plots.
-	patience = 5 * time.Minute
+	// patience is how much time the workers together may lose without one answer in between. Then
+	// nobody asks for the time of a breather.
+	patience = time.Minute
+	breather = 5 * time.Minute
 
 	// longestWait is how long a load waits at once when Wikidata got too many questions.
-	longestWait = 30 * time.Second
+	longestWait = 2 * time.Minute
 )
 
-var errNotAsked = errors.New("not asked, because this load already waited too long in vain")
-
-// wikiLoad is Wikidata and Wikipedia for the titles of one load. A source that hangs would take
-// most of a minute from each title, and days from a load. So the titles share one patience: when
-// it is used up, they are loaded without asking, until the load has run long enough to try again.
+// wikiLoad is Wikidata and Wikipedia for the titles of one load.
 type wikiLoad struct {
-	client                     *wikidata.Client
-	began                      time.Time
-	lostOnCritics, lostOnPlots atomic.Int64 // nanoseconds, the sum of all workers
-	unanswered                 atomic.Int64 // titles without an answer about critics and awards
+	client               *wikidata.Client
+	forCritics, forPlots source
+	unanswered           atomic.Int64 // titles for which critics or awards are missing
 }
 
 func newWikiLoad(client *wikidata.Client) *wikiLoad {
-	return &wikiLoad{client: client, began: time.Now()}
+	now := time.Now()
+	return &wikiLoad{client: client, forCritics: source{began: now}, forPlots: source{began: now}}
 }
 
-// about returns the critics and awards of a title, and its plot. They are nil and "" when nobody
-// answered. The title then keeps what is stored, and the next load asks again.
-func (w *wikiLoad) about(ctx context.Context, tmdbID int, wikidataID string) (*wikidata.MovieEnrichment, string) {
+// about returns the critics and awards of a title, and its plot. Without an answer they are nil and
+// "", and complete is false when a part of the critics and awards is missing. The title then keeps
+// what is stored, and the next load asks again.
+func (w *wikiLoad) about(ctx context.Context, tmdbID int, wikidataID string) (critics *wikidata.MovieEnrichment, complete bool, plot string) {
 	critics, criticsErr := w.critics(ctx, wikidataID)
 	if criticsErr != nil {
 		w.unanswered.Add(1)
@@ -48,33 +48,100 @@ func (w *wikiLoad) about(ctx context.Context, tmdbID int, wikidataID string) (*w
 		log.Warn().AnErr("critics", criticsErr).AnErr("plot", plotErr).Int("tmdb_id", tmdbID).
 			Msg("no answer from Wikidata or Wikipedia, what is stored stays")
 	}
-	return critics, plot
+	return critics, criticsErr == nil, plot
 }
 
-func (w *wikiLoad) critics(ctx context.Context, wikidataID string) (*wikidata.MovieEnrichment, error) {
-	if w.gaveUp(&w.lostOnCritics) {
-		return nil, errNotAsked
+// critics asks a second time when Wikidata got too many questions.
+func (w *wikiLoad) critics(ctx context.Context, wikidataID string) (found *wikidata.MovieEnrichment, err error) {
+	question := func(ctx context.Context) (err error) {
+		found, err = w.client.GetMovieEnrichment(ctx, wikidataID)
+		return err
 	}
-	critics, lost, err := askPatiently(ctx, w.client.GetMovieEnrichment, wikidataID, longestWait)
-	w.lostOnCritics.Add(int64(lost))
-	return critics, err
+	err = w.forCritics.ask(ctx, longestWait, 15*time.Second, question)
+	if errors.As(err, new(*wikidata.BusyError)) {
+		err = w.forCritics.ask(ctx, longestWait, 15*time.Second, question)
+	}
+	return found, err
 }
 
-// plot asks once, and does not wait when it is refused: plot-recovery has time for that.
-func (w *wikiLoad) plot(ctx context.Context, wikidataID string) (string, error) {
-	if w.gaveUp(&w.lostOnPlots) {
-		return "", errNotAsked
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	start := time.Now()
-	plot, err := w.client.GetWikipediaPlot(ctx, wikidataID)
-	if err != nil {
-		w.lostOnPlots.Add(int64(time.Since(start)))
-	}
+// plot never waits: plot-recovery has time for that.
+func (w *wikiLoad) plot(ctx context.Context, wikidataID string) (plot string, err error) {
+	err = w.forPlots.ask(ctx, 0, 30*time.Second, func(ctx context.Context) (err error) {
+		plot, err = w.client.GetWikipediaPlot(ctx, wikidataID)
+		return err
+	})
 	return plot, err
 }
 
-func (w *wikiLoad) gaveUp(lost *atomic.Int64) bool {
-	return time.Duration(lost.Load())/workers > patience+time.Since(w.began)/10
+// source is who answers one kind of question, for all workers of a load. When it got too many
+// questions, no title begins to ask before the time that it names. When it hangs, it would take up
+// to half a minute from each title, and days from a load: the load goes on without it for a while.
+type source struct {
+	began time.Time
+
+	mu     sync.Mutex
+	quiet  time.Time     // nobody asks before
+	why    error         // what the last question got in place of an answer
+	lost   time.Duration // since the last answer, the sum of all workers
+	waited time.Duration // until quiet, in the whole load, for each worker
+}
+
+// ask puts a question when the source may be asked, and lets all workers know how that went.
+func (s *source) ask(ctx context.Context, longestWait, limit time.Duration, question func(context.Context) error) error {
+	for {
+		pause, err := s.pause(longestWait)
+		if err != nil {
+			return err
+		}
+		if pause == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	start := time.Now()
+	err := question(ctx)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err == nil {
+		s.lost = 0
+		return nil
+	}
+	s.why = err
+	var pause time.Duration
+	if s.lost += time.Since(start); s.lost > patience {
+		pause = breather
+	}
+	var busy *wikidata.BusyError
+	if errors.As(err, &busy) {
+		pause = max(pause, busy.After)
+	}
+	if quiet := time.Now().Add(pause); quiet.After(s.quiet) {
+		s.quiet = quiet
+	}
+	return err
+}
+
+// pause returns how long a title has to wait before it asks. It returns an error when the title
+// shall go without an answer: when the wait is too long, when the source hangs, or when the load
+// already waited for half of its time and once more.
+func (s *source) pause(longestWait time.Duration) (time.Duration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pause := max(time.Until(s.quiet), 0)
+	if pause == 0 {
+		return 0, nil
+	}
+	if pause > longestWait || s.lost > patience || s.waited > longestWait+time.Since(s.began)/2 {
+		return 0, fmt.Errorf("not asked, because an earlier question got no answer: %v", s.why)
+	}
+	s.waited += pause / workers
+	return pause, nil
 }

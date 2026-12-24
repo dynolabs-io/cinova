@@ -86,7 +86,11 @@ func TestGetMovieEnrichment(t *testing.T) {
 	if err != nil || film.RTScore != -1 || film.MetaScore != -1 || film.IMDbScore != -1 || len(film.Awards) != 0 {
 		t.Errorf("an unknown film: %+v, %v", film, err)
 	}
-	for property, what := range map[string]string{"P444": "review scores of Q1", "P166": "awards of Q1", "P1411": "nominations of Q1"} {
+	for property, c := range map[string]struct {
+		what   string
+		score  float64 // what came before
+		awards int
+	}{"P444": {"review scores of Q1", -1, 0}, "P166": {"awards of Q1", 0.87, 0}, "P1411": {"nominations of Q1", 0.87, 1}} {
 		for answer, failure := range map[string]string{
 			"":            "deadline exceeded",
 			"503":         "status 503",
@@ -100,8 +104,11 @@ func TestGetMovieEnrichment(t *testing.T) {
 				}
 				return known[p]
 			})
-			if text := fmt.Sprint(err); film != nil || !strings.HasPrefix(text, what) || !strings.Contains(text, failure) || strings.Contains(text, "query=") {
-				t.Errorf("%s with %q: %+v, %v", what, answer, film, err)
+			if text := fmt.Sprint(err); !strings.HasPrefix(text, c.what) || !strings.Contains(text, failure) || strings.Contains(text, "query=") {
+				t.Errorf("%s with %q: %v", c.what, answer, err)
+			}
+			if film.RTScore != c.score || len(film.Awards) != c.awards {
+				t.Errorf("%s with %q: %+v", c.what, answer, film)
 			}
 		}
 	}
