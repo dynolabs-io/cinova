@@ -7,6 +7,7 @@
 #
 # gitleaks gets the content of each new object and no difference, which leaves out merges, binary files
 # and what a .gitattributes hides. It gets no names either: it takes .env.branch for an archive (.br).
+# Its rule for a Kubernetes Secret needs the ending .yaml, so each content has it.
 set -euo pipefail
 
 version=8.30.1
@@ -27,9 +28,21 @@ put() {
   mkdir "$work/new/$1"
   tr -d '\000' > "$work/one"
   for start in 1 45001; do
-    tail -c "+$start" "$work/one" | split -b 90000 --filter='{ echo; cat; } > "$FILE"' - "$work/new/$1/$start"
+    tail -c "+$start" "$work/one" | split -b 90000 --filter='{ echo; cat; } > "$FILE.yaml"' - "$work/new/$1/$start"
   done
 }
+
+# The rules of gitleaks, and two for keys of this project that they miss
+cat > "$work/rules.toml" <<'EOF'
+[extend]
+useDefault = true
+[[rules]]
+id = "tmdb-api-key"
+regex = '''(?is)tmdb.{0,40}?\b([0-9a-f]{32})\b'''
+[[rules]]
+id = "certificate-or-key-as-base64"
+regex = '''\bMII[A-Za-z0-9+/]{200,}'''
+EOF
 
 mkdir "$work/new"
 git rev-list --objects "$@" | git cat-file --batch-check='%(objecttype) %(objectname) %(rest)' | sed '/^tree /d' > "$work/objects"
@@ -41,9 +54,9 @@ cut -d ' ' -f 3- "$work/objects" | put names
 echo "ghp_$(head -c 999 /dev/urandom | base64 -w 0 | tr -dc 'a-zA-Z0-9' | cut -c 1-36)" | put canary
 
 echo "Read: $(grep -c '^commit ' "$work/objects" || true) commits, $(grep -c '^blob ' "$work/objects" || true) new files"
-# In this folder no .gitleaks.toml and no .gitleaksignore of a commit has an effect
+# A .gitleaks.toml or .gitleaksignore of a commit has no effect here
 cd "$work/new"
-env -u GITLEAKS_CONFIG -u GITLEAKS_CONFIG_TOML "$work/gitleaks" dir . --redact --no-banner --log-level error \
+"$work/gitleaks" dir . --config "$work/rules.toml" --redact --no-banner --log-level error \
   --ignore-gitleaks-allow --exit-code 0 --report-format json --report-path "$work/finds.json"
 # go.sum holds checksums, and the rule for unknown kinds takes some of them for keys
 sed -n -E 's/^blob ([0-9a-f]+) (.*\/)?go\.sum$/\1 generic-api-key/p' "$work/objects" > "$work/checksums"

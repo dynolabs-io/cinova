@@ -37,7 +37,7 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 
 ## Secrets policy
 
-**No secret may be committed to this repo.** `key-check.yml` runs [`scripts/key-check.sh`](../scripts/key-check.sh) for each pull request: it reads the new files, their names and the messages of the commits with the rules of gitleaks. It is a net against a mistake and stops no merge by itself. It does not see a password in the address of a database, nor into archives and other packed files (zip, PDF, Office), and in `go.sum` only keys of a known form. A pull request can change the check. What it finds is in the history already: end that key at its provider first, then repair the commit.
+**No secret may be committed to this repo.** `key-check.yml` runs [`scripts/key-check.sh`](../scripts/key-check.sh) for each pull request: it reads the new files, their names and the messages of the commits with the rules of gitleaks. It is a net against a mistake and stops no merge by itself. Green is no proof: it misses most short passwords, a password in the address of a database, some keys without a known form, and everything in archives and other packed files (zip, PDF, Office); in `go.sum` it finds only keys of a known form. A pull request can change the check. What it finds is in the history already: end that key at its provider first, then repair the commit.
 
 | Secret | Where it lives | Rotation |
 |---|---|---|
