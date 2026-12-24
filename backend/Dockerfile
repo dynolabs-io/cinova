@@ -11,12 +11,15 @@ RUN go mod download
 
 COPY . .
 
+# What the traces and metrics give as the version
+ARG VERSION=
+
 # Build both binaries with static linking
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
+    go build -trimpath -ldflags="-s -w -X github.com/dynolabs-io/cinova/backend/internal/telemetry.version=$VERSION" -o /out/api ./cmd/api
 
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -trimpath -ldflags="-s -w" -o /out/ingestion ./cmd/ingestion
+    go build -trimpath -ldflags="-s -w -X github.com/dynolabs-io/cinova/backend/internal/telemetry.version=$VERSION" -o /out/ingestion ./cmd/ingestion
 
 # ---- Final image ----
 FROM alpine:3.20

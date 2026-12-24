@@ -70,7 +70,7 @@ func (c cachedNames) GetTopNames(ctx context.Context, dimension, userID, country
 		err = c.cache.Set(ctx, key, string(data), homeCacheTTL)
 	}
 	if err != nil {
-		log.Warn().Err(err).Msg("failed to cache the names for home")
+		log.Warn().Err(err).Ctx(ctx).Msg("failed to cache the names for home")
 	}
 	return names, nil
 }
@@ -116,7 +116,7 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 
 	feed, err := buildHomeFeed(r.Context(), cachedNames{h.repo, h.cache}, userID, country, time.Now().UTC())
 	if err != nil {
-		log.Error().Err(err).Str("country", country).Bool("personalized", userID != "").Msg("GetHome")
+		log.Error().Err(err).Ctx(r.Context()).Str("country", country).Bool("personalized", userID != "").Msg("GetHome")
 	}
 	if feed == nil {
 		writeError(w, "internal_error", "failed to build home feed", http.StatusInternalServerError)
@@ -127,7 +127,7 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 	// is one without any row: the films may still be loading
 	if data, jsonErr := json.Marshal(feed); err == nil && jsonErr == nil && len(feed.Rows) > 0 {
 		if err := h.cache.Set(r.Context(), cacheKey, string(data), homeCacheTTL); err != nil {
-			log.Warn().Err(err).Msg("failed to cache home feed")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("failed to cache home feed")
 		}
 	}
 	w.Header().Set("X-Cache", "MISS")

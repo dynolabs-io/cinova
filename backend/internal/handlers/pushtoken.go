@@ -70,7 +70,7 @@ func (h *PushTokenHandler) RegisterPushToken(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if err != nil {
-		log.Error().Err(err).Str("owner", ownerID).Msg("RegisterPushToken")
+		log.Error().Err(err).Ctx(r.Context()).Msg("RegisterPushToken")
 		writeError(w, "internal_error", "failed to register device", http.StatusInternalServerError)
 		return
 	}
@@ -89,7 +89,7 @@ func (h *PushTokenHandler) DeletePushToken(w http.ResponseWriter, r *http.Reques
 	}
 	ownerID, _ := ownerInfo(r)
 	if err := h.store.DeleteOwnPushDevice(r.Context(), ownerID, req.Token); err != nil {
-		log.Error().Err(err).Str("owner", ownerID).Msg("DeletePushToken")
+		log.Error().Err(err).Ctx(r.Context()).Msg("DeletePushToken")
 		writeError(w, "internal_error", "failed to remove device", http.StatusInternalServerError)
 		return
 	}

@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dynolabs-io/cinova/backend/internal/config"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 const (
@@ -127,6 +128,7 @@ func runWorker() {
 	c, err := client.Dial(client.Options{
 		HostPort:  temporalAddress,
 		Namespace: config.TemporalNamespace(),
+		Logger:    telemetry.Library{},
 	})
 	if err != nil {
 		log.Fatal().Err(err).Str("address", temporalAddress).Msg("temporal: dial failed")

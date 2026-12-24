@@ -32,7 +32,7 @@ func (h *PersonHandler) GetPerson(w http.ResponseWriter, r *http.Request) {
 
 	person, err := h.repo.GetPerson(r.Context(), id)
 	if err != nil {
-		log.Error().Err(err).Int("id", id).Msg("GetPerson")
+		log.Error().Err(err).Ctx(r.Context()).Int("id", id).Msg("GetPerson")
 		if isNotFound(err) {
 			writeError(w, "not_found", fmt.Sprintf("person %d not found", id), http.StatusNotFound)
 			return

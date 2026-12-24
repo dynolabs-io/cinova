@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // PostgresStore wraps a pgxpool connection pool and provides Cinova-specific
@@ -30,6 +31,7 @@ func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 	cfg.MaxConnLifetime = 30 * time.Minute
 	// PostgreSQL would compile a query that looks expensive, which can take longer than to run it
 	cfg.ConnConfig.RuntimeParams["jit"] = "off"
+	cfg.ConnConfig.Tracer = telemetry.Queries{}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -43,6 +45,7 @@ func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 	if err := s.migrate(ctx); err != nil {
 		return nil, fmt.Errorf("postgres migrate: %w", err)
 	}
+	telemetry.Pool(pool)
 	return s, nil
 }
 

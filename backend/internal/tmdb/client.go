@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 const (
@@ -33,6 +34,7 @@ func NewClient(apiKey string) *Client {
 	return &Client{
 		apiKey: apiKey,
 		httpClient: &http.Client{
+			Transport: telemetry.Outgoing{},
 			Timeout: 30 * time.Second,
 		},
 	}

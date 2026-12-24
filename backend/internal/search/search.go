@@ -118,7 +118,7 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	if sessionID != "" {
 		allowed, remaining, err := h.redis.CheckRateLimit(r.Context(), sessionID)
 		if err != nil {
-			log.Warn().Err(err).Msg("rate limit check failed, allowing request")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("rate limit check failed, allowing request")
 		} else if !allowed {
 			w.Header().Set("X-RateLimit-Remaining", "0")
 			writeError(w, "rate_limited", "too many requests, please slow down", http.StatusTooManyRequests)
@@ -131,7 +131,7 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	// Check Redis cache
 	cached, err := h.redis.GetCachedSearchResults(r.Context(), q, country)
 	if err != nil {
-		log.Warn().Err(err).Msg("search cache read failed")
+		log.Warn().Err(err).Ctx(r.Context()).Msg("search cache read failed")
 	}
 	if cached != nil {
 		w.Header().Set("Content-Type", "application/json")
@@ -144,11 +144,11 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	filter, explanation, err := h.translateQuery(r.Context(), q, country)
 	understood := err == nil
 	if !understood {
-		log.Error().Err(err).Int("query_len", len(q)).Msg("axon translation failed, searching titles")
+		log.Error().Err(err).Ctx(r.Context()).Int("query_len", len(q)).Msg("axon translation failed, searching titles")
 		filter = graph.SearchFilter{Title: q}
 	} else {
 		// Not the texts: they are what the person typed
-		log.Info().Int("query_len", len(q)).Str("media_type", filter.MediaType).Bool("title", filter.Title != "").
+		log.Info().Ctx(r.Context()).Int("query_len", len(q)).Str("media_type", filter.MediaType).Bool("title", filter.Title != "").
 			Int("genres", len(filter.Genres)).Int("topics", len(filter.Topics)).
 			Int("people", len(filter.People)).Int("providers", len(filter.Providers)).
 			Bool("years", filter.MinYear+filter.MaxYear > 0).Msg("search filter")
@@ -156,7 +156,7 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 
 	results, err := h.titles.SearchTitles(r.Context(), filter, country, defaultLimit)
 	if err != nil {
-		log.Error().Err(err).Int("query_len", len(q)).Msg("search query failed")
+		log.Error().Err(err).Ctx(r.Context()).Int("query_len", len(q)).Msg("search query failed")
 		writeError(w, "internal_error", "search failed", http.StatusInternalServerError)
 		return
 	}
@@ -181,7 +181,7 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	// empty answer: the films may still be loading
 	if understood && len(results) > 0 {
 		if err := h.redis.CacheSearchResults(r.Context(), q, country, response); err != nil {
-			log.Warn().Err(err).Msg("failed to cache search results")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("failed to cache search results")
 		}
 	}
 
@@ -189,7 +189,7 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Cache", "MISS")
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(response); err != nil {
-		log.Error().Err(err).Msg("write search response")
+		log.Error().Err(err).Ctx(r.Context()).Msg("write search response")
 	}
 }
 

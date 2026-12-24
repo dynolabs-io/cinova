@@ -24,6 +24,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/notify"
 	"github.com/dynolabs-io/cinova/backend/internal/scoring"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 	"github.com/dynolabs-io/cinova/backend/internal/tmdb"
 	"github.com/dynolabs-io/cinova/backend/internal/wikidata"
 	"github.com/dynolabs-io/cinova/backend/internal/youtube"
@@ -48,6 +49,8 @@ func main() {
 	batchSize      := flag.Int("batch-size", 50, "number of items to process per batch in vertical-trailers mode")
 	flag.Parse()
 
+	start, flush := time.Now(), telemetry.Start("cinova-ingestion")
+
 	// Worker mode connects to Temporal and runs as a long-lived worker process.
 	// It does not need the full API config (no Postgres/Redis/JWT).
 	if *mode == "worker" {
@@ -59,13 +62,6 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed to load config")
 	}
-
-	level, err := zerolog.ParseLevel(cfg.LogLevel)
-	if err != nil {
-		level = zerolog.InfoLevel
-	}
-	zerolog.SetGlobalLevel(level)
-	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339})
 
 	ctx := context.Background()
 
@@ -108,7 +104,7 @@ func main() {
 			failed = append(failed, runDeltaTVIngestion(ctx, tmdbClient, wikiClient, repo, *country, limiter))
 		}
 	case "enrich-only":
-		enrichClient := enrichment.NewClient(cfg.AxonURL, cfg.AxonAPIKey, cfg.EnrichmentModel, axon.NewTransport(1, enrichment.CallLimit, idleModel(ctx, cfg.RedisURL)))
+		enrichClient := enrichment.NewClient(cfg.AxonURL, cfg.AxonAPIKey, cfg.EnrichmentModel, telemetry.ModelCalls("enrichment", axon.NewTransport(1, enrichment.CallLimit, idleModel(ctx, cfg.RedisURL))))
 		if *mediaType == "movie" || *mediaType == "all" {
 			failed = append(failed, runEnrichOnly(ctx, enrichClient, repo))
 		}
@@ -118,18 +114,19 @@ func main() {
 	case "plot-recovery":
 		failed = append(failed, runPlotRecovery(ctx, repo, wikiClient.GetWikipediaPlot, time.Minute))
 	case "assess":
-		runAssessment(ctx, repo)
+		failed = append(failed, runAssessment(ctx, repo))
 	case "vertical-trailers":
 		failed = append(failed, runVerticalTrailerIngestion(ctx, repo, youtube.NewVerticalFinder(cfg.YouTubeAPIKey).FindVerticalTrailer, *batchSize))
 	case "notify":
-		if err := runNotify(ctx, pg, cfg, tmdbClient, repo, limiter); err != nil {
-			log.Fatal().Err(err).Msg("notification run finished with errors")
-		}
+		failed = append(failed, runNotify(ctx, pg, cfg, tmdbClient, repo, limiter))
 	default:
 		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, vertical-trailers, notify, or worker")
 	}
 
-	stopOn(errors.Join(failed...))
+	err = errors.Join(failed...)
+	telemetry.JobEnded(*mode, start, err)
+	flush() // here, because stopOn ends the process
+	stopOn(err)
 	log.Info().Msg("ingestion complete")
 }
 
@@ -188,9 +185,9 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph.
 	log.Info().Int("total_ids", len(ids)).Int("min_votes", minVotes).Msg("bulk ID export fetched")
 
 	var (
-		processed atomic.Int64
+		processed = telemetry.Titles{Mode: "full", Done: true}
 		skipped   atomic.Int64
-		errors    atomic.Int64
+		errors    = telemetry.Titles{Mode: "full"}
 		start     = time.Now()
 		wiki      = newWikiLoad(wikiClient)
 	)
@@ -214,6 +211,8 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph.
 			if err := limiter.Wait(ctx); err != nil {
 				return
 			}
+			ctx, end := telemetry.Title(ctx, movieID)
+			defer end()
 
 			movie, err := fetchMovie(ctx, tmdbClient, wiki, movieID, country)
 			if isGone(err) {
@@ -287,9 +286,9 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 	log.Info().Int("total_ids", len(ids)).Int("min_votes", minVotes).Msg("TV bulk ID export fetched")
 
 	var (
-		processed atomic.Int64
+		processed = telemetry.Titles{Mode: "full", Done: true}
 		skipped   atomic.Int64
-		errors    atomic.Int64
+		errors    = telemetry.Titles{Mode: "full"}
 		start     = time.Now()
 		wiki      = newWikiLoad(wikiClient)
 	)
@@ -313,6 +312,8 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 			if err := limiter.Wait(ctx); err != nil {
 				return
 			}
+			ctx, end := telemetry.Title(ctx, showID)
+			defer end()
 
 			show, err := fetchTVShow(ctx, tmdbClient, wiki, showID, country)
 			if isGone(err) {
@@ -386,8 +387,8 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph
 	log.Info().Int("titles", len(allIDs)).Msg("delta IDs collected")
 
 	var (
-		processed atomic.Int64
-		errors    atomic.Int64
+		processed = telemetry.Titles{Mode: "delta", Done: true}
+		errors    = telemetry.Titles{Mode: "delta"}
 		start     = time.Now()
 		wiki      = newWikiLoad(wikiClient)
 	)
@@ -412,6 +413,8 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph
 			if err := limiter.Wait(ctx); err != nil {
 				return
 			}
+			ctx, end := telemetry.Title(ctx, movieID)
+			defer end()
 
 			movie, err := fetchMovie(ctx, tmdbClient, wiki, movieID, country)
 			if isGone(err) {
@@ -469,8 +472,8 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 	log.Info().Int("titles", len(allIDs)).Msg("delta TV IDs collected")
 
 	var (
-		processed atomic.Int64
-		errors    atomic.Int64
+		processed = telemetry.Titles{Mode: "delta", Done: true}
+		errors    = telemetry.Titles{Mode: "delta"}
 		start     = time.Now()
 		wiki      = newWikiLoad(wikiClient)
 	)
@@ -495,6 +498,8 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 			if err := limiter.Wait(ctx); err != nil {
 				return
 			}
+			ctx, end := telemetry.Title(ctx, showID)
+			defer end()
 
 			show, err := fetchTVShow(ctx, tmdbClient, wiki, showID, country)
 			if isGone(err) {
@@ -841,7 +846,11 @@ func askPatiently[T any](ctx context.Context, ask func(context.Context, string) 
 // It only evaluates titles where cinova_synopsis is populated (both phase 1 and
 // phase 2 complete), giving a true picture of end-to-end data quality.
 // Run with: --mode assess
-func runAssessment(ctx context.Context, repo *graph.Repository) {
+func runAssessment(ctx context.Context, repo *graph.Repository) error {
+	if !telemetry.TextLog() {
+		return logAssessment(ctx, repo)
+	}
+	var failed []error
 	const sampleSize = 100
 
 	pct := func(n, total int) string {
@@ -860,7 +869,7 @@ func runAssessment(ctx context.Context, repo *graph.Repository) {
 	// ── Movies ────────────────────────────────────────────────────────────────
 	mRep, err := repo.AssessEnrichedMovies(ctx, sampleSize)
 	if err != nil {
-		log.Error().Err(err).Msg("assessment: movies failed")
+		failed = append(failed, err)
 	} else {
 		log.Info().
 			Int("total_enriched", mRep.TotalEnriched).
@@ -903,7 +912,7 @@ func runAssessment(ctx context.Context, repo *graph.Repository) {
 	// ── TV Shows ──────────────────────────────────────────────────────────────
 	tvRep, err := repo.AssessEnrichedTVShows(ctx, sampleSize)
 	if err != nil {
-		log.Error().Err(err).Msg("assessment: tv shows failed")
+		failed = append(failed, err)
 	} else if tvRep.TotalEnriched == 0 {
 		log.Info().Msg("ASSESSMENT: no enriched TV shows yet")
 	} else {
@@ -944,6 +953,7 @@ func runAssessment(ctx context.Context, repo *graph.Repository) {
 		fmt.Printf("║  OVERALL:  %s  %.1f%%                    ║\n", bar(tvRep.PassRateOverall), tvRep.PassRateOverall*100)
 		fmt.Printf("╚══════════════════════════════════════════════════════════════╝\n\n")
 	}
+	return errors.Join(failed...)
 }
 
 // runQualityCheck samples recently ingested films and logs a structured
@@ -995,6 +1005,10 @@ type trailerStore interface {
 // A film whose search failed stays open. The third failure ends the run.
 func runVerticalTrailerIngestion(ctx context.Context, repo trailerStore, find func(title string, year int) (string, error), batchSize int) error {
 	var found, notFound, failed int
+	defer func() {
+		telemetry.JobTitles("vertical-trailers", true, found+notFound)
+		telemetry.JobTitles("vertical-trailers", false, failed)
+	}()
 	for {
 		movies, err := repo.GetMoviesWithoutVerticalTrailer(ctx, batchSize)
 		if err != nil {

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // ErrQuotaExceeded is returned when the YouTube Data API daily quota is exhausted.
@@ -29,8 +31,8 @@ type VerticalFinder struct {
 
 func NewVerticalFinder(apiKey string) *VerticalFinder {
 	return &VerticalFinder{
-		apiKey: apiKey,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		apiKey:     apiKey,
+		httpClient: &http.Client{Timeout: 10 * time.Second, Transport: telemetry.Outgoing{}},
 	}
 }
 
@@ -105,8 +107,8 @@ func (f *VerticalFinder) search(query string) ([]string, error) {
 	params.Set("q", query)
 	params.Set("type", "video")
 	params.Set("maxResults", "5")
-	params.Set("videoDuration", "short")    // under 4 minutes
-	params.Set("videoEmbeddable", "true")   // only embeddable videos
+	params.Set("videoDuration", "short")  // under 4 minutes
+	params.Set("videoEmbeddable", "true") // only embeddable videos
 	params.Set("key", f.apiKey)
 
 	var result struct {

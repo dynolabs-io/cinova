@@ -44,7 +44,7 @@ func chatOwner(r *http.Request) models.ChatOwner {
 func (h *ChatHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 	sessions, err := h.pg.ListChatSessions(r.Context(), chatOwner(r), chatSessionsLimit)
 	if err != nil {
-		log.Error().Err(err).Msg("chat sessions: list")
+		log.Error().Err(err).Ctx(r.Context()).Msg("chat sessions: list")
 		writeError(w, "internal_error", "failed to fetch chat sessions", http.StatusInternalServerError)
 		return
 	}
@@ -57,7 +57,7 @@ func (h *ChatHandler) GetSessionMessages(w http.ResponseWriter, r *http.Request)
 	convID := chi.URLParam(r, "conv_id")
 	messages, err := h.pg.GetChatHistory(r.Context(), chatOwner(r), convID, chatSessionMsgsLimit)
 	if err != nil {
-		log.Error().Err(err).Msg("chat sessions: messages")
+		log.Error().Err(err).Ctx(r.Context()).Msg("chat sessions: messages")
 		writeError(w, "internal_error", "failed to fetch chat messages", http.StatusInternalServerError)
 		return
 	}
