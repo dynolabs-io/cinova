@@ -3,8 +3,8 @@ name: ios-build-iogrid
 # Proves that the app still builds for iPhone, on a Mac of ioGrid. Signs nothing:
 # ios.yml makes the releases, and no Apple key goes into an order.
 #
-# After a merge that can break the build, and by hand. Never for a pull request: its
-# code could read the key. The line "if" below
+# After a merge that touches the native side of the app, and by hand; ci.yml bundles the
+# rest of the app. Never for a pull request: its code could read the key. The line "if" below
 # keeps away a start from an old branch by mistake. It does not protect the key from people
 # who may write to this repository: they can change it in a branch.
 on:
@@ -32,7 +32,7 @@ permissions:
 
 # ioGrid has one Mac: a new start replaces the same build that still waits or runs.
 concurrency:
-  group: ios-build-iogrid-${{ inputs.simulator && 'simulator' || 'archive' }}
+  group: ios-build-iogrid-${{ github.ref }}-${{ github.event_name }}-${{ inputs.simulator && 'simulator' || 'archive' }}
   cancel-in-progress: true
 
 jobs:

@@ -130,7 +130,8 @@ GitOps:
 ┌──────────────────────────────────────────────────────────┐
 │  GitHub Actions (dynolabs-io/cinova)                     │
 │  backend/**  → tests → build → push GHCR                 │
-│  mobile/**   → ci.yml: tsc + lint (ubuntu-latest)        │
+│  mobile/**   → ci.yml: tsc + lint + bundle (ubuntu)      │
+│  native side → ios-build-iogrid.yml: archive, not signed │
 │  by hand     → ios.yml: macos-latest                     │
 │                  │ prebuild → patch Podfile              │
 │                  │ → sim build + Maestro E2E gate        │
