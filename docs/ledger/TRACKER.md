@@ -39,7 +39,7 @@ What is not proven: nothing has run on a phone or with production data.
 
 | # | Title | Note |
 |---|---|---|
-| 49 | Push notifications | "Now streaming" alerts and a weekly recommendation. Delivery needs an APNs key in Expo and a real phone. "Leaving soon" is not built: no data source |
+| 49 | Push notifications | "Now streaming" alerts and a weekly recommendation. Delivery needs an APNs key in Expo, for Android a Firebase project, and a real phone. "Leaving soon" is not built: no data source |
 | 81 | IMDb / RT / Metacritic scores | Films show scores only after they are ingested again |
 | 83 | Rating dialog on reels | Was marked UAT passed, but reels still sent a fixed 8. The real dialog is new |
 | 88 | Personalised home feed | No AI-chat row. Reasons come from the stored synopsis or the row |

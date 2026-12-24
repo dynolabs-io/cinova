@@ -184,15 +184,23 @@ Single workflow `ios.yml`, started by hand. End-to-end on a `macos-latest` GitHu
 
 ### Build the Android app
 
-With Java 17, Node 22 or newer and the Android SDK (platform 36, build tools 36.0.0, NDK 27.1.12297006), in `mobile/`:
+With Java 17, Node 22 or newer and the Android SDK (platform 36, build tools 35.0.0 and 36.0.0, NDK 27.1.12297006, CMake 3.22.1), in `mobile/`:
 
 ```bash
 npm install --legacy-peer-deps
 CI=1 npx expo prebuild --platform android --no-install --clean
-cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+cd android
+EXPO_PUBLIC_API_URL=https://your-server.example EXPO_PUBLIC_PUSH=off ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
 ```
 
-The app is `app/build/outputs/apk/release/app-release.apk`, for phones with a 64-bit ARM processor. It is signed with the public debug key of React Native, so it is good for a trial and for nothing else: a store build needs a key of our own, and there is none yet. Push notifications on Android also need a Firebase project, and there is none either. `EXPO_PUBLIC_API_URL` works as for the [iPhone](#build-the-iphone-app-without-signing).
+The result is `mobile/android/app/build/outputs/apk/release/app-release.apk`, for phones with a 64-bit ARM processor.
+
+- **Name your own server.** The default address is the old installation, which is switched off. It has to be `https`: Android refuses plain `http` in a release build.
+- `EXPO_PUBLIC_PUSH=off` hides the notifications. On Android they need a Firebase project, and there is none yet.
+- The app is signed with the public debug key of React Native: good for a trial, not for a store. Google Play wants an app bundle (`./gradlew bundleRelease`) signed with a key of our own (#111). Whether the Expo account holds one from earlier builds has not been looked up.
+- Expo writes two commands into `mobile/package.json` during the build. Do not commit them.
+
+`mobile/eas.json` is for Expo's build service. No workflow uses it any more.
 
 ## Go back to an older version
 
