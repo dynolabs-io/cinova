@@ -85,7 +85,7 @@ const (
 	pageJoin    = ` FROM page JOIN titles t USING (media_type, tmdb_id) ORDER BY page.place`
 	pageTail    = pageColumns + pageJoin
 
-	// available is the condition that a title can be streamed, rented or bought in the country $1.
+	// available is the condition that a title is offered in any way in the country $1.
 	available = `EXISTS (
 		SELECT 1 FROM title_providers a
 		WHERE a.media_type = t.media_type AND a.tmdb_id = t.tmdb_id AND a.country = $1)`
