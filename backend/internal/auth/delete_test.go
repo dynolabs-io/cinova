@@ -60,7 +60,7 @@ func TestDeleteAccount(t *testing.T) {
 	if found, err := pg.UserExists(ctx, user); err != nil || found {
 		t.Errorf("the account is still there: %v, %v", found, err)
 	}
-	if cached, _ := redis.GetCachedRecommendations(ctx, user, "US"); cached != nil {
+	if cached, _ := redis.Get(ctx, "cinova:rec:"+user+":US"); cached != "" {
 		t.Errorf("still cached: %s", cached)
 	}
 

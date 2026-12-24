@@ -44,14 +44,14 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 	_, limit := pageOf(r)
 
 	subjectID, _ := ownerInfo(r)
-	cacheKey := fmt.Sprintf("cinova:rec:%s:%s", subjectID, country)
+	cacheKey := fmt.Sprintf("cinova:rec:%s:%s:%d", subjectID, country, limit)
 
 	// Try cache first
-	if cached, err := h.redis.GetCachedRecommendations(r.Context(), subjectID, country); err == nil && cached != nil {
+	if cached, err := h.redis.Get(r.Context(), cacheKey); err == nil && cached != "" {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Cache", "HIT")
 		w.WriteHeader(http.StatusOK)
-		w.Write(cached)
+		w.Write([]byte(cached))
 		return
 	}
 

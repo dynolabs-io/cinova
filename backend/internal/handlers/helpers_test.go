@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -93,10 +94,18 @@ func TestNoListIsLongerThanAHundred(t *testing.T) {
 	}
 
 	films := &limits{}
-	req := httptest.NewRequest("GET", "/?limit=30000&country="+country, nil)
+	req := httptest.NewRequest("GET", "/?limit=30000&country="+country, nil).WithContext(auth.WithOwner(ctx, uuid.NewString(), "", false))
 	rec := httptest.NewRecorder()
-	(&RecommendHandler{repo: films, redis: redis}).GetRecommendations(rec, req.WithContext(auth.WithOwner(ctx, uuid.NewString(), "", false)))
+	(&RecommendHandler{repo: films, redis: redis}).GetRecommendations(rec, req)
 	if len(films.asked) != 2 || films.asked[0] != 100 || films.asked[1] != 100 || !strings.Contains(rec.Body.String(), `"results":[]`) {
 		t.Errorf("recommendations: asked for %v, %s", films.asked, rec.Body)
+	}
+	for limit, cache := range map[int]string{1: "MISS", 100: "HIT"} { // a cached hundred is no answer for one
+		rec = httptest.NewRecorder()
+		again := httptest.NewRequest("GET", fmt.Sprintf("/?limit=%d&country=%s", limit, country), nil)
+		(&RecommendHandler{repo: films, redis: redis}).GetRecommendations(rec, again.WithContext(req.Context()))
+		if got := rec.Header().Get("X-Cache"); got != cache {
+			t.Errorf("recommendations, %d after a hundred: %q, want %s", limit, got, cache)
+		}
 	}
 }
