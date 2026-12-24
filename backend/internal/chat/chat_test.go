@@ -49,6 +49,16 @@ func says(content string) string {
 	return `{"choices":[{"message":{"content":` + string(b) + `}}]}`
 }
 
+// streamed is a piece of an answer that is streamed, and ended is its end.
+func streamed(text string) string {
+	b, _ := json.Marshal(text)
+	return `data: {"choices":[{"delta":{"content":` + string(b) + `},"finish_reason":null}]}` + "\n\n"
+}
+
+func ended(reason string) string {
+	return `data: {"choices":[{"delta":{},"finish_reason":"` + reason + `"}]}` + "\n\ndata: [DONE]\n\n"
+}
+
 type fakeMessages struct{ kept []string }
 
 func (f *fakeMessages) SaveChatMessage(_ context.Context, _ models.ChatOwner, _, _, content string) (int64, error) {
@@ -96,13 +106,7 @@ func TestAQuestionBackWithoutFilms(t *testing.T) {
 }
 
 func TestOnlyAWholeStreamIsAnAnswer(t *testing.T) {
-	text := func(s string) string {
-		b, _ := json.Marshal(s)
-		return `data: {"choices":[{"delta":{"content":` + string(b) + `},"finish_reason":null}]}` + "\n\n"
-	}
-	end := func(reason string) string {
-		return `data: {"choices":[{"delta":{},"finish_reason":"` + reason + `"}]}` + "\n\ndata: [DONE]\n\n"
-	}
+	text, end := streamed, ended
 	recs := `[{"tmdb_id":949,"title":"Heat","reason":"Tense"}]`
 	for name, c := range map[string]struct{ stream, reply, recs, failure string }{
 		"whole":           {text("Two thieves.||") + text("|"+recs) + end("stop"), "Two thieves.", recs, ""},

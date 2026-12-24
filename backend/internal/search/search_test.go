@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -42,7 +43,7 @@ func TestParseFilterLimitsWhatTheModelSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := graph.SearchFilter{Title: strings.Repeat("é", maxTextLen), Topics: []string{"a", "b", "c", "d", "e"}}
+	want := graph.SearchFilter{Title: strings.Repeat("é", axon.MaxText), Topics: []string{"a", "b", "c", "d", "e"}}
 	if !reflect.DeepEqual(got, want) || len(explanation) != maxReplyLen {
 		t.Fatalf("got %+v, explanation of %d", got, len(explanation))
 	}

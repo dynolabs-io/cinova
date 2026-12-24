@@ -72,14 +72,7 @@ func ChatWorkflow(ctx workflow.Context, input ChatInput) (*ChatOutput, error) {
 	progress = "fetching_candidates"
 
 	// ── Build ChatFilters (mirrors logic in chat.Service) ─────────────────
-	minScore := intentOut.MinScore
-	if minScore <= 0 {
-		minScore = 40
-	}
-	if len(intentOut.Directors) > 0 || len(intentOut.Actors) > 0 || intentOut.Language != "" {
-		minScore = 0
-	}
-	filters := graph.ChatFilters{
+	filters := chat.Filters(graph.ChatFilters{
 		Genres:     intentOut.Genres,
 		Themes:     intentOut.Themes,
 		Moods:      intentOut.Moods,
@@ -90,8 +83,8 @@ func ChatWorkflow(ctx workflow.Context, input ChatInput) (*ChatOutput, error) {
 		MaxRuntime: intentOut.MaxRuntime,
 		MinYear:    intentOut.MinYear,
 		MaxYear:    intentOut.MaxYear,
-		MinScore:   minScore,
-	}
+		MinScore:   intentOut.MinScore,
+	}, 40)
 
 	// ── Activity 2: Fetch Candidates ──────────────────────────────────────
 	fetchAO := workflow.ActivityOptions{

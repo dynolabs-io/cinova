@@ -293,16 +293,7 @@ func (s *Service) Chat(
 	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// ── Pass 1b: build graph filters ──────────────────────────────────────
-	minScore := intent.MinScore
-	if minScore <= 0 {
-		minScore = defaultMinScore
-	}
-	// No score floor when the user is searching by specific person or language —
-	// every ingested title by that director/actor/in that language must be shown.
-	if len(intent.Directors) > 0 || len(intent.Actors) > 0 || intent.Language != "" {
-		minScore = 0
-	}
-	filters := graph.ChatFilters{
+	filters := Filters(graph.ChatFilters{
 		Genres:     intent.Genres,
 		Themes:     intent.Themes,
 		Moods:      intent.Moods,
@@ -313,8 +304,8 @@ func (s *Service) Chat(
 		MaxRuntime: intent.MaxRuntime,
 		MinYear:    intent.MinYear,
 		MaxYear:    intent.MaxYear,
-		MinScore:   minScore,
-	}
+		MinScore:   intent.MinScore,
+	}, defaultMinScore)
 
 	// ── Query candidates (tiered fallback) ────────────────────────────────
 	candidates, providerDropped := s.fetchCandidates(ctx, filters, country)
@@ -626,15 +617,7 @@ func (s *Service) StreamChat(
 	userCtx := s.userContext(ctx, userID, sessionID)
 
 	// Build filters
-	minScore := intent.MinScore
-	if minScore <= 0 {
-		minScore = defaultMinScore
-	}
-	// No score floor for director/actor/language searches
-	if len(intent.Directors) > 0 || len(intent.Actors) > 0 || intent.Language != "" {
-		minScore = 0
-	}
-	filters := graph.ChatFilters{
+	filters := Filters(graph.ChatFilters{
 		Genres:     intent.Genres,
 		Themes:     intent.Themes,
 		Moods:      intent.Moods,
@@ -645,8 +628,8 @@ func (s *Service) StreamChat(
 		MaxRuntime: intent.MaxRuntime,
 		MinYear:    intent.MinYear,
 		MaxYear:    intent.MaxYear,
-		MinScore:   minScore,
-	}
+		MinScore:   intent.MinScore,
+	}, defaultMinScore)
 
 	sendSSE(map[string]string{"type": "status", "text": "Searching films…"})
 
