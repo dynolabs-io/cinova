@@ -142,7 +142,8 @@ func TestALoadKnowsWhenNothingIsOffered(t *testing.T) {
 		offers  int
 	}{
 		``:                                  {"", 0},
-		`,"watch/providers":{"results":{}}`: {"US", 0},
+		`,"watch/providers":{"results":{}}`: {"", 0},
+		`,"watch/providers":{"results":{"DE":{"ads":[{"provider_id":73}]}}}`: {"US", 0},
 		`,"watch/providers":{"results":{"US":{"ads":[{"provider_id":73}]}}}`: {"US", 1},
 	} {
 		replaceNetwork(t, func(r *http.Request) (*http.Response, error) {
