@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	expoTokenPattern = regexp.MustCompile(`^Expo(nent)?PushToken\[[^\[\]\s]{1,200}\]$`)
+	expoTokenPattern = regexp.MustCompile(`^Expo(nent)?PushToken\[[^\[\]\s\x00]{1,200}\]$`)
 	countryPattern   = regexp.MustCompile(`^[A-Z]{2}$`)
 )
 
@@ -83,8 +83,8 @@ func (h *PushTokenHandler) DeletePushToken(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Token string `json:"token"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
-		writeError(w, "bad_request", "token is required", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !expoTokenPattern.MatchString(req.Token) {
+		writeError(w, "bad_request", "token must be an Expo push token", http.StatusBadRequest)
 		return
 	}
 	ownerID, _ := ownerInfo(r)

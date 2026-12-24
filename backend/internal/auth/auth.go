@@ -81,6 +81,15 @@ func (h *Handler) takeTurn(ctx context.Context) (done func(), ok bool) {
 	}
 }
 
+// maxText is the length in bytes of an email address, a name or a device ID. None needs more, and an
+// index of PostgreSQL takes no text of a few thousand.
+const maxText = 320
+
+// storable tells whether PostgreSQL takes s: it refuses a text with a zero byte.
+func storable(s string) bool {
+	return len(s) <= maxText && !strings.ContainsRune(s, 0)
+}
+
 // AnonymousHandler handles POST /api/v1/auth/anonymous.
 // Returns a JWT for the device's current anonymous session, or for a new one.
 // The app calls this each time its access token expires, so the session has to
@@ -89,6 +98,11 @@ func (h *Handler) AnonymousHandler(w http.ResponseWriter, r *http.Request) {
 	var req models.AnonymousRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err.Error() != "EOF" {
 		writeError(w, "invalid_request", "cannot decode request body", http.StatusBadRequest)
+		return
+	}
+
+	if !storable(req.DeviceID) {
+		writeError(w, "invalid_request", "device_id is not valid", http.StatusBadRequest)
 		return
 	}
 
@@ -124,8 +138,13 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Email == "" || req.Password == "" || strings.ContainsRune(req.Email, 0) {
-		writeError(w, "invalid_request", "email and password are required", http.StatusBadRequest)
+	if req.Email == "" || req.Password == "" || !storable(req.Email) {
+		writeError(w, "invalid_request", "a valid email and a password are required", http.StatusBadRequest)
+		return
+	}
+
+	if !storable(req.DisplayName) {
+		writeError(w, "invalid_request", "display_name is not valid", http.StatusBadRequest)
 		return
 	}
 
@@ -194,8 +213,8 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Email == "" || req.Password == "" || strings.ContainsRune(req.Email, 0) {
-		writeError(w, "invalid_request", "email and password are required", http.StatusBadRequest)
+	if req.Email == "" || req.Password == "" || !storable(req.Email) {
+		writeError(w, "invalid_request", "a valid email and a password are required", http.StatusBadRequest)
 		return
 	}
 
@@ -258,7 +277,7 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // mergeOnSignIn moves what the device did anonymously to the account that signs in.
 // A failure does not stop the sign-in: RefreshHandler tries again later.
 func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
-	if clientID == "" {
+	if uuid.Validate(clientID) != nil { // none, or the placeholder of a client without a device ID
 		return
 	}
 	// The app gives up on a sign-in after 15 seconds, and it can have waited for its turn before

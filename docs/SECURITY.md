@@ -62,7 +62,7 @@ Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not c
 | **Tampering** — modified watchlist | Direct DB write | DB access only from API pods; pod NetworkPolicy blocks lateral traffic |
 | **Repudiation** — "I didn't rate that" | User claims a rating wasn't theirs | All write endpoints are JWT-authenticated; user_id stamped on every interaction row; Langfuse trace per AI call |
 | **Information disclosure** — leaked email/watchlist | DB dump / API enumeration | API enforces `user_id == jwt.sub`; no PII in logs |
-| **DoS** — flood what costs a model call | Naïve client / abuse | Valkey-backed limits for an account or an anonymous session: 30 searches a minute, 30 messages of at most 500 characters and 30 recordings in ten minutes; a new anonymous session starts a new count. No limit per address: a caller can write the headers that name it. `AXON_MAX_CALLS` limits the calls to the model at the same time; Axon side has its own quota |
+| **DoS** — flood what costs a model call | Naïve client / abuse | Valkey-backed limits for an account or an anonymous session: 30 searches a minute, 30 messages of at most 500 characters and 30 recordings in ten minutes; a new anonymous session starts a new count. No limit per address: a caller can write the headers that name it. A request has at most 64 KB, a recording 26 MB. `AXON_MAX_CALLS` limits the calls to the model at the same time; Axon side has its own quota |
 | **Elevation of privilege** — anonymous → admin | Privilege escalation | No admin role exists in the API; admin actions are out-of-band via cluster kubectl |
 
 ## Cryptography

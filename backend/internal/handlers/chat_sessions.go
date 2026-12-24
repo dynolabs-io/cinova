@@ -19,11 +19,11 @@ const (
 
 // conversationID returns the conversation a message belongs to. Clients that send
 // none get one conversation per owner: the anonymous session, or the user, whose
-// tokens carry no session ID. ok is false when the client's ID is too long.
+// tokens carry no session ID. ok is false when the client's ID is too long or cannot be stored.
 func conversationID(requested, userID, sessionID string) (id string, ok bool) {
 	switch {
 	case requested != "":
-		return requested, len(requested) <= maxConvIDLen
+		return requested, len(requested) <= maxConvIDLen && storable(requested)
 	case sessionID != "":
 		return sessionID, true
 	default:
@@ -55,6 +55,10 @@ func (h *ChatHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 // A conversation of someone else looks the same as one that does not exist.
 func (h *ChatHandler) GetSessionMessages(w http.ResponseWriter, r *http.Request) {
 	convID := chi.URLParam(r, "conv_id")
+	if !storable(convID) {
+		writeError(w, "not_found", "conversation not found", http.StatusNotFound)
+		return
+	}
 	messages, err := h.pg.GetChatHistory(r.Context(), chatOwner(r), convID, chatSessionMsgsLimit)
 	if err != nil {
 		log.Error().Err(err).Ctx(r.Context()).Msg("chat sessions: messages")

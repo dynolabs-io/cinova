@@ -8,12 +8,9 @@ appId: io.dynolabs.cinova
 # so there's no visible "Home" text to assert on. Adding testIDs would
 # require an app code change + rebuild.
 #
-# Why we don't assert on Home content: cinova's Home tab pre-fetches
-# `getDiscoverFeed` from api.cinova.openova.io. The backend is intentionally
-# scaled-to-0 in dev (openova-private commit faeffea2 suspended the Flux
-# Kustomization), so Home renders an empty state. That's by design, not a
-# bug — asserting visible content would couple the build gate to a live
-# backend.
+# Why we don't assert on Home content: Home asks the back-end the app was built
+# for (EXPO_PUBLIC_API_URL). A build does not depend on a back-end that runs, and
+# without one Home has no films.
 #
 # The native-crash detection in the workflow (grep over sim.log for SIGABRT
 # / EXC_BAD_ACCESS / "Terminating app due to uncaught exception") is the

@@ -48,8 +48,8 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "invalid_request", "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	if n := utf8.RuneCountInString(req.Message); n == 0 || n > maxMessage {
-		writeError(w, "invalid_request", "message must have 1 to 500 characters", http.StatusBadRequest)
+	if n := utf8.RuneCountInString(req.Message); n == 0 || n > maxMessage || !storable(req.Message) {
+		writeError(w, "invalid_request", "message must have 1 to 500 characters and no zero byte", http.StatusBadRequest)
 		return
 	}
 
@@ -66,7 +66,7 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 
 	convID, ok := conversationID(req.ConvID, userID, sessionID)
 	if !ok {
-		writeError(w, "invalid_request", "conv_id is too long", http.StatusBadRequest)
+		writeError(w, "invalid_request", "conv_id is too long or has a zero byte", http.StatusBadRequest)
 		return
 	}
 
@@ -156,8 +156,8 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "invalid_request", "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	if n := utf8.RuneCountInString(req.Message); n == 0 || n > maxMessage {
-		writeError(w, "invalid_request", "message must have 1 to 500 characters", http.StatusBadRequest)
+	if n := utf8.RuneCountInString(req.Message); n == 0 || n > maxMessage || !storable(req.Message) {
+		writeError(w, "invalid_request", "message must have 1 to 500 characters and no zero byte", http.StatusBadRequest)
 		return
 	}
 
@@ -174,7 +174,7 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 
 	convID, validConv := conversationID(req.ConvID, userID, sessionID)
 	if !validConv {
-		writeError(w, "invalid_request", "conv_id is too long", http.StatusBadRequest)
+		writeError(w, "invalid_request", "conv_id is too long or has a zero byte", http.StatusBadRequest)
 		return
 	}
 

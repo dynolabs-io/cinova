@@ -27,6 +27,12 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/workflow"
 )
 
+// The size in bytes of what a caller may send.
+const (
+	maxJSON      = 64 << 10
+	maxRecording = 26 << 20 // one of 25 MB in its form
+)
+
 func main() {
 	defer telemetry.Start("cinova-api")()
 
@@ -115,6 +121,7 @@ func main() {
 
 	// Internal routes (cluster-only — not exposed via ingress)
 	r.Route("/internal/v1", func(r chi.Router) {
+		r.Use(middleware.RequestSize(maxJSON))
 		r.Post("/candidates", candidatesHandler.GetCandidates)
 	})
 
@@ -148,6 +155,7 @@ func main() {
 	r.Route("/api/v1", func(r chi.Router) {
 		// Auth routes (no session required)
 		r.Route("/auth", func(r chi.Router) {
+			r.Use(middleware.RequestSize(maxJSON))
 			r.Post("/anonymous", authHandler.AnonymousHandler)
 			r.Post("/signup", authHandler.SignupHandler)
 			r.Post("/login", authHandler.LoginHandler)
@@ -174,8 +182,12 @@ func main() {
 			r.Get("/recommend", recommendHandler.GetRecommendations)
 			r.Get("/home", homeHandler.GetHome)
 
+			// Not in the route below: a recording is larger than its other requests
+			r.With(middleware.RequestSize(maxRecording), handlers.Costly(rdb, "stt")).Post("/me/stt", sttHandler.Transcribe)
+
 			// User interaction routes
 			r.Route("/me", func(r chi.Router) {
+				r.Use(middleware.RequestSize(maxJSON))
 				r.Delete("/", authHandler.DeleteAccountHandler)
 				r.Post("/rate", interactionHandler.Rate)
 				r.Post("/save", interactionHandler.Save)
@@ -190,7 +202,6 @@ func main() {
 				r.With(handlers.Costly(rdb, "chat")).Post("/chat/stream", chatHandler.ChatStream)
 				r.Get("/chat/sessions", chatHandler.ListSessions)
 				r.Get("/chat/sessions/{conv_id}/messages", chatHandler.GetSessionMessages)
-				r.With(handlers.Costly(rdb, "stt")).Post("/stt", sttHandler.Transcribe)
 			})
 		})
 	})
