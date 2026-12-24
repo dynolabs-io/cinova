@@ -3,12 +3,15 @@ package store
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 	"github.com/dynolabs-io/cinova/backend/internal/owner"
@@ -68,6 +71,83 @@ func findDevice(t *testing.T, s *PostgresStore, ctx context.Context, token strin
 func TestMigrationCanRunAgain(t *testing.T) {
 	s, ctx := testStore(t)
 	must(t, s.migrate(ctx))
+}
+
+// The tables of earlier versions: messages without conversations, and the nightly copies of the
+// ratings and watchlists.
+const oldTables = `
+CREATE TABLE users (
+    id            TEXT PRIMARY KEY,
+    email         TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    display_name  TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE anonymous_sessions (
+    uuid       TEXT PRIMARY KEY,
+    device_id  TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    merged_at  TIMESTAMPTZ,
+    user_id    TEXT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE TABLE chat_messages (
+    id         BIGSERIAL   PRIMARY KEY,
+    user_id    TEXT,
+    session_id TEXT        NOT NULL,
+    role       TEXT        NOT NULL,
+    content    TEXT        NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE user_copies (taken_at TIMESTAMPTZ PRIMARY KEY, records INTEGER NOT NULL);
+CREATE TABLE user_copy_records (
+    taken_at TIMESTAMPTZ NOT NULL REFERENCES user_copies(taken_at) ON DELETE CASCADE,
+    owner_id TEXT NOT NULL,
+    tmdb_id  BIGINT NOT NULL,
+    PRIMARY KEY (taken_at, owner_id, tmdb_id)
+);
+INSERT INTO users (id, email, password_hash) VALUES ('ann', 'ann@example.com', 'hash');
+INSERT INTO anonymous_sessions (uuid) VALUES ('phone');
+INSERT INTO chat_messages (user_id, session_id, role, content) VALUES
+    ('ann', '', 'user', 'Hello'), (NULL, 'phone', 'user', 'Hello');
+INSERT INTO user_copies VALUES (now(), 1);
+INSERT INTO user_copy_records SELECT taken_at, 'ann', 949 FROM user_copies;`
+
+func TestTheStartOnAnOldDatabase(t *testing.T) {
+	address := os.Getenv("TEST_DATABASE_URL")
+	if address == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, address)
+	must(t, err)
+	t.Cleanup(func() { _ = conn.Close(ctx) })
+	// The other tests use the public schema at the same time
+	schema := "store_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	_, err = conn.Exec(ctx, `CREATE SCHEMA `+schema+`; SET search_path TO `+schema+`;`+oldTables)
+	must(t, err)
+	t.Cleanup(func() {
+		_, err := conn.Exec(ctx, `DROP SCHEMA `+schema+` CASCADE`)
+		must(t, err)
+	})
+
+	u, err := url.Parse(address)
+	must(t, err)
+	q := u.Query()
+	q.Set("search_path", schema)
+	u.RawQuery = q.Encode()
+	s, err := NewPostgresStore(ctx, u.String())
+	must(t, err)
+	t.Cleanup(s.Close)
+
+	var got string
+	must(t, s.pool.QueryRow(ctx, `
+		SELECT concat_ws(', ', to_regclass('user_copies'), to_regclass('user_copy_records'),
+			(SELECT string_agg(id, ' ') FROM users), (SELECT string_agg(uuid, ' ') FROM anonymous_sessions),
+			(SELECT string_agg(conv_id, ' ' ORDER BY id) FROM chat_messages))`).Scan(&got))
+	if want := "ann, phone, ann phone"; got != want {
+		t.Errorf("accounts, sessions and conversations: %q, want %q and no copies", got, want)
+	}
 }
 
 func TestPushDevices(t *testing.T) {

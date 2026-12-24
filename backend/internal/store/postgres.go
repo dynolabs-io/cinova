@@ -148,7 +148,13 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 	if _, err := s.pool.Exec(ctx, ddl); err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `SELECT pg_advisory_xact_lock(811023740);`+CatalogSchema)
+	// The version with Neo4j copied ratings and watchlists every night. Deleting an account no longer
+	// reaches the copies, so they go. They go first: that version, which may still run beside this
+	// one, deletes from the copies before it deletes from users
+	_, err := s.pool.Exec(ctx, `
+SELECT pg_advisory_xact_lock(811023740);
+DROP TABLE IF EXISTS user_copies, user_copy_records;
+`+CatalogSchema)
 	return err
 }
 

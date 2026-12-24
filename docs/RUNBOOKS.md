@@ -220,13 +220,11 @@ VACUUM (ANALYZE);
 
 ### From a version with Neo4j
 
-Nothing is moved: a new version starts with empty catalogue tables and loads the films. If the ratings and watchlists of the old installation are wanted, its last version (commit `f96f4a2`) writes them to `user_copies` with `--mode=copy-users`, and a small tool of its own has to read them from there.
+Nothing is moved: a new version starts with empty catalogue tables and loads the films. Its first start drops the nightly copies of the ratings and watchlists, because deleting an account no longer reaches them. Accounts, sign-ins, conversations and devices stay.
 
-Deleting an account does not reach these copies any more. So drop them as soon as nobody needs them, and delete the Temporal schedule `cinova-users-copy-daily`:
+Whoever wants the old ratings and watchlists reads them before the new version starts on this database: the last version with Neo4j (commit `f96f4a2`) writes them to `user_copies` and `user_copy_records` with `--mode=copy-users`. After that start, only the volume of Neo4j still has them.
 
-```sql
-DROP TABLE user_copy_records, user_copies;
-```
+From that start on, an old version that still runs beside the new one can delete no account: stop it. Delete the Temporal schedule `cinova-users-copy-daily`.
 
 ## GitHub labels
 
