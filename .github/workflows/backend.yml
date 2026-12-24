@@ -54,6 +54,7 @@ jobs:
           context: backend
           file: backend/Dockerfile
           push: true
+          build-args: VERSION=${{ steps.vars.outputs.sha_short }}
           tags: |
             ${{ env.API_IMAGE }}:${{ steps.vars.outputs.sha_short }}
             ${{ env.API_IMAGE }}:latest
@@ -97,6 +98,7 @@ jobs:
           context: backend
           file: backend/Dockerfile.ingestion
           push: true
+          build-args: VERSION=${{ steps.vars.outputs.sha_short }}
           tags: |
             ${{ env.INGESTION_IMAGE }}:${{ steps.vars.outputs.sha_short }}
             ${{ env.INGESTION_IMAGE }}:latest
