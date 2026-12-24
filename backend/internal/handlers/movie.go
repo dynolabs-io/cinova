@@ -108,12 +108,7 @@ func (h *MovieHandler) GetTrending(w http.ResponseWriter, r *http.Request) {
 	if country == "" {
 		country = "US"
 	}
-	limit := 20
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 {
-			limit = v
-		}
-	}
+	_, limit := pageOf(r)
 
 	cacheKey := fmt.Sprintf("cinova:trending:%s:%d", country, limit)
 
@@ -158,18 +153,7 @@ func (h *MovieHandler) GetPopular(w http.ResponseWriter, r *http.Request) {
 	if country == "" {
 		country = "US"
 	}
-	limit := 20
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 {
-			limit = v
-		}
-	}
-	page := 1
-	if p := r.URL.Query().Get("page"); p != "" {
-		if v, err := strconv.Atoi(p); err == nil && v > 0 {
-			page = v
-		}
-	}
+	page, limit := pageOf(r)
 	offset := (page - 1) * limit
 
 	cacheKey := fmt.Sprintf("cinova:popular:%s:%d:%d", country, limit, page)

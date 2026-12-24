@@ -1,0 +1,94 @@
+package handlers
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/dynolabs-io/cinova/backend/internal/auth"
+	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/store"
+)
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// valkey connects to the disposable Valkey in TEST_REDIS_URL. The tests are skipped without it.
+func valkey(t *testing.T) *store.RedisStore {
+	t.Helper()
+	url := os.Getenv("TEST_REDIS_URL")
+	if url == "" {
+		t.Skip("TEST_REDIS_URL is not set")
+	}
+	r, err := store.NewRedisStore(context.Background(), url)
+	must(t, err)
+	t.Cleanup(func() { _ = r.Close() })
+	return r
+}
+
+func TestPageOf(t *testing.T) {
+	for query, want := range map[string][2]int{
+		"":                                   {1, 20},
+		"page=3&limit=7":                     {3, 7},
+		"limit=100":                          {1, 100},
+		"limit=101":                          {1, 100},
+		"limit=0&page=0":                     {1, 20},
+		"limit=-1&page=-1":                   {1, 20},
+		"limit=all&page=last":                {1, 20},
+		"limit=9223372036854775807":          {1, 100},
+		"page=9223372036854775807&limit=100": {maxPage, 100}, // a page before the first one is an error of the database
+	} {
+		page, size := pageOf(httptest.NewRequest("GET", "/?"+query, nil))
+		if got := [2]int{page, size}; got != want {
+			t.Errorf("%q: %v, want %v", query, got, want)
+		}
+	}
+}
+
+// limits keeps how many films the handler asked for. There are none.
+type limits struct{ asked []int }
+
+func (l *limits) GetRecommendations(_ context.Context, _, _ string, limit int) ([]models.Movie, error) {
+	l.asked = append(l.asked, limit)
+	return []models.Movie{}, nil
+}
+
+func (l *limits) GetTrending(_ context.Context, _ string, limit int) ([]models.Movie, error) {
+	l.asked = append(l.asked, limit)
+	return []models.Movie{}, nil
+}
+
+func TestNoListIsLongerThanAHundred(t *testing.T) {
+	redis, ctx := valkey(t), context.Background()
+	country := uuid.NewString() // so that no other test has something in the cache
+	movies := NewMovieHandler(nil, redis)
+	for key, handler := range map[string]http.HandlerFunc{
+		"cinova:trending:" + country + ":100":  movies.GetTrending,
+		"cinova:popular:" + country + ":100:1": movies.GetPopular,
+	} {
+		must(t, redis.Set(ctx, key, "a hundred films", time.Minute))
+		rec := httptest.NewRecorder()
+		handler(rec, httptest.NewRequest("GET", "/?limit=30000&country="+country, nil)) // without a repository: another list would panic
+		if rec.Body.String() != "a hundred films" {
+			t.Errorf("%s: %s", key, rec.Body)
+		}
+	}
+
+	films := &limits{}
+	req := httptest.NewRequest("GET", "/?limit=30000&country="+country, nil)
+	rec := httptest.NewRecorder()
+	(&RecommendHandler{repo: films, redis: redis}).GetRecommendations(rec, req.WithContext(auth.WithOwner(ctx, uuid.NewString(), "", false)))
+	if len(films.asked) != 2 || films.asked[0] != 100 || films.asked[1] != 100 || !strings.Contains(rec.Body.String(), `"results":[]`) {
+		t.Errorf("recommendations: asked for %v, %s", films.asked, rec.Body)
+	}
+}

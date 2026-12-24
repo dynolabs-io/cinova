@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 
 	"github.com/rs/zerolog/log"
 
@@ -200,18 +199,7 @@ func (h *InteractionHandler) Dismiss(w http.ResponseWriter, r *http.Request) {
 
 // GetWatchlist handles GET /api/v1/me/watchlist?page=1&limit=20
 func (h *InteractionHandler) GetWatchlist(w http.ResponseWriter, r *http.Request) {
-	limit := 20
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 {
-			limit = v
-		}
-	}
-	page := 1
-	if p := r.URL.Query().Get("page"); p != "" {
-		if v, err := strconv.Atoi(p); err == nil && v > 0 {
-			page = v
-		}
-	}
+	page, limit := pageOf(r)
 
 	ownerID, _ := ownerInfo(r)
 
