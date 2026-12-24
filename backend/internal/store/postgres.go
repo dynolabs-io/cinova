@@ -268,16 +268,20 @@ type UserRow struct {
 	UpdatedAt    time.Time
 }
 
-// CreateUser inserts a new user and returns the created row.
+// CreateUser inserts a new user row, or returns nil if the email has one already.
 func (s *PostgresStore) CreateUser(ctx context.Context, id, email, passwordHash, displayName string) (*UserRow, error) {
 	row := s.pool.QueryRow(ctx, `
 		INSERT INTO users (id, email, password_hash, display_name)
 		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (email) DO NOTHING
 		RETURNING id, email, password_hash, display_name, created_at, updated_at
 	`, id, email, passwordHash, displayName)
 
 	u := &UserRow{}
 	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.DisplayName, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create user: %w", err)
 	}

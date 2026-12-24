@@ -58,15 +58,16 @@ Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not c
 | Threat | Vector | Mitigation |
 |---|---|---|
 | **Spoofing** — fake JWT | Forged token without secret | HS256 with rotated `JWT_SECRET`; short access TTL |
+| **Spoofing** — guessed password | Many tries at the sign-in | Ten wrong passwords for an account in 15 minutes, then it waits, also with the right one. Counted per account and not per address, which a caller can hide. Who is signed in stays signed in. The API works on two passwords at a time, so that many of them do not hold up the count. Without the cache the tries are not counted |
 | **Tampering** — modified watchlist | Direct DB write | DB access only from API pods; pod NetworkPolicy blocks lateral traffic |
 | **Repudiation** — "I didn't rate that" | User claims a rating wasn't theirs | All write endpoints are JWT-authenticated; user_id stamped on every interaction row; Langfuse trace per AI call |
 | **Information disclosure** — leaked email/watchlist | DB dump / API enumeration | API enforces `user_id == jwt.sub`; no PII in logs |
-| **DoS** — flood search endpoint | Naïve client / abuse | Valkey-backed limit for the search, today only for anonymous sessions, and a new session starts a new count. No limit per address: a caller can write the headers that name it. `AXON_MAX_CALLS` limits the calls to the model at the same time; Axon side has its own quota |
+| **DoS** — flood search endpoint | Naïve client / abuse | Valkey-backed limit of 30 searches a minute for an account or an anonymous session; a new anonymous session starts a new count. No limit per address: a caller can write the headers that name it. `AXON_MAX_CALLS` limits the calls to the model at the same time; Axon side has its own quota |
 | **Elevation of privilege** — anonymous → admin | Privilege escalation | No admin role exists in the API; admin actions are out-of-band via cluster kubectl |
 
 ## Cryptography
 
-- Passwords: bcrypt, cost factor 12.
+- Passwords: bcrypt, cost factor 10, at least 8 characters and at most 72 bytes.
 - JWT: HS256, `JWT_SECRET` from the secret store.
 - TLS termination at the cluster ingress (cert-manager + Let's Encrypt) — backend never sees plaintext on the wire from clients.
 - Secrets lie in the secret store of the installation and reach the programs as mounted files.

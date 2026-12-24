@@ -209,8 +209,8 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | `POST` | `/api/v1/auth/anonymous` | None | Token for the device's anonymous session, created on first use ([ADR 0001](adr/0001-anonymous-session-follows-device.md)) |
-| `POST` | `/api/v1/auth/signup` | Anon JWT | Register + migrate anonymous session |
-| `POST` | `/api/v1/auth/login` | None | Email/password login |
+| `POST` | `/api/v1/auth/signup` | Anon JWT | Register + migrate anonymous session. 409 if the email has an account, 503 like the sign-in |
+| `POST` | `/api/v1/auth/login` | None | Email/password login. 429 after ten wrong passwords for an account, for up to 15 minutes; 503 if too many people sign in at the same moment |
 | `POST` | `/api/v1/auth/refresh` | Refresh token | Rotate refresh token |
 | `POST` | `/api/v1/auth/logout` | Refresh token | End this sign-in |
 
@@ -220,7 +220,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 |---|---|---|
 | `GET` | `/api/v1/trending?type=movie\|tv\|all&country=US` | Trending by country |
 | `GET` | `/api/v1/recommend?type=movie\|tv\|all&limit=20` | Personalised recommendations |
-| `GET` | `/api/v1/search?q=...` | Natural-language AI search |
+| `GET` | `/api/v1/search?q=...` | Natural-language AI search. 429 after 30 searches of an account or an anonymous session in a minute |
 | `GET` | `/api/v1/movie/{id}?country=US` | Full movie detail + streaming |
 | `GET` | `/api/v1/tv/{id}?country=US` | Full TV-show detail + streaming |
 | `GET` | `/api/v1/person/{id}` | Director/actor detail + filmography |

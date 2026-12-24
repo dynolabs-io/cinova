@@ -23,7 +23,7 @@ import {
 import { useRouter, Link } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
-import { signUp } from '../../services/api';
+import { signInProblem, signUp } from '../../services/api';
 import { startSignIn, getSessionId } from '../../services/session';
 import { useAppStore } from '../../store/useAppStore';
 
@@ -44,7 +44,7 @@ export default function SignupScreen() {
       setError('Please fill in all fields.');
       return;
     }
-    if (password.length < 8) {
+    if (Array.from(password).length < 8) { // an emoji is one character
       setError('Password must be at least 8 characters.');
       return;
     }
@@ -72,11 +72,7 @@ export default function SignupScreen() {
 
       router.replace('/(tabs)');
     } catch (err: unknown) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Sign up failed. Please try again.';
-      setError(msg);
+      setError(signInProblem(err));
     } finally {
       setLoading(false);
     }

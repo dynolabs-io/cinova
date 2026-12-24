@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -53,14 +55,30 @@ func IsAnonymousFromCtx(ctx context.Context) bool {
 
 // Handler holds dependencies for auth HTTP handlers.
 type Handler struct {
-	pg     *store.PostgresStore
-	redis  *store.RedisStore
-	jwtSvc *JWTService
+	pg       *store.PostgresStore
+	redis    *store.RedisStore
+	jwtSvc   *JWTService
+	turns    chan struct{} // as many as passwords may be worked on at the same time
+	patience time.Duration // how long a password waits for its turn
 }
 
 // NewHandler creates a new auth Handler.
 func NewHandler(pg *store.PostgresStore, redis *store.RedisStore, jwtSvc *JWTService) *Handler {
-	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc}
+	return &Handler{pg: pg, redis: redis, jwtSvc: jwtSvc, turns: make(chan struct{}, 2), patience: 5 * time.Second}
+}
+
+// takeTurn waits until this request may work on a password. One keeps a processor busy for about
+// 50 ms: many at the same time would hold up everything else, also the count of the tries to sign in.
+// done gives the turn back and can be called more than once.
+func (h *Handler) takeTurn(ctx context.Context) (done func(), ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, h.patience)
+	defer cancel()
+	select {
+	case h.turns <- struct{}{}:
+		return sync.OnceFunc(func() { <-h.turns }), true
+	case <-ctx.Done():
+		return nil, false
+	}
 }
 
 // AnonymousHandler handles POST /api/v1/auth/anonymous.
@@ -111,8 +129,8 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.Password) < 8 {
-		writeError(w, "invalid_request", "password must be at least 8 characters", http.StatusBadRequest)
+	if utf8.RuneCountInString(req.Password) < 8 || len(req.Password) > 72 { // bcrypt takes no more
+		writeError(w, "invalid_request", "password must have at least 8 characters and at most 72 bytes", http.StatusBadRequest)
 		return
 	}
 
@@ -123,7 +141,14 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	done, ok := h.takeTurn(r.Context())
+	if !ok {
+		writeError(w, "busy", "too many people are signing in, please try again", http.StatusServiceUnavailable)
+		return
+	}
+	defer done()
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	done()
 	if err != nil {
 		log.Error().Err(err).Ctx(r.Context()).Msg("bcrypt hash")
 		writeError(w, "internal_error", "failed to hash password", http.StatusInternalServerError)
@@ -135,6 +160,10 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Error().Err(err).Ctx(r.Context()).Msg("create user")
 		writeError(w, "internal_error", "failed to create user", http.StatusInternalServerError)
+		return
+	}
+	if user == nil { // signed up twice at the same time
+		writeError(w, "conflict", "email already registered", http.StatusConflict)
 		return
 	}
 
@@ -176,6 +205,23 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "internal_error", "failed to sign in", http.StatusInternalServerError)
 		return
 	}
+
+	// The turn comes before the count: who does not get one has not tried a password.
+	done, ok := h.takeTurn(r.Context())
+	if !ok {
+		writeError(w, "busy", "too many people are signing in, please try again", http.StatusServiceUnavailable)
+		return
+	}
+	defer done()
+
+	// Also for an email without an account: the answer must not tell which ones exist.
+	allowed, err := h.redis.CountSignIn(r.Context(), req.Email)
+	if err != nil {
+		log.Warn().Err(err).Ctx(r.Context()).Msg("count the tries to sign in failed, allowing this one")
+	} else if !allowed {
+		writeError(w, "rate_limited", "too many tries to sign in, please wait", http.StatusTooManyRequests)
+		return
+	}
 	if user == nil {
 		writeError(w, "unauthorized", "invalid credentials", http.StatusUnauthorized)
 		return
@@ -184,6 +230,10 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
 		writeError(w, "unauthorized", "invalid credentials", http.StatusUnauthorized)
 		return
+	}
+	done()
+	if err := h.redis.ForgetSignIns(r.Context(), req.Email); err != nil {
+		log.Warn().Err(err).Ctx(r.Context()).Msg("forget the tries to sign in")
 	}
 
 	h.mergeOnSignIn(r.Context(), req.SessionUUID, user.ID)
@@ -211,8 +261,8 @@ func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
 	if clientID == "" {
 		return
 	}
-	// The app gives up on a sign-in after 15 seconds
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	// The app gives up on a sign-in after 15 seconds, and it can have waited for its turn before
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := mergeAnonymousSessions(ctx, h.pg, clientID, userID); err != nil {
 		log.Error().Err(err).Ctx(ctx).Msg("merge anonymous sessions, will be retried")

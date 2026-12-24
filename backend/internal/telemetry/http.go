@@ -74,8 +74,9 @@ func Requests(next http.Handler) http.Handler {
 			}
 			requestSeconds.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(labels...))
 
+			id := middleware.GetReqID(ctx) // a caller can send one of any length; ours stay below 100
 			log.Info().Ctx(ctx).Str("method", method).Str("route", route).
-				Str("request_id", middleware.GetReqID(ctx)).
+				Str("request_id", id[:min(len(id), 100)]).
 				Int("status", status).Int("bytes", ww.BytesWritten()).
 				Dur("duration", time.Since(start)).Msg("request")
 		}()
