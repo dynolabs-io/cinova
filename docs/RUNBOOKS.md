@@ -84,6 +84,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
 | `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on an Intel Mac of GitHub that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
+| `ios-build-iogrid.yml` | manual dispatch, only from `main` | The same script on a Mac of [ioGrid](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md), with the archive or the simulator app as the result. One Mac takes one build at a time, so a build may wait. No Apple key goes there |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
 
@@ -112,6 +113,7 @@ Required repo secrets:
 | `APP_STORE_CONNECT_PRIVATE_KEY` | `ios.yml`, `asc-assign-build.yml` | base64 of `AuthKey_*.p8` |
 | `IOS_DIST_CERT_P12` | `ios.yml` | base64 of the shared Apple Distribution certificate with its private key (`.p12`) |
 | `IOS_DIST_P12_PASSWORD` | `ios.yml` | Password for the `.p12` |
+| `IOGRID_API_KEY` | `ios-build-iogrid.yml` | Set by ioGrid: Cinova's own key for builds |
 | `IOS_DIST_PROVISION` | (reserved — `ios.yml` regenerates via fastlane sigh) | base64 of `Cinova_AppStore.mobileprovision` |
 
 Bootstrap on a fresh clone via `./scripts/bootstrap-secrets.sh` — prompts for each value once and pushes via `gh secret set`. The 6 Apple secrets belong to the single Apple Developer Team, not to one app. For the certificate see the next section. The 7th (`IOS_DIST_PROVISION`) is per-app and must be generated fresh for `io.dynolabs.cinova` in the Apple Developer portal.

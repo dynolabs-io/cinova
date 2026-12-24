@@ -1,0 +1,47 @@
+name: ios-build-iogrid
+
+# Builds the iPhone app on a Mac of ioGrid instead of one of GitHub. Signs nothing:
+# ios.yml makes the releases, and no Apple key goes into an order.
+#
+# By hand and from main only, never for a pull request: its code could read the key.
+on:
+  workflow_dispatch:
+    inputs:
+      simulator:
+        description: Build the simulator app instead of the archive
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-iogrid
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # 90 minutes in the queue, 90 for the build, and the way there and back.
+    timeout-minutes: 200
+    steps:
+      # The whole checkout goes to the Mac: without the login that checkout would leave in it.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: iogrid/iogrid/.github/actions/ios-build@9b893c7cf2eae32bbd5f9bd01ebd8b1d19202ffd
+        with:
+          api-key: ${{ secrets.IOGRID_API_KEY }}
+          command: bash mobile/scripts/ios-build.sh ${{ inputs.simulator && '--simulator' || '' }}
+          results: |
+            ${{ inputs.simulator && 'mobile/build/App.app' || 'mobile/build/App.xcarchive' }}
+            ${{ !inputs.simulator && 'mobile/build/App.entitlements' || '' }}
+          xcode-version: '26.5'
+          timeout: 90m
+          max-wait: 90m
+      # ioGrid packs each folder as a zip file, which keeps the file modes.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-iogrid
+          path: iogrid-results
+          if-no-files-found: error
+          retention-days: 3
