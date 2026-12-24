@@ -8,10 +8,11 @@ the Job at once: the model does not answer.
 */ -}}
 {{- if include "cinova.ready" . }}
 {{- $secrets := include "cinova.secrets" . | fromJson }}
+{{- $clients := include "cinova.clients" . | fromJson }}
 {{- range $mode, $job := .Values.ingestion.jobs }}
-{{- $run := dict "root" $ "keys" ($job.keys | default list) }}
+{{- $run := dict "root" $ "keys" (index $clients $mode).keys }}
 {{- $off := false }}
-{{- range $run.keys }}{{ if not (index $secrets .).on }}{{ $off = true }}{{ end }}{{ end }}
+{{- range $job.keys }}{{ if not (index $secrets .).on }}{{ $off = true }}{{ end }}{{ end }}
 ---
 apiVersion: batch/v1
 kind: CronJob

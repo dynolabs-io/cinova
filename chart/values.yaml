@@ -68,6 +68,7 @@ api:
 # The runs of the ingestion program: times in UTC, and what each run needs besides the bound database.
 #   keys   model-key, tmdb, youtube or expo: while one of them is switched off the job is suspended.
 #          With model-key also the gateway and the cache, which says whether somebody uses the chat
+#   extra  a key that it uses once it is there, and runs without
 #   hosts  outside the cluster, on 443: TMDB, Wikidata, Wikipedia in any language, YouTube, Expo
 ingestion:
   image: {repository: ghcr.io/openova-io/openova/cinova-ingestion, tag: "", digest: ""}
@@ -103,7 +104,8 @@ ingestion:
     notify:
       schedule: "0 17 * * *"
       args: [--mode=notify]
-      keys: [tmdb, expo]
+      keys: [tmdb]
+      extra: [expo]
       hosts: [api.themoviedb.org, exp.host]
 
 # A cache and nothing else: everything in it may be lost. Until the platform's cache Blueprint is
@@ -111,7 +113,7 @@ ingestion:
 cache:
   install: false
   image: proxy-dockerhub/valkey/valkey:8.1.13-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
-  # Unset: the Valkey of this chart.
+  # Unset: the Valkey of this chart. The port is that of the other cache; ours listens on 6379.
   host: ""
   port: 6379
   # Another cache: "", one without a password. The chart mounts no file for it.
@@ -120,6 +122,12 @@ cache:
   resources:
     requests: {cpu: 10m, memory: 64Mi}
     limits: {cpu: 200m, memory: 192Mi}
+
+# Where the API and the jobs send traces and metrics, over OTLP gRPC: the collector of the cluster
+# (bp-opentelemetry), http://<service>.<namespace>.svc.cluster.local:<port>. Without it they lose them and
+# go on. Empty: they send nothing. Their log is JSON on standard output.
+telemetry:
+  endpoint: http://opentelemetry-opentelemetry-collector.opentelemetry.svc.cluster.local:4317
 
 networkPolicy:
   enabled: true

@@ -81,6 +81,14 @@ spec:
             - {key: io.cilium.k8s.policy.cluster, operator: Exists}
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
     {{- end }}
+    {{- with include "cinova.collector" $ }}
+    {{- $collector := fromJson . }}
+    # The collector for traces and metrics.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: {{ $collector.namespace | quote }}
+      toPorts: [{ports: [{port: {{ $collector.port | quote }}, protocol: TCP}]}]
+    {{- end }}
     {{- with $needs.hosts }}
     - toFQDNs:
         {{- range . }}

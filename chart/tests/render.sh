@@ -5,14 +5,17 @@
 # B  A bound release with every switch on: the workloads; no Secret object, NodePort, ClusterRole or
 #    secret in an environment; probes, resources and a read-only root on every container; no volume;
 #    the jobs; each client reaches what it needs and no other place.
+# L  Links: whatever one object names in another is there (links.jq): each selector finds the pods of its own
+#    component and names the release; each port, volume, class, setting, file, account and Service exists;
+#    no container runs as root. The pods and addresses of others are the ones meant.
 # C  The form of the card: its defaults are those of values.yaml, and a schedule takes only what
 #    Kubernetes takes.
 # F  Files: the binding is read as the contract file says; each client has the settings that the program
-#    reads, names and mounts the secrets it uses and no other; every class that is mounted is rendered.
+#    reads, names and mounts the secrets it uses and no other; every class asks the store in the same role.
 # U  An upgrade: the name of a class follows its whole spec, so another path, field or address is another
 #    class for exactly the pods that mount it; Helm keeps the old one.
-# I  Images: all from the registry of the Sovereign, those of others through its proxy, pinned, and in
-#    the list of Chart.yaml by their public names.
+# I  Images: each container has its own, all from the registry of the Sovereign, those of others through its
+#    proxy, pinned, and in the list of Chart.yaml by their public names.
 # S  Switches: without the database, the secrets or a cache no workload renders; without the keys from
 #    outside the API renders and the jobs that need them are suspended. A new setting or a new path of a
 #    file restarts the servers that read it.
@@ -61,8 +64,6 @@ same "the workloads" "$(q on "$WORKLOADS | .kind + \"/\" + .metadata.name")" \
 same "no Secret, ClusterRole or ClusterRoleBinding" "$(n on 'select(.kind == "Secret" or .kind == "ClusterRole*")')" 0
 same "no secretObjects and no secretKeyRef" "$(grep -c -E 'secretObjects|secretKeyRef|secretRef' "$TMP/on.yaml" || true)" 0
 same "every Service is a ClusterIP" "$(q on 'select(.kind == "Service") | .spec.type')" "ClusterIP ClusterIP"
-same "each leads to its own pods" \
-  "$(q on 'select(.kind == "Service") | .metadata.name + ":" + (.spec.ports[0].port | tostring) + "=" + .spec.selector["app.kubernetes.io/component"]')" "cinova:8080=api cinova-valkey:6379=valkey"
 same "no node port" "$(grep -c -i nodeport "$TMP/on.yaml" || true)" 0
 same "no entry of env has the name of a secret" "$(n on "$ALL | select(has(\"env\")) | .env[] | select(.name | test(\"PASSWORD|TOKEN|KEY|SECRET\"))")" 0
 same "eight containers" "$(n on "$ALL")" 8
@@ -107,22 +108,27 @@ same "each client reaches its hosts, on 443" \
   "$(q on "$CNP | $COMPONENT + \":\" + ([.spec.egress[] | select(has(\"toFQDNs\")) | ([.toFQDNs[] | .matchName // .matchPattern] | join(\",\")) + \":\" + .toPorts[0].ports[0].port] | join(\";\"))")" \
   "api:www.googleapis.com:443 delta:api.themoviedb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 enrich: full:api.themoviedb.org,files.tmdb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 function-test: notify:api.themoviedb.org,exp.host:443 vertical-trailers:www.googleapis.com:443"
 # 53 cluster DNS, 5432 PostgreSQL, 6379 the cache, 8080 the model gateway (for the function test the
-# API), 443 the hosts above
+# API), 4317 the collector, 443 the hosts above
 same "each client reaches what it needs" \
   "$(q on "$CNP | $COMPONENT + \":\" + ([.spec.egress[].toPorts[0].ports[0].port] | join(\",\"))")" \
-  "api:53,5432,6379,8080,443 delta:53,5432,443 enrich:53,5432,6379,8080 full:53,5432,443 function-test:53,8080 notify:53,5432,443 vertical-trailers:53,5432,443"
-OF='"app.kubernetes.io/name":"bp-cinova","app.kubernetes.io/instance":"cinova","app.kubernetes.io/component"'
-same "and behind each port the pods meant" \
-  "$(yq ea "[$CNP | .spec.egress[] | select(has(\"toEndpoints\")) | .toPorts[0].ports[0].port + (.toEndpoints | to_json(0))] | unique | sort | .[]" "$TMP/on.yaml")" \
-  '53[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"kube-system","k8s-app":"kube-dns"}}]
-5432[{"matchExpressions":[{"key":"cnpg.io/cluster","operator":"Exists"}]}]
-6379[{"matchLabels":{'"$OF"':"valkey"}}]
-8080[{"matchLabels":{'"$OF"':"api"}}]
-8080[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"model-gateway","catalyst.openova.io/model-plane":"gateway"},"matchExpressions":[{"key":"io.cilium.k8s.policy.cluster","operator":"Exists"}]}]'
+  "api:53,5432,6379,8080,4317,443 delta:53,5432,4317,443 enrich:53,5432,6379,8080,4317 full:53,5432,4317,443 function-test:53,8080 notify:53,5432,4317,443 vertical-trailers:53,5432,4317,443"
 same "no policy opens an address range or the world" "$(grep -c -E 'ipBlock|toCIDR|toEntities' "$TMP/on.yaml" || true)" 0
-same "every pod has the policy of its client" \
-  "$(q on "$CNP | .spec.endpointSelector.matchLabels[\"app.kubernetes.io/component\"]")" \
-  "$(yq ea '[select(.kind == "Deployment" or .kind == "Pod" or .kind == "CronJob") | (.spec.jobTemplate.spec.template.metadata.labels // .spec.template.metadata.labels // .metadata.labels)["app.kubernetes.io/component"] | select(. != "valkey")] | sort | join(" ")' "$TMP/on.yaml")"
+
+echo "L  links"
+links() {  # links <render> <faults, outsiders, addresses or services>: what links.jq says about it
+  yq ea -o json -I 0 '(select(.kind == "SecretProviderClass") | .spec.parameters.objects) |= from_yaml | [select(. != null)]' "$TMP/$1.yaml" |
+    jq -r -L "$CHART/tests" "include \"links\"; $2" || echo "links.jq did not run"
+}
+same "whatever one object names in another is there" "$(links on faults)" ""
+same "the pods of others, and the ports called there" "$(links on outsiders)" \
+  '4317 {"matchLabels":{"k8s:io.kubernetes.pod.namespace":"opentelemetry"}}
+53 {"matchLabels":{"k8s-app":"kube-dns"},"namespace":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}}}
+53 {"matchLabels":{"k8s:io.kubernetes.pod.namespace":"kube-system","k8s-app":"kube-dns"}}
+5432 {"matchExpressions":[{"key":"cnpg.io/cluster","operator":"Exists"}]}
+8080 {"matchLabels":{"k8s:io.kubernetes.pod.namespace":"model-gateway","catalyst.openova.io/model-plane":"gateway"},"matchExpressions":[{"key":"io.cilium.k8s.policy.cluster","operator":"Exists"}]}'
+same "our pods call each of our Services, the model gateway, the collector and nobody else inside" "$(links on addresses | sort)" \
+  "$({ links on services; echo model-gateway.model-gateway.svc.cluster.local:8080
+    echo opentelemetry-opentelemetry-collector.opentelemetry.svc.cluster.local:4317; } | sort)"
 
 echo "C  the form of the card"
 # From the copy that the generator writes into the seed of the catalog.
@@ -163,12 +169,11 @@ same "the setting of each secret" \
   "AXON_API_KEY_FILE=model-key EXPO_ACCESS_TOKEN_FILE=expo JWT_SECRET_FILE=jwt-secret REDIS_PASSWORD_FILE=valkey-password TMDB_API_KEY_FILE=tmdb YOUTUBE_API_KEY_FILE=youtube"
 same "the other settings, the same for each client" \
   "$(yq ea '[select(.kind == "ConfigMap") | select(.data | has("AXON_URL")) | .data | with_entries(select(.key != "*_FILE")) | to_entries | map(.key + "=" + .value) | join(" ")] | unique | .[]' "$TMP/on.yaml")" \
-  "AXON_CHAT_MODEL=agent-fast AXON_ENRICHMENT_MODEL=agent-default AXON_MAX_CALLS=1 AXON_SEARCH_MODEL=agent-fast AXON_URL=http://model-gateway.model-gateway.svc.cluster.local:8080 DATABASE_BINDING_DIR=/bindings/db PORT=8080 REDIS_URL=redis://cinova-valkey:6379/0"
-same "each client reads its own settings" "$(q on "$CLIENTS | $COMPONENT + \"=\" + ($SPEC | .containers[0].envFrom[0].configMapRef.name)")" \
-  "api=cinova-api delta=cinova-delta enrich=cinova-enrich full=cinova-full notify=cinova-notify vertical-trailers=cinova-vertical-trailers"
+  "AXON_CHAT_MODEL=agent-fast AXON_ENRICHMENT_MODEL=agent-default AXON_MAX_CALLS=1 AXON_SEARCH_MODEL=agent-fast AXON_URL=http://model-gateway.model-gateway.svc.cluster.local:8080 DATABASE_BINDING_DIR=/bindings/db OTEL_EXPORTER_OTLP_ENDPOINT=http://opentelemetry-opentelemetry-collector.opentelemetry.svc.cluster.local:4317 PORT=8080 REDIS_URL=redis://cinova-valkey:6379/0"
 classes() { q "$1" 'select(.kind == "SecretProviderClass") | .metadata.name'; }
-mounted() { yq ea "[$PODS | select(has(\"volumes\")) | .volumes[] | select(has(\"csi\")) | .csi.volumeAttributes.secretProviderClass] | unique | sort | join(\" \")" "$TMP/$1.yaml"; }
-same "every class that is mounted is rendered, and no other" "$(classes on)" "$(mounted on)"
+same "every class asks the store of the birth Job, in the role of a workload" \
+  "$(yq ea '[select(.kind == "SecretProviderClass") | .spec | .provider + " " + .parameters.roleName + " " + .parameters.audience + " " + .parameters.openbaoAddress] | unique | join("; ")' "$TMP/on.yaml")" \
+  "openbao workload openbao $(yq ea 'select(.kind == "Job") | .spec.template.spec.containers[0].env[] | select(.name == "BAO_ADDR") | .value' "$TMP/on.yaml")"
 
 echo "U  upgrade"
 # By hand what the chart does: a SHA-256 of the spec as compact JSON.
@@ -192,10 +197,10 @@ moves() {  # moves <the pods and secrets with another class> <helm flags>
   render moved "$@"
   uses moved >"$TMP/moved.uses"
   same "$* gives another class to: ${want:-none}" "$(comm -13 "$TMP/on.uses" "$TMP/moved.uses" | cut -d' ' -f1 | paste -sd' ')" "$want"
-  same "  and each is rendered" "$(classes moved)" "$(mounted moved)"
+  same "  and each is there" "$(links moved faults)" ""
 }
 same "six clients and the cache mount 23 files or folders" "$(wc -l <"$TMP/on.uses")" 23
-moves "" --set models.chat=other,cache.port=6380
+moves "" --set models.chat=other,cache.maxmemory=64mb
 moves "api:jwt-secret delta:jwt-secret enrich:jwt-secret full:jwt-secret notify:jwt-secret vertical-trailers:jwt-secret" --set generatedSecrets.jwt-secret.epoch=2
 moves "api:valkey-password enrich:valkey-password valkey:valkey-password" --set generatedSecrets.valkey-password.epoch=2
 moves "api:db delta:db enrich:db full:db notify:db vertical-trailers:db" --set bindings.db.path=mounted/data/default/shared/binding-db/e2
@@ -206,10 +211,14 @@ echo "I  images"
 D0=sha256:0000000000000000000000000000000000000000000000000000000000000000
 P=registry.example.org/proxy-dockerhub
 OWN="$(yq '.cache.image' "$CHART/values.yaml") $(yq '.secrets.image' "$CHART/values.yaml")"
-same "every image comes from the registry of the Sovereign" "$(yq ea "[$ALL | .image] | unique | sort | join(\" \")" "$TMP/on.yaml")" \
-  "registry.example.org/openova-io/openova/cinova-api:0000000@$D0 registry.example.org/openova-io/openova/cinova-ingestion:0000000@$D0 registry.example.org/$(yq '.cache.image' "$CHART/values.yaml")"
-same "so does that of the birth Job, whose identity the store knows" \
-  "$(q on 'select(.kind == "Job") | .spec.template.spec | .containers[0].image + " " + .serviceAccountName')" "$P/curlimages/curl:8.10.1 cinova-secrets-birth"
+same "each container has its own image, from the registry of the Sovereign" \
+  "$(yq ea "[select(.kind == \"Deployment\" or .kind == \"Pod\" or .kind == \"CronJob\" or .kind == \"Job\") | $SPEC | .containers[] | .name + \"=\" + .image] | unique | sort | .[]" "$TMP/on.yaml")" \
+  "api=registry.example.org/openova-io/openova/cinova-api:0000000@$D0
+birth=$P/curlimages/curl:8.10.1
+function-test=registry.example.org/openova-io/openova/cinova-api:0000000@$D0
+ingestion=registry.example.org/openova-io/openova/cinova-ingestion:0000000@$D0
+valkey=registry.example.org/$(yq '.cache.image' "$CHART/values.yaml")"
+same "the birth Job runs as the account that the store knows" "$(q on 'select(.kind == "Job") | .spec.template.spec.serviceAccountName')" cinova-secrets-birth
 same "the cache is pinned by version and digest" \
   "$(n on "$ALL | select(.image | test(\"/valkey:[0-9]+\\.[0-9]+\\.[0-9]+[a-z-]*@sha256:[0-9a-f]{64}\$\"))")" 1
 same "Chart.yaml lists the public images by their public names" \
@@ -236,6 +245,7 @@ for name in DATABASE_BINDING_DIR REDIS_URL JWT_SECRET AXON_URL; do
   same "each client still has $name" "$(n bare "select(.kind == \"ConfigMap\") | .data | select(((.$name // .${name}_FILE) | length) > 0)")" 6
 done
 same "no setting names one and no pod mounts one" "$(settings bare) $(mounts bare)" "$BARE $BARE"
+same "and whatever one object names in another is there" "$(links bare faults)" ""
 same "the API does not reach YouTube" "$(q bare "$CNP | select($COMPONENT == \"api\") | .spec.egress[] | select(has(\"toFQDNs\")) | .toFQDNs[].matchName")" ""
 same "the jobs that need one are suspended" "$(suspended bare)" "cinova-delta cinova-enrich cinova-full cinova-notify cinova-vertical-trailers"
 render nomodel --set modelKey.enabled=false
@@ -245,7 +255,8 @@ same "without TMDB: delta, full and notify" "$(suspended notmdb)" "cinova-delta 
 render noyoutube --set credentials.youtube.enabled=false
 same "without YouTube: vertical-trailers" "$(suspended noyoutube)" "cinova-vertical-trailers"
 render noexpo --set credentials.expo.enabled=false
-same "without Expo: notify" "$(suspended noexpo)" "cinova-notify"
+same "without Expo: none, its token is for an account that asks for one" "$(suspended noexpo)" ""
+same "and notify runs without it" "$(settings noexpo | tr ' ' '\n' | grep notify) $(mounts noexpo | tr ' ' '\n' | grep notify)" "notify:jwt-secret,tmdb notify:jwt-secret,tmdb"
 # A server starts again when anything in its pod changes.
 pods() { yq ea '[select(.kind == "Deployment") | .metadata.name + " " + (.spec.template | to_json(0))] | .[]' "$TMP/$1.yaml" | sort; }
 pods on >"$TMP/on.pods"
@@ -262,10 +273,13 @@ restarts "cinova-api" --set models.chat=other
 restarts "cinova-api" --set bindings.db.path=mounted/data/default/shared/binding-db/e2
 restarts "cinova-api" --set generatedSecrets.jwt-secret.epoch=2
 restarts "cinova-api cinova-valkey" --set generatedSecrets.valkey-password.epoch=2
+render notelemetry --set telemetry.endpoint=
+same "without a collector: no address, and no way to one" "$(grep -c -E 'OTEL_|opentelemetry|"4317"' "$TMP/notelemetry.yaml" || true)" 0
 render cache --set cache.install=false,cache.host=other,cache.port=6380,cache.passwordFile=
 same "another cache: its address, no password, and no Valkey of the chart" \
   "$(q cache 'select(.kind == "ConfigMap" and .metadata.name == "cinova-api") | .data | .REDIS_URL + " " + .REDIS_PASSWORD_FILE') $(n cache 'select(.metadata.name == "cinova-valkey")')" \
   "redis://other:6380/0  0"
+same "and whatever one object names in another is there" "$(links cache faults)" ""
 
 echo "N  public route"
 same "two paths and no other" "$(q on 'select(.kind == "HTTPRoute") | .spec.rules[].matches[].path | .type + ":" + .value')" "PathPrefix:/api/v1 Exact:/healthz"
@@ -283,8 +297,15 @@ refused 'api.image.tag is empty' --set api.image.tag=
 refused 'ingestion.image.tag is empty' --set ingestion.image.tag=
 render alias --set bindings.db.path=mounted/data/default/shared/binding-cinova-db/e1
 same "takes the binding under the name of the product" "$(n alias "$WORKLOADS")" 8
-refused 'is not mounted/data/other/shared/binding-db/e<N>' --namespace other
-refused 'is not mounted/data/default/shared/binding-db/e<N> or binding-cinova-db/e<N>' --set bindings.db.path=mounted/data/default/shared/binding-other-db/e1
+render elsewhere --set bindings.db.path=mounted/data/default/sa/cinova/binding-db/e3
+same "takes the binding from another place in the Organization's part" "$(n elsewhere "$WORKLOADS")" 8
+refused 'is not mounted/data/other/<binding>/e<N>' --namespace other
+refused 'is not mounted/data/default/<binding>/e<N>' --set bindings.db.path=mounted/data/default/shared/binding-db
+refused 'is not mounted/data/default/<binding>/e<N>' --set bindings.db.path=mounted/data/default/../other/shared/binding-db/e1
+for address in http://collector:4317 collector.opentelemetry.svc.cluster.local:4317 http://collector.opentelemetry.svc.cluster.local \
+  http://collector.opentelemetry.svc.cluster.local:4317/v1 https://otlp.example.com:4317 http://192.0.2.7:4317; do
+  refused "telemetry.endpoint $address is not http://<service>.<namespace>.svc.cluster.local:<port>" --set "telemetry.endpoint=$address"
+done
 refused 'want postgres/v1' --set bindings.db.contract=v2
 refused 'mountPath /data, want /bindings/db' --set bindings.db.mountPath=/data
 refused 'want db alone' --set bindings.other.path=x

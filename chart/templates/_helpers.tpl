@@ -10,8 +10,8 @@ platform/_capabilities/postgres.yaml; chart/tests/render.sh compares the two.
 cinova.ready: "true" once everything is there that both programs refuse to start without: the bound
 database, the generated secrets and a cache. Until then the chart renders its ServiceAccount and its
 network policies alone. The render fails on a switch without the registry its image comes from,
-and on another alias, contract, path or mount path of the binding. In the store the binding is named db, or
-<release>-db where one namespace holds the databases of several products.
+and on another alias, contract or mount path of the binding, or a path outside this Organization's part of
+the store. Where in that part the binding lies is the platform's to say.
 */ -}}
 {{- define "cinova.ready" -}}
 {{- $v := .Values }}
@@ -24,8 +24,8 @@ and on another alias, contract, path or mount path of the binding. In the store 
 {{- if not (kindIs "map" $b) }}{{ fail "bp-cinova: bindings.db is not a map" }}{{ end }}
 {{- $id := printf "%v/%v" $b.capability $b.contract }}
 {{- if ne $id "postgres/v1" }}{{ fail (printf "bp-cinova: bindings.db is %s, want postgres/v1" $id) }}{{ end }}
-{{- if not (regexMatch (printf "^mounted/data/%s/shared/binding-(%s-)?db/e[1-9][0-9]*$" $.Release.Namespace $.Release.Name) (toString $b.path)) }}
-{{- fail (printf "bp-cinova: bindings.db.path %v is not mounted/data/%s/shared/binding-db/e<N> or binding-%s-db/e<N>" $b.path $.Release.Namespace $.Release.Name) }}
+{{- if not (regexMatch (printf "^mounted/data/%s(/[a-z0-9-]+)+/e[1-9][0-9]*$" $.Release.Namespace) (toString $b.path)) }}
+{{- fail (printf "bp-cinova: bindings.db.path %v is not mounted/data/%s/<binding>/e<N>" $b.path $.Release.Namespace) }}
 {{- end }}
 {{- if ne (toString $b.mountPath) "/bindings/db" }}{{ fail (printf "bp-cinova: bindings.db.mountPath %v, want /bindings/db" $b.mountPath) }}{{ end }}
 {{- if and $v.secrets.generate (or $v.cache.install $v.cache.host) }}true{{ end }}
@@ -93,14 +93,14 @@ app.kubernetes.io/component: {{ .component }}
 
 {{- /*
 cinova.clients: what the API and each job need besides PostgreSQL, by name, as JSON: keys (of
-cinova.secrets, from outside) and hosts. The API runs without each of its keys, a job does not. It calls
-YouTube only with that key.
+cinova.secrets, from outside) and hosts. The API runs without each of its keys, a job only without its
+extra ones. The API calls YouTube only with that key.
 */ -}}
 {{- define "cinova.clients" -}}
 {{- $hosts := ternary .Values.api.hosts list .Values.credentials.youtube.enabled }}
 {{- $clients := dict "api" (dict "keys" (list "model-key" "youtube") "hosts" $hosts) }}
 {{- range $name, $job := .Values.ingestion.jobs }}
-{{- $_ := set $clients $name (dict "keys" ($job.keys | default list) "hosts" ($job.hosts | default list)) }}
+{{- $_ := set $clients $name (dict "keys" (concat ($job.keys | default list) ($job.extra | default list)) "hosts" ($job.hosts | default list)) }}
 {{- end }}
 {{- toJson $clients }}
 {{- end }}
@@ -165,6 +165,18 @@ both programs loads the token secret; whoever calls the models also reads the ca
 {{- end }}
 
 {{- /*
+cinova.collector: the namespace and the port in the address of the collector, as JSON; empty without one.
+*/ -}}
+{{- define "cinova.collector" -}}
+{{- with .Values.telemetry.endpoint }}
+{{- if not (regexMatch "^http://[a-z0-9-]+[.][a-z0-9-]+[.]svc[.]cluster[.]local:[1-9][0-9]{0,4}$" (toString .)) }}
+{{- fail (printf "bp-cinova: telemetry.endpoint %v is not http://<service>.<namespace>.svc.cluster.local:<port>" .) }}
+{{- end }}
+{{- dict "namespace" (index (splitList "." .) 1) "port" (splitList ":" . | last) | toJson }}
+{{- end }}
+{{- end }}
+
+{{- /*
 cinova.settings: argument root and keys: the settings of one client, as JSON. Both programs load the same
 settings and refuse to start without the addresses, also in a run that does not use them.
 */ -}}
@@ -183,6 +195,9 @@ settings and refuse to start without the addresses, also in a run that does not 
 {{- $all := include "cinova.secrets" .root | fromJson }}
 {{- range include "cinova.files" . | fromJsonArray }}
 {{- $_ := set $settings (index $all .).setting (printf "/var/run/secrets/openova/%s/value" .) }}
+{{- end }}
+{{- if include "cinova.collector" .root }}
+{{- $_ := set $settings "OTEL_EXPORTER_OTLP_ENDPOINT" $v.telemetry.endpoint }}
 {{- end }}
 {{- if hasKey $settings "REDIS_PASSWORD_FILE" }}{{ $_ := set $settings "REDIS_PASSWORD_FILE" $v.cache.passwordFile }}{{ end }}
 {{- toJson $settings }}
