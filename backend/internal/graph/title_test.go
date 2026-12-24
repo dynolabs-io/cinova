@@ -127,7 +127,7 @@ func TestProvidersOfATitle(t *testing.T) {
 			{TMDBID: 949, Title: "Heat", Providers: slices.Concat(
 				offer(3, "Google", 7, "US", "buy"), offer(2, "Apple", 5, "US", "buy", "rent"),
 				offer(8, "Netflix", 2, "US", "rent", "buy", "free", "flatrate"), offer(73, "Tubi", 4, "US", "buy", "rent", "free"),
-				offer(15, "Hulu", 0, "US", "flatrate"),
+				offer(15, "Hulu", 0, "US", "ads", "flatrate"), offer(386, "Peacock", 6, "US", "buy", "rent", "ads"), offer(207, "Roku", 8, "US", "ads", "free"),
 				offer(8, "Netflix", 2, "TR", "buy"), offer(9, "BluTV", 1, "TR", "flatrate"))},
 			{TMDBID: 1, Title: "Nowhere"},
 		},
@@ -144,7 +144,8 @@ func TestProvidersOfATitle(t *testing.T) {
 		want      []models.Provider
 	}{
 		{"movie", 949, "US", []models.Provider{shown(15, "Hulu", "US", "flatrate"), shown(8, "Netflix", "US", "flatrate"),
-			shown(73, "Tubi", "US", "free"), shown(2, "Apple", "US", "rent"), shown(3, "Google", "US", "buy")}},
+			shown(73, "Tubi", "US", "free"), shown(2, "Apple", "US", "rent"), shown(386, "Peacock", "US", "ads"), shown(3, "Google", "US", "buy"),
+			shown(207, "Roku", "US", "free")}},
 		{"tv", 949, "US", []models.Provider{shown(99, "Peacock", "US", "flatrate")}},
 		{"tv", 949, "TR", []models.Provider{}},
 		{"movie", 949, "TR", []models.Provider{shown(9, "BluTV", "TR", "flatrate"), shown(8, "Netflix", "TR", "buy")}},

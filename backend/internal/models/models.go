@@ -248,7 +248,7 @@ type Provider struct {
 	ProviderName string `json:"provider_name"`
 	LogoPath     string `json:"logo_path,omitempty"`
 	DisplayPriority int  `json:"display_priority,omitempty"`
-	Type         string `json:"type"` // "flatrate", "rent", "buy"
+	Type         string `json:"type"` // "flatrate" (a subscription), "free", "ads", "rent", "buy"
 	DeepLink     string `json:"deep_link,omitempty"`
 	Country      string `json:"country,omitempty"`
 }

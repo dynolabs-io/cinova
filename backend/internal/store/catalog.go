@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS title_providers (
     tmdb_id     BIGINT NOT NULL,
     country     TEXT   NOT NULL,
     provider_id BIGINT NOT NULL REFERENCES providers(provider_id),
-    type        TEXT   NOT NULL,                      -- flatrate, rent, buy
+    type        TEXT   NOT NULL,                      -- flatrate (a subscription), free, ads, rent, buy
     PRIMARY KEY (media_type, tmdb_id, country, provider_id, type),
     FOREIGN KEY (media_type, tmdb_id) REFERENCES titles ON DELETE CASCADE
 );

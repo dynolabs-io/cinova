@@ -201,10 +201,11 @@ func TestNowStreamingAlert(t *testing.T) {
 		t.Fatalf("the first check must only record what is there, sent %+v", send.messages)
 	}
 
-	// Netflix adds it in the US. Renting it in the UK is not streaming.
+	// Netflix adds it in the US. Only a subscription is news, not what is free or for rent in the UK.
 	p.offers[949] = map[string][]tmdb.TMDBProvider{
-		"US": {flatrate(15, "Hulu"), flatrate(8, "Netflix")},
-		"GB": {{ProviderID: 2, ProviderName: "Apple TV", Type: "rent"}},
+		"US": {flatrate(15, "Hulu"), flatrate(8, "Netflix"), {ProviderID: 73, ProviderName: "Tubi TV", Type: "ads"}},
+		"GB": {{ProviderID: 191, ProviderName: "Kanopy", Type: "free"}, {ProviderID: 300, ProviderName: "Pluto TV", Type: "ads"},
+			{ProviderID: 2, ProviderName: "Apple TV", Type: "rent"}},
 	}
 	mustRun(t, today.Add(day), s, g, p, send)
 	if len(send.messages) != 1 {

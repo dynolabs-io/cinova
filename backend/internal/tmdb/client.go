@@ -318,21 +318,14 @@ func (t *TMDBShow) ProvidersForCountry(country string) []models.Provider {
 	return extractProviders(t.WatchProviders.Results, country)
 }
 
-// extractProviders converts a tmdbWatchRoot results map entry to []models.Provider.
+// extractProviders returns the offers of one country as []models.Provider.
 func extractProviders(results map[string]tmdbCountryProviders, country string) []models.Provider {
-	cp, ok := results[country]
-	if !ok {
-		return nil
-	}
-	out := make([]models.Provider, 0, len(cp.Flatrate)+len(cp.Rent)+len(cp.Buy))
-	for _, p := range cp.Flatrate {
-		out = append(out, models.Provider{ProviderID: int64(p.ProviderID), ProviderName: p.ProviderName, LogoPath: p.LogoPath, DisplayPriority: p.DisplayPriority, Type: "flatrate", Country: country})
-	}
-	for _, p := range cp.Rent {
-		out = append(out, models.Provider{ProviderID: int64(p.ProviderID), ProviderName: p.ProviderName, LogoPath: p.LogoPath, DisplayPriority: p.DisplayPriority, Type: "rent", Country: country})
-	}
-	for _, p := range cp.Buy {
-		out = append(out, models.Provider{ProviderID: int64(p.ProviderID), ProviderName: p.ProviderName, LogoPath: p.LogoPath, DisplayPriority: p.DisplayPriority, Type: "buy", Country: country})
+	var out []models.Provider
+	for _, p := range results[country].offers() {
+		out = append(out, models.Provider{
+			ProviderID: int64(p.ProviderID), ProviderName: p.ProviderName, LogoPath: p.LogoPath,
+			DisplayPriority: p.DisplayPriority, Type: p.Type, Country: country,
+		})
 	}
 	return out
 }
@@ -343,7 +336,7 @@ type TMDBProvider struct {
 	ProviderName    string `json:"provider_name"`
 	LogoPath        string `json:"logo_path"`
 	DisplayPriority int    `json:"display_priority"`
-	Type            string `json:"-"` // injected by caller: "flatrate", "rent", "buy"
+	Type            string `json:"-"` // set by offers: "flatrate" (a subscription), "free", "ads", "rent", "buy"
 }
 
 // ---- Private TMDB structs ----
@@ -439,16 +432,27 @@ type tmdbWatchRoot struct {
 }
 
 type tmdbCountryProviders struct {
-	Flatrate []tmdbRawProvider `json:"flatrate"`
-	Rent     []tmdbRawProvider `json:"rent"`
-	Buy      []tmdbRawProvider `json:"buy"`
+	Flatrate []TMDBProvider `json:"flatrate"`
+	Free     []TMDBProvider `json:"free"`
+	Ads      []TMDBProvider `json:"ads"`
+	Rent     []TMDBProvider `json:"rent"`
+	Buy      []TMDBProvider `json:"buy"`
 }
 
-type tmdbRawProvider struct {
-	ProviderID      int    `json:"provider_id"`
-	ProviderName    string `json:"provider_name"`
-	LogoPath        string `json:"logo_path"`
-	DisplayPriority int    `json:"display_priority"`
+// offers returns everything that a title is offered as in a country. A service is there once for
+// each type of its offers.
+func (c tmdbCountryProviders) offers() []TMDBProvider {
+	var out []TMDBProvider
+	for _, group := range []struct {
+		offerType string
+		providers []TMDBProvider
+	}{{"flatrate", c.Flatrate}, {"free", c.Free}, {"ads", c.Ads}, {"rent", c.Rent}, {"buy", c.Buy}} {
+		for _, p := range group.providers {
+			p.Type = group.offerType
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 type tmdbMoviePage struct {
@@ -569,35 +573,7 @@ func (c *Client) GetWatchProviders(ctx context.Context, id int, mediaType string
 
 	result := make(map[string][]TMDBProvider, len(root.Results))
 	for countryCode, cp := range root.Results {
-		var providers []TMDBProvider
-		for _, p := range cp.Flatrate {
-			providers = append(providers, TMDBProvider{
-				ProviderID:      p.ProviderID,
-				ProviderName:    p.ProviderName,
-				LogoPath:        p.LogoPath,
-				DisplayPriority: p.DisplayPriority,
-				Type:            "flatrate",
-			})
-		}
-		for _, p := range cp.Rent {
-			providers = append(providers, TMDBProvider{
-				ProviderID:      p.ProviderID,
-				ProviderName:    p.ProviderName,
-				LogoPath:        p.LogoPath,
-				DisplayPriority: p.DisplayPriority,
-				Type:            "rent",
-			})
-		}
-		for _, p := range cp.Buy {
-			providers = append(providers, TMDBProvider{
-				ProviderID:      p.ProviderID,
-				ProviderName:    p.ProviderName,
-				LogoPath:        p.LogoPath,
-				DisplayPriority: p.DisplayPriority,
-				Type:            "buy",
-			})
-		}
-		result[countryCode] = providers
+		result[countryCode] = cp.offers()
 	}
 
 	return result, nil

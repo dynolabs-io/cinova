@@ -61,11 +61,14 @@ const (
 		FROM ` + genresOfTitle + `
 		WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id)`
 
+	// offerOrder sorts the offers x of one provider, the best for a person first.
+	offerOrder = `array_position(ARRAY['flatrate', 'free', 'ads', 'rent', 'buy'], x.type)`
+
 	// providerList begins a query that makes one []models.Provider of its rows.
 	providerList = `
 		SELECT jsonb_agg(jsonb_build_object('provider_id', n.provider_id, 'provider_name', n.name,
 		                                    'logo_path', n.logo_path, 'type', x.type)
-		                 ORDER BY n.display_priority, n.provider_id, x.type)`
+		                 ORDER BY n.display_priority, n.provider_id, ` + offerOrder + `)`
 
 	// titleProviders is a []models.Provider: those in the country $1.
 	titleProviders = `(` + providerList + `
