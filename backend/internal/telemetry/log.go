@@ -53,9 +53,9 @@ func (traceID) Run(e *zerolog.Event, _ zerolog.Level, _ string) {
 	}
 }
 
-// canceled marks a warning or an error after the work was called off: a person left, or a job was
-// stopped. Most of these lines are no failure of ours. An alarm can leave them out, and a real
-// failure that comes at the same moment is still there to read.
+// canceled marks a warning or an error of a request whose person has left. One such line is no
+// failure of ours, many mean that Cinova hangs. So they stay in the log, and an alarm on errors can
+// tell them apart. Work that goes on after the request must log with its own context.
 type canceled struct{}
 
 func (canceled) Run(e *zerolog.Event, level zerolog.Level, _ string) {

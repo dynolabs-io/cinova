@@ -129,7 +129,7 @@ All settings are environment variables (`backend/internal/config/config.go`). A 
 | `REDIS_URL`, `REDIS_PASSWORD_FILE` | Address of the cache, and the file with its password |
 | `AXON_CHAT_MODEL`, `AXON_SEARCH_MODEL`, `AXON_ENRICHMENT_MODEL` | Model names, as the gateway in `AXON_URL` knows them. `AXON_MODEL` was never used and is gone |
 | `AXON_MAX_CALLS` | How many model calls one process runs at once, 4 by default. The gateway is shared: with more than one API pod the limit counts per pod. The ingestion program always runs one |
-| `LOG_LEVEL`, `LOG_FORMAT` | `info` if not set; `text` for lines that a person can read, JSON if not set. A warning or an error with `"canceled":true` came after a person had left or a job was stopped: an alarm on errors leaves these lines out |
+| `LOG_LEVEL`, `LOG_FORMAT` | `info` if not set; `text` for lines that a person can read, JSON if not set. A warning or an error with `"canceled":true` came after the person had left. An alarm on errors may leave these lines out only if a second one looks at the share of the class 499 among the requests: when Cinova hangs, people give up, and every error has this mark |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Address of the OpenTelemetry Collector for traces and metrics, `http://<service>:4317`. Only gRPC. Nothing is sent if not set |
 | `OTEL_*` | The other [standard variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), for example `OTEL_TRACES_SAMPLER` (one trace in four if not set), `OTEL_METRIC_EXPORT_INTERVAL` (a minute) and `OTEL_RESOURCE_ATTRIBUTES=service.version=<version>`, which wins over the version of the build |
 | `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` | The namespace is `default` if not set |

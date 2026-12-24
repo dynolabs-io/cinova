@@ -63,4 +63,19 @@ func TestAnOutageIsNoWrongPassword(t *testing.T) {
 	signIn(`zero\u0000`+user+"@example.com", "right password", http.StatusBadRequest, false)
 	pg.Close()
 	signIn(user+"@example.com", "right password", http.StatusInternalServerError, true)
+
+	// The deletion of an account goes on when the person has left. That it failed is our failure, so
+	// the line must not have the ended context of the request, see telemetry.canceled.
+	var ended error
+	log.Logger = log.Logger.Hook(zerolog.HookFunc(func(e *zerolog.Event, _ zerolog.Level, _ string) {
+		ended = e.GetCtx().Err()
+	}))
+	written.Reset()
+	left, leave := context.WithCancel(WithOwner(ctx, user, "", false))
+	leave()
+	w := httptest.NewRecorder()
+	h.DeleteAccountHandler(w, httptest.NewRequest(http.MethodDelete, "/", nil).WithContext(left))
+	if w.Code != http.StatusInternalServerError || !strings.Contains(written.String(), "delete account") || ended != nil {
+		t.Errorf("status %d, the context of the line: %v, the log says %q", w.Code, ended, written.String())
+	}
 }

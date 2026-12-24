@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/auth"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -107,5 +111,32 @@ func TestNoListIsLongerThanAHundred(t *testing.T) {
 		if got := rec.Header().Get("X-Cache"); got != cache {
 			t.Errorf("recommendations, %d after a hundred: %q, want %s", limit, got, cache)
 		}
+	}
+}
+
+// gone is the connection of a person who has left.
+type gone struct{ http.ResponseWriter }
+
+func (gone) Write([]byte) (int, error) { return 0, errors.New("connection reset by peer") }
+
+func TestOnlyAnAnswerWeCannotMakeIsAFailure(t *testing.T) {
+	var written bytes.Buffer
+	before := log.Logger
+	log.Logger = zerolog.New(&written)
+	t.Cleanup(func() { log.Logger = before })
+
+	writeJSON(gone{httptest.NewRecorder()}, http.StatusOK, "answer")
+	if written.Len() > 0 {
+		t.Errorf("a person who has left is an error in the log: %s", written.String())
+	}
+	w := httptest.NewRecorder()
+	writeJSON(w, http.StatusOK, map[string]string{"a": "<b>"})
+	if got, want := w.Body.String(), "{\"a\":\"\\u003cb\\u003e\"}\n"; w.Code != http.StatusOK || got != want {
+		t.Errorf("status %d, %q, want %q", w.Code, got, want)
+	}
+	w = httptest.NewRecorder()
+	writeJSON(w, http.StatusOK, func() {})
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "internal_error") || written.Len() == 0 {
+		t.Errorf("status %d, %q, the log says %q", w.Code, w.Body.String(), written.String())
 	}
 }

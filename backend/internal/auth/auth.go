@@ -331,7 +331,8 @@ func (h *Handler) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := h.deleteAccount(ctx, UserIDFromCtx(ctx)); err != nil {
-		log.Error().Err(err).Ctx(r.Context()).Msg("delete account")
+		// With the context of the deletion: it goes on when the person has left, and counts as failed.
+		log.Error().Err(err).Ctx(ctx).Msg("delete account")
 		writeError(w, "internal_error", "failed to delete the account", http.StatusInternalServerError)
 		return
 	}
