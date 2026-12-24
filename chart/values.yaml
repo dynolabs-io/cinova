@@ -6,7 +6,7 @@
 
 global:
   # The registry of the Sovereign. It takes the place of ghcr.io in the images of Cinova, and the public
-  # images are pulled through its proxy; unset, through that of the platform.
+  # images are pulled through its proxy; without it those have no address.
   imageRegistry: ""
 
 # The registry of the two images of Cinova when it is not that of the Sovereign: ghcr.io for an install by
@@ -26,9 +26,6 @@ secrets:
 generatedSecrets:
   jwt-secret: {delivery: mounted, epoch: 1, length: 64}
   valkey-password: {delivery: mounted, epoch: 1}
-  # Neo4j takes its password at the first start of an empty volume only; later it starts well and keeps
-  # the old one. Raising this epoch without changing the password inside the database locks Cinova out.
-  neo4j-password: {delivery: mounted, epoch: 1}
 
 # The model gateway: its address without /v1, because Cinova adds the path itself, and its aliases.
 models:
@@ -68,12 +65,10 @@ api:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {cpu: 500m, memory: 512Mi}
 
-# The runs of the ingestion program: times in UTC, and what each run needs besides the graph.
-#   postgres  the bound database
-#   keys      model-key, tmdb, youtube or expo: while one of them is switched off the job is suspended.
-#             With model-key also the gateway and the cache, which says whether somebody uses the chat
-#   hosts     outside the cluster, on 443: TMDB, Wikidata, Wikipedia in any language, YouTube, Expo
-#   suspend   it never starts by itself, whatever is switched on
+# The runs of the ingestion program: times in UTC, and what each run needs besides the bound database.
+#   keys   model-key, tmdb, youtube or expo: while one of them is switched off the job is suspended.
+#          With model-key also the gateway and the cache, which says whether somebody uses the chat
+#   hosts  outside the cluster, on 443: TMDB, Wikidata, Wikipedia in any language, YouTube, Expo
 ingestion:
   image: {repository: ghcr.io/openova-io/openova/cinova-ingestion, tag: "", digest: ""}
   # Three days are room for the first load and the first enrichment. A run that is cut goes on where
@@ -83,11 +78,6 @@ ingestion:
     requests: {cpu: 50m, memory: 256Mi}
     limits: {cpu: "1", memory: 1Gi}
   jobs:
-    # The nightly copy of the users' data from the graph to PostgreSQL.
-    copy-users:
-      schedule: "0 1 * * *"
-      args: [--mode=copy-users]
-      postgres: true
     delta:
       schedule: "0 2 * * *"
       args: [--mode=delta, --media-type=all, --country=US]
@@ -113,17 +103,8 @@ ingestion:
     notify:
       schedule: "0 17 * * *"
       args: [--mode=notify]
-      postgres: true
       keys: [tmdb, expo]
       hosts: [api.themoviedb.org, exp.host]
-    # Brings a copy of copy-users back to the graph. Somebody starts it by hand, see the README.
-    restore-users:
-      suspend: true
-      schedule: "0 0 1 1 *"
-      args: [--mode=restore-users]
-      postgres: true
-      keys: [tmdb]
-      hosts: [api.themoviedb.org, query.wikidata.org, www.wikidata.org, "*.wikipedia.org"]
 
 # A cache and nothing else: everything in it may be lost. Until the platform's cache Blueprint is
 # released this chart brings one plain Valkey; then host and port name that one.
@@ -139,24 +120,6 @@ cache:
   resources:
     requests: {cpu: 10m, memory: 64Mi}
     limits: {cpu: 200m, memory: 192Mi}
-
-# TEMPORARY. Neo4j is no technology of the platform; it is here only until Cinova keeps its graph in
-# PostgreSQL. Its volume holds the users' ratings and watchlists; the job copy-users copies them to
-# PostgreSQL every night. 5.17 is the oldest version that works: the queries use normalize().
-graph:
-  install: false
-  image: proxy-dockerhub/library/neo4j:5.26.35-community@sha256:1d8d184679210c332c1ce719bc6b4d17dbed03ee80c419d0c10296fe6ecf3fd5
-  heap: 1G
-  pagecache: 256M
-  storage:
-    size: 5Gi
-    # Unset: the default class of the cluster.
-    className: ""
-  # The request is what it holds with this heap and page cache: 1.3 GiB after the start, 1.5 GiB with a
-  # million nodes.
-  resources:
-    requests: {cpu: 100m, memory: 1536Mi}
-    limits: {cpu: "1", memory: 2Gi}
 
 networkPolicy:
   enabled: true

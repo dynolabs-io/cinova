@@ -8,13 +8,16 @@ platform/_capabilities/postgres.yaml; chart/tests/render.sh compares the two.
 
 {{- /*
 cinova.ready: "true" once everything is there that both programs refuse to start without: the bound
-database, the generated secrets, the graph and a cache. Until then the chart renders its ServiceAccount
-and its network policies alone. The render fails on another alias, contract, path or mount path of the
-binding. In the store the binding is named db, or <release>-db where one namespace holds the databases of
-several products.
+database, the generated secrets and a cache. Until then the chart renders its ServiceAccount and its
+network policies alone. The render fails on a switch without the registry its image comes from,
+and on another alias, contract, path or mount path of the binding. In the store the binding is named db, or
+<release>-db where one namespace holds the databases of several products.
 */ -}}
 {{- define "cinova.ready" -}}
 {{- $v := .Values }}
+{{- range $switch, $on := dict "secrets.generate" $v.secrets.generate "cache.install" $v.cache.install }}
+{{- if and $on (not $v.global.imageRegistry) }}{{ fail (printf "bp-cinova: %s is on and global.imageRegistry is empty; set the registry of the Sovereign" $switch) }}{{ end }}
+{{- end }}
 {{- with $v.bindings }}
 {{- if ne (keys . | sortAlpha | join ",") "db" }}{{ fail (printf "bp-cinova: bindings names %s, want db alone" (keys . | sortAlpha | join ",")) }}{{ end }}
 {{- $b := .db }}
@@ -25,7 +28,7 @@ several products.
 {{- fail (printf "bp-cinova: bindings.db.path %v is not mounted/data/%s/shared/binding-db/e<N> or binding-%s-db/e<N>" $b.path $.Release.Namespace $.Release.Name) }}
 {{- end }}
 {{- if ne (toString $b.mountPath) "/bindings/db" }}{{ fail (printf "bp-cinova: bindings.db.mountPath %v, want /bindings/db" $b.mountPath) }}{{ end }}
-{{- if and $v.secrets.generate $v.graph.install (or $v.cache.install $v.cache.host) }}true{{ end }}
+{{- if and $v.secrets.generate (or $v.cache.install $v.cache.host) }}true{{ end }}
 {{- end }}
 {{- end }}
 
@@ -50,8 +53,7 @@ of the registry host of repo when set, as chargeback.pivotImage does in products
 
 {{- /*
 cinova.image: argument root and program (api or ingestion): its image, built and signed by the platform.
-cinova.proxyImage: argument root and image: a public image, through the proxy of the Sovereign's registry,
-or of the platform's when none is set, as secrets-lib does.
+cinova.proxyImage: argument root and image: a public image, through the proxy of the Sovereign's registry.
 */ -}}
 {{- define "cinova.image" -}}
 {{- $image := (index .root.Values .program).image -}}
@@ -62,7 +64,7 @@ or of the platform's when none is set, as secrets-lib does.
 {{- end }}
 
 {{- define "cinova.proxyImage" -}}
-{{- printf "%s/%s" (trimSuffix "/" (.root.Values.global.imageRegistry | default "harbor.openova.io")) .image -}}
+{{- printf "%s/%s" (trimSuffix "/" .root.Values.global.imageRegistry) .image -}}
 {{- end }}
 
 {{- /* cinova.publicHost: route.host, else the first hostname of openova.endpoints, else empty (no route). */ -}}
@@ -90,23 +92,23 @@ app.kubernetes.io/component: {{ .component }}
 {{- end }}
 
 {{- /*
-cinova.clients: what the API and each job need, by name, as JSON: postgres, keys (of cinova.secrets, from
-outside) and hosts. The API runs without each of its keys, a job does not. It calls YouTube only with
-that key.
+cinova.clients: what the API and each job need besides PostgreSQL, by name, as JSON: keys (of
+cinova.secrets, from outside) and hosts. The API runs without each of its keys, a job does not. It calls
+YouTube only with that key.
 */ -}}
 {{- define "cinova.clients" -}}
 {{- $hosts := ternary .Values.api.hosts list .Values.credentials.youtube.enabled }}
-{{- $clients := dict "api" (dict "postgres" true "keys" (list "model-key" "youtube") "hosts" $hosts) }}
+{{- $clients := dict "api" (dict "keys" (list "model-key" "youtube") "hosts" $hosts) }}
 {{- range $name, $job := .Values.ingestion.jobs }}
-{{- $_ := set $clients $name (dict "postgres" $job.postgres "keys" ($job.keys | default list) "hosts" ($job.hosts | default list)) }}
+{{- $_ := set $clients $name (dict "keys" ($job.keys | default list) "hosts" ($job.hosts | default list)) }}
 {{- end }}
 {{- toJson $clients }}
 {{- end }}
 
 {{- /*
 cinova.secrets: every secret besides the database login, by name, as JSON: its path and field in OpenBao,
-the setting of Cinova that names its file, and whether it is there. Each is one SecretProviderClass
-<release>-<name>, mounted as the file /var/run/secrets/openova/<name>/value.
+the setting of Cinova that names its file, and whether it is there. Each has a class of its own
+(cinova.classes) and is mounted as the file /var/run/secrets/openova/<name>/value.
 */ -}}
 {{- define "cinova.secrets" -}}
 {{- $at := printf "mounted/data/%s" .Release.Namespace }}
@@ -115,7 +117,7 @@ the setting of Cinova that names its file, and whether it is there. Each is one 
 {{- $c := index $.Values.credentials $name }}
 {{- $_ := set $all $name (dict "setting" $setting "on" $c.enabled "path" (printf "%s/shared/user-%s/e1" $at $c.name) "field" "value") }}
 {{- end }}
-{{- range $name, $setting := dict "jwt-secret" "JWT_SECRET_FILE" "neo4j-password" "NEO4J_PASSWORD_FILE" "valkey-password" "REDIS_PASSWORD_FILE" }}
+{{- range $name, $setting := dict "jwt-secret" "JWT_SECRET_FILE" "valkey-password" "REDIS_PASSWORD_FILE" }}
 {{- $epoch := int (index $.Values.generatedSecrets $name).epoch }}
 {{- $_ := set $all $name (dict "setting" $setting "on" true "path" (printf "%s/sa/%s/%s/e%d" $at $.Release.Name $name $epoch) "field" "password") }}
 {{- end }}
@@ -123,12 +125,39 @@ the setting of Cinova that names its file, and whether it is there. Each is one 
 {{- end }}
 
 {{- /*
+cinova.classes: the SecretProviderClass of the database login (db) and of each secret that is there, by
+that short name, as JSON: its name and its spec. The one source of the name, for the class and for every
+volume. It ends with a hash of the whole spec, because an upgrade writes a class after the Deployments and
+CronJobs: under a name that stays, a new pod could mount the old value without any error. With another
+name it waits until its class is there.
+*/ -}}
+{{- define "cinova.classes" -}}
+{{- $objects := dict "db" list }}
+{{- range include "cinova.postgresKeys" . | fromJsonArray }}
+{{- $_ := set $objects "db" (append $objects.db (dict "objectName" . "secretPath" $.Values.bindings.db.path "secretKey" .)) }}
+{{- end }}
+{{- range $name, $secret := include "cinova.secrets" . | fromJson }}
+{{- if $secret.on }}{{ $_ := set $objects $name (list (dict "objectName" "value" "secretPath" $secret.path "secretKey" $secret.field)) }}{{ end }}
+{{- end }}
+{{- $classes := dict }}
+{{- range $name, $files := $objects }}
+{{- $spec := dict "provider" "openbao" "parameters" (dict
+  "openbaoAddress" (include "openova.openbao.address" $)
+  "roleName" "workload"
+  "audience" "openbao"
+  "objects" (toYaml $files)) }}
+{{- $_ := set $classes $name (dict "name" (printf "%s-%s-%s" $.Release.Name $name (toJson $spec | sha256sum | trunc 8)) "spec" $spec) }}
+{{- end }}
+{{- toJson $classes }}
+{{- end }}
+
+{{- /*
 cinova.files: argument root and keys: the names of the secrets one client mounts, as JSON. Every run of
-both programs loads the token secret and the graph password; whoever calls the models also reads the cache.
+both programs loads the token secret; whoever calls the models also reads the cache.
 */ -}}
 {{- define "cinova.files" -}}
 {{- $all := include "cinova.secrets" .root | fromJson }}
-{{- $names := list "jwt-secret" "neo4j-password" }}
+{{- $names := list "jwt-secret" }}
 {{- if has "model-key" .keys }}{{ $names = append $names "valkey-password" }}{{ end }}
 {{- $on := list }}
 {{- range concat $names .keys }}{{ if (index $all .).on }}{{ $on = append $on . }}{{ end }}{{ end }}
@@ -145,8 +174,6 @@ settings and refuse to start without the addresses, also in a run that does not 
 {{- $settings := dict
   "PORT" "8080"
   "DATABASE_BINDING_DIR" "/bindings/db"
-  "NEO4J_URI" (printf "bolt://%s-neo4j:7687" $release)
-  "NEO4J_USER" "neo4j"
   "REDIS_URL" (printf "redis://%s:%d/0" ($v.cache.host | default (printf "%s-valkey" $release)) (int $v.cache.port))
   "AXON_URL" $v.models.baseURL
   "AXON_MAX_CALLS" (int $v.models.maxConcurrent | toString)
@@ -159,18 +186,6 @@ settings and refuse to start without the addresses, also in a run that does not 
 {{- end }}
 {{- if hasKey $settings "REDIS_PASSWORD_FILE" }}{{ $_ := set $settings "REDIS_PASSWORD_FILE" $v.cache.passwordFile }}{{ end }}
 {{- toJson $settings }}
-{{- end }}
-
-{{- /*
-cinova.checksum: the annotation that starts a server again. Argument root, names (the secrets of
-cinova.secrets a server mounts) and also (whatever else it reads). A server reads its files only when it
-starts, so another path has to start it again.
-*/ -}}
-{{- define "cinova.checksum" -}}
-{{- $all := include "cinova.secrets" .root | fromJson }}
-{{- $read := .also | default list }}
-{{- range .names }}{{ $read = append $read (index $all .).path }}{{ end -}}
-checksum/config: {{ toJson $read | sha256sum | trunc 16 | quote }}
 {{- end }}
 
 {{- /* cinova.pod: the identity and the pull login of every pod. */ -}}
@@ -197,14 +212,14 @@ login.
 {{- end }}
 
 {{- define "cinova.secretVolumes" -}}
-{{- $release := .root.Release.Name }}
+{{- $classes := include "cinova.classes" .root | fromJson }}
 {{- range .names }}
 - name: {{ . }}
   csi:
     driver: secrets-store.csi.k8s.io
     readOnly: true
     volumeAttributes:
-      secretProviderClass: {{ $release }}-{{ . }}
+      secretProviderClass: {{ (index $classes .).name }}
 {{- end }}
 {{- end }}
 

@@ -1,9 +1,9 @@
 {{- /*
 The function test (docs/RUNBOOKS.md, function tests of a chart): it waits until /readyz answers 200,
-which the API does only while PostgreSQL, the cache and the graph answer, then signs in as an
-anonymous device and renews that sign-in. The first call writes a session and a token to PostgreSQL,
-the second is answered only when that token is found there again. The device is always the same one, so
-repeated tests leave one session. The answers hold tokens and are never printed.
+which the API does only while PostgreSQL and the cache answer, then signs in as an anonymous device and
+renews that sign-in. The first call writes a session and a token to PostgreSQL, the second is answered
+only when that token is found there again. The device is always the same one, so repeated tests leave
+one session. The answers hold tokens and are never printed.
 */ -}}
 {{- if include "cinova.ready" . }}
 apiVersion: v1

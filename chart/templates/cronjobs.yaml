@@ -1,16 +1,16 @@
 {{- /*
 One CronJob per entry of ingestion.jobs, each one run of the ingestion program in one mode. A job is
-suspended while one of the keys it needs is switched off, and always when its entry says so.
+suspended while one of the keys it needs is switched off.
 
 Machines restart for updates at night, so a run that is cut starts again. A pod that is moved off its
 machine costs none of the retries; they are for a store that restarts at the same time. Exit code 3 ends
-the Job at once: the model does not answer, or user data is gone and somebody has to look.
+the Job at once: the model does not answer.
 */ -}}
 {{- if include "cinova.ready" . }}
 {{- $secrets := include "cinova.secrets" . | fromJson }}
 {{- range $mode, $job := .Values.ingestion.jobs }}
 {{- $run := dict "root" $ "keys" ($job.keys | default list) }}
-{{- $off := $job.suspend | default false }}
+{{- $off := false }}
 {{- range $run.keys }}{{ if not (index $secrets .).on }}{{ $off = true }}{{ end }}{{ end }}
 ---
 apiVersion: batch/v1

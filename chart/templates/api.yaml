@@ -54,7 +54,9 @@ spec:
       labels:
         {{- include "cinova.labels" (dict "root" . "component" "api") | nindent 8 }}
       annotations:
-        {{- include "cinova.checksum" (dict "root" . "names" (include "cinova.files" $api | fromJsonArray) "also" (list (include "cinova.settings" $api) .Values.bindings.db.path)) | nindent 8 }}
+        # The API reads its settings only when it starts. Its secrets need no such line: another path is
+        # another class, and so another volume.
+        checksum/config: {{ include "cinova.settings" $api | sha256sum | trunc 16 | quote }}
     spec:
       {{- include "cinova.pod" . | nindent 6 }}
       securityContext:

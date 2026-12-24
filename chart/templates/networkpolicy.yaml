@@ -4,9 +4,9 @@ own one already opens to every pod its whole namespace, DNS, OpenBao, the API se
 gateway. So there these decide about the outside hosts alone: each client reaches its own. The other
 rules hold where the release stands without that policy.
 
-  <release>-<client>  the API, each job and the function test: out to cluster DNS and to what the values
-                      say this client needs; into the API from the shared gateway and the function test
-  <release>-neo4j     in from the API and the jobs
+  <release>-<client>  the API, each job and the function test: out to cluster DNS, PostgreSQL and what the
+                      values say this client needs, the function test to the API alone; into the API from
+                      the shared gateway and the function test
   <release>-valkey    in from the clients that call the models
 
 Those of the clients are CiliumNetworkPolicies: only they can name a host (toFQDNs) and the gateway
@@ -56,17 +56,11 @@ spec:
             {{- include "cinova.selector" (dict "root" $ "component" "api") | nindent 12 }}
       toPorts: [{ports: [{port: "8080", protocol: TCP}]}]
     {{- else }}
-    - toEndpoints:
-        - matchLabels:
-            {{- include "cinova.selector" (dict "root" $ "component" "neo4j") | nindent 12 }}
-      toPorts: [{ports: [{port: "7687", protocol: TCP}]}]
-    {{- if $needs.postgres }}
     # The pods of the bound PostgreSQL; the binding's Service forwards to this port.
     - toEndpoints:
         - matchExpressions:
             - {key: cnpg.io/cluster, operator: Exists}
       toPorts: [{ports: [{port: "5432", protocol: TCP}]}]
-    {{- end }}
     {{- if has "model-key" $needs.keys }}
     # The cache: that of this chart, or one in the same namespace.
     - toEndpoints:
@@ -97,37 +91,34 @@ spec:
     {{- end }}
 {{- end }}
 {{- end }}
+{{- if .Values.cache.install }}
 {{- $callers := list }}
 {{- range $client, $needs := $clients }}{{ if has "model-key" $needs.keys }}{{ $callers = append $callers $client }}{{ end }}{{ end }}
-{{- $stores := list }}
-{{- if .Values.graph.install }}{{ $stores = append $stores (dict "name" "neo4j" "port" 7687 "clients" (keys $clients | sortAlpha)) }}{{ end }}
-{{- if .Values.cache.install }}{{ $stores = append $stores (dict "name" "valkey" "port" 6379 "clients" $callers) }}{{ end }}
-{{- range $stores }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ $.Release.Name }}-{{ .name }}
-  namespace: {{ $.Release.Namespace }}
+  name: {{ .Release.Name }}-valkey
+  namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "cinova.labels" (dict "root" $ "component" .name) | nindent 4 }}
+    {{- include "cinova.labels" (dict "root" . "component" "valkey") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "cinova.selector" (dict "root" $ "component" .name) | nindent 6 }}
+      {{- include "cinova.selector" (dict "root" . "component" "valkey") | nindent 6 }}
   policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: bp-cinova
-              app.kubernetes.io/instance: {{ $.Release.Name }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                values: {{ .clients | toJson }}
+                values: {{ $callers | toJson }}
       ports:
-        - {protocol: TCP, port: {{ .port }}}
+        - {protocol: TCP, port: 6379}
   egress:
     - to:
         - namespaceSelector:

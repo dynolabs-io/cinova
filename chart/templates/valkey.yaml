@@ -37,8 +37,6 @@ spec:
     metadata:
       labels:
         {{- include "cinova.labels" (dict "root" . "component" "valkey") | nindent 8 }}
-      annotations:
-        {{- include "cinova.checksum" (dict "root" . "names" (list "valkey-password")) | nindent 8 }}
     spec:
       {{- include "cinova.pod" . | nindent 6 }}
       securityContext:

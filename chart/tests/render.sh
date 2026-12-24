@@ -3,19 +3,22 @@
 #
 # D  The defaults (nothing bound, every switch off) render the ServiceAccount and the policies alone.
 # B  A bound release with every switch on: the workloads; no Secret object, NodePort, ClusterRole or
-#    secret in an environment; probes, resources and a read-only root on every container; the name of
-#    the volume; the jobs; each client reaches what it needs and no other place.
+#    secret in an environment; probes, resources and a read-only root on every container; no volume;
+#    the jobs; each client reaches what it needs and no other place.
 # C  The form of the card: its defaults are those of values.yaml, and a schedule takes only what
 #    Kubernetes takes.
 # F  Files: the binding is read as the contract file says; each client has the settings that the program
-#    needs, names and mounts the secrets it uses and no other; every class that is mounted is rendered.
+#    reads, names and mounts the secrets it uses and no other; every class that is mounted is rendered.
+# U  An upgrade: the name of a class follows its whole spec, so another path, field or address is another
+#    class for exactly the pods that mount it; Helm keeps the old one.
 # I  Images: all from the registry of the Sovereign, those of others through its proxy, pinned, and in
 #    the list of Chart.yaml by their public names.
-# S  Switches: without the database, the secrets, the graph or a cache no workload renders; without the
-#    keys from outside the API renders and the jobs that need them are suspended. A new path of a file
-#    restarts the servers that mount it.
+# S  Switches: without the database, the secrets or a cache no workload renders; without the keys from
+#    outside the API renders and the jobs that need them are suspended. A new setting or a new path of a
+#    file restarts the servers that read it.
 # N  /api/v1 and /healthz are the only public paths, on the host of the endpoint or of route.host.
 # R  The render refuses a switch without the registry, a missing image tag and a wrong binding.
+# G  No render of this test names a graph database.
 set -euo pipefail
 CHART="$(cd "${1:-$(dirname "$0")/..}" && pwd)"
 CONTRACT="$CHART/../../../platform/_capabilities/postgres.yaml"
@@ -54,54 +57,68 @@ same "the ServiceAccount and the policies alone" "$(kinds none)" "CiliumNetworkP
 echo "B  bound"
 render on
 same "the workloads" "$(q on "$WORKLOADS | .kind + \"/\" + .metadata.name")" \
-  "Deployment/cinova-api Deployment/cinova-valkey StatefulSet/cinova-neo4j CronJob/cinova-copy-users CronJob/cinova-delta CronJob/cinova-enrich CronJob/cinova-full CronJob/cinova-notify CronJob/cinova-restore-users CronJob/cinova-vertical-trailers Pod/cinova-function-test"
+  "Deployment/cinova-api Deployment/cinova-valkey CronJob/cinova-delta CronJob/cinova-enrich CronJob/cinova-full CronJob/cinova-notify CronJob/cinova-vertical-trailers Pod/cinova-function-test"
 same "no Secret, ClusterRole or ClusterRoleBinding" "$(n on 'select(.kind == "Secret" or .kind == "ClusterRole*")')" 0
 same "no secretObjects and no secretKeyRef" "$(grep -c -E 'secretObjects|secretKeyRef|secretRef' "$TMP/on.yaml" || true)" 0
-same "every Service is a ClusterIP" "$(q on 'select(.kind == "Service") | .spec.type')" "ClusterIP ClusterIP ClusterIP"
+same "every Service is a ClusterIP" "$(q on 'select(.kind == "Service") | .spec.type')" "ClusterIP ClusterIP"
+same "each leads to its own pods" \
+  "$(q on 'select(.kind == "Service") | .metadata.name + ":" + (.spec.ports[0].port | tostring) + "=" + .spec.selector["app.kubernetes.io/component"]')" "cinova:8080=api cinova-valkey:6379=valkey"
 same "no node port" "$(grep -c -i nodeport "$TMP/on.yaml" || true)" 0
 same "no entry of env has the name of a secret" "$(n on "$ALL | select(has(\"env\")) | .env[] | select(.name | test(\"PASSWORD|TOKEN|KEY|SECRET\"))")" 0
-same "eleven containers and one init container" "$(n on "$ALL")" 12
+same "eight containers" "$(n on "$ALL")" 8
 same "each requests cpu and memory and has a limit of both" \
-  "$(n on "$ALL | select(.resources.requests.cpu != null and .resources.requests.memory != null and .resources.limits.memory != null and .resources.limits.cpu != null)")" 12
+  "$(n on "$ALL | select(.resources.requests.cpu != null and .resources.requests.memory != null and .resources.limits.memory != null and .resources.limits.cpu != null)")" 8
 same "each has a read-only root and no privilege" \
-  "$(n on "$ALL | select(.securityContext.readOnlyRootFilesystem == true and .securityContext.allowPrivilegeEscalation == false and .securityContext.capabilities.drop[0] == \"ALL\")")" 12
-same "each pod has the pull login" "$(n on "$PODS | select(.imagePullSecrets[0].name == \"ghcr-pull\")")" 11
+  "$(n on "$ALL | select(.securityContext.readOnlyRootFilesystem == true and .securityContext.allowPrivilegeEscalation == false and .securityContext.capabilities.drop[0] == \"ALL\")")" 8
+same "each pod has the pull login" "$(n on "$PODS | select(.imagePullSecrets[0].name == \"ghcr-pull\")")" 8
 same "each pod runs as another user than root and without an API token" \
-  "$(n on "$PODS | select(.securityContext.runAsNonRoot == true and .automountServiceAccountToken == false and .serviceAccountName == \"cinova\")")" 11
-same "the three servers have both probes" \
-  "$(q on 'select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec.containers[] | select(has("livenessProbe") and has("readinessProbe")) | .name')" "api valkey neo4j"
+  "$(n on "$PODS | select(.securityContext.runAsNonRoot == true and .automountServiceAccountToken == false and .serviceAccountName == \"cinova\")")" 8
+same "the two servers have both probes" \
+  "$(q on 'select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec.containers[] | select(has("livenessProbe") and has("readinessProbe")) | .name')" "api valkey"
+same "the API is alive by itself, and ready only with its stores" \
+  "$(q on 'select(.kind == "Deployment" and .metadata.name == "cinova-api") | .spec.template.spec.containers[0] | .livenessProbe.httpGet.path + " " + .readinessProbe.httpGet.path')" "/healthz /readyz"
 same "the API has five minutes to start" \
   "$(q on 'select(.kind == "Deployment") | .spec.template.spec.containers[] | select(has("startupProbe")) | .startupProbe | .httpGet.path + " " + (.periodSeconds * .failureThreshold | tostring)')" "/healthz 300"
-same "the volume of the graph has the name that the card declares" \
-  "$(q on 'select(.kind == "StatefulSet") | .spec.volumeClaimTemplates[].metadata.labels["openova.io/volume-name"]')" \
-  graph
+same "no volume that outlives a pod: the card declares none" \
+  "$(n on 'select(.kind == "PersistentVolumeClaim" or .kind == "StatefulSet")') $(n on "$PODS | select(has(\"volumes\")) | .volumes[] | select((has(\"csi\") or has(\"emptyDir\")) | not)")" "0 0"
 same "no Temporal" "$(grep -c TEMPORAL "$TMP/on.yaml" || true)" 0
 same "one API with one model call at once" \
   "$(q on 'select(.kind == "Deployment" and .metadata.name == "cinova-api") | .spec.replicas') $(q on 'select(.kind == "ConfigMap" and .metadata.name == "cinova-api") | .data.AXON_MAX_CALLS')" "1 1"
 # The images of Cinova have a CMD and no ENTRYPOINT: args without a command would run as the command.
 same "no container has arguments without a command" "$(n on "$ALL | select(has(\"args\") and (has(\"command\") | not))")" 0
-same "the command of each container; the API and Neo4j start as their image does" \
+same "the command of each container; the API starts as its image does" \
   "$(q on "$ALL | .name + \"=\" + ([.command[]] | join(\" \")) + \";\"")" \
-  "api=; valkey=tini -- /bin/sh -euc; neo4j=; prepare=/bin/sh -euc; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; function-test=/bin/sh -uc;"
-same "the seven jobs: time, overlap, command and arguments" \
+  "api=; valkey=tini -- /bin/sh -euc; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; ingestion=/usr/local/bin/ingestion; function-test=/bin/sh -uc;"
+same "the five jobs: time, overlap, command and arguments" \
   "$(q on 'select(.kind == "CronJob") | .spec.schedule + " " + .spec.timeZone + " " + .spec.concurrencyPolicy + " " + (.spec.jobTemplate.spec.template.spec.containers[0] | .command + .args | join(" ")) + ";"')" \
-  "0 1 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=copy-users; 0 2 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=delta --media-type=all --country=US; 0 6 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=enrich-only --media-type=all; 0 5 * * 0 Etc/UTC Forbid /usr/local/bin/ingestion --mode=full --media-type=all --country=US --min-votes=100 --min-popularity=1; 0 17 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=notify; 0 0 1 1 * Etc/UTC Forbid /usr/local/bin/ingestion --mode=restore-users; 30 8 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=vertical-trailers;"
+  "0 2 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=delta --media-type=all --country=US; 0 6 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=enrich-only --media-type=all; 0 5 * * 0 Etc/UTC Forbid /usr/local/bin/ingestion --mode=full --media-type=all --country=US --min-votes=100 --min-popularity=1; 0 17 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=notify; 30 8 * * * Etc/UTC Forbid /usr/local/bin/ingestion --mode=vertical-trailers;"
 suspended() { q "$1" 'select(.kind == "CronJob") | select(.spec.suspend) | .metadata.name'; }
-same "with every switch on restore-users alone is suspended" "$(suspended on)" "cinova-restore-users"
+same "with every switch on no job is suspended" "$(suspended on)" ""
 same "a run that is cut starts again, and exit code 3 of the program ends the Job" \
   "$(yq ea '[select(.kind == "CronJob") | .spec.jobTemplate.spec | (.backoffLimit | tostring) + " " + (.podFailurePolicy.rules | to_json(0))] | unique | join(" ")' "$TMP/on.yaml")" \
   '6 [{"action":"FailJob","onExitCodes":{"containerName":"ingestion","operator":"In","values":[3]}},{"action":"Ignore","onPodConditions":[{"type":"DisruptionTarget","status":"True"}]}]'
-same "each store admits its own clients on its own port" \
-  "$(q on 'select(.kind == "NetworkPolicy") | .metadata.name + ":" + (.spec.ingress[0].ports[0].port | tostring) + ":" + (.spec.ingress[0].from[0].podSelector.matchExpressions[0].values | join(","))')" \
-  "cinova-neo4j:7687:api,copy-users,delta,enrich,full,notify,restore-users,vertical-trailers cinova-valkey:6379:api,enrich"
+same "the cache admits its own clients on its own port" \
+  "$(q on 'select(.kind == "NetworkPolicy") | .spec.podSelector.matchLabels["app.kubernetes.io/component"] + ":" + (.spec.policyTypes | join(",")) + ":" + (.spec.ingress[0].ports[0].port | tostring) + ":" + (.spec.ingress[0].from[0].podSelector.matchExpressions[0].values | join(","))')" \
+  "valkey:Ingress,Egress:6379:api,enrich"
+same "the API admits the shared gateway and the function test on 8080, and no other policy admits anybody" \
+  "$(q on "$CNP | select(.spec | has(\"ingress\")) | $COMPONENT + \" \" + (.spec.ingress | map(((.fromEntities // []) + [(.fromEndpoints // [])[] | .matchLabels[\"app.kubernetes.io/component\"]] | join(\",\")) + \":\" + .toPorts[0].ports[0].port) | join(\" \"))")" \
+  "api ingress:8080 function-test:8080"
 same "each client reaches its hosts, on 443" \
   "$(q on "$CNP | $COMPONENT + \":\" + ([.spec.egress[] | select(has(\"toFQDNs\")) | ([.toFQDNs[] | .matchName // .matchPattern] | join(\",\")) + \":\" + .toPorts[0].ports[0].port] | join(\";\"))")" \
-  "api:www.googleapis.com:443 copy-users: delta:api.themoviedb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 enrich: full:api.themoviedb.org,files.tmdb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 function-test: notify:api.themoviedb.org,exp.host:443 restore-users:api.themoviedb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 vertical-trailers:www.googleapis.com:443"
-# 53 cluster DNS, 7687 the graph, 5432 PostgreSQL, 6379 the cache, 8080 the model gateway (for the
-# function test the API), 443 the hosts above
+  "api:www.googleapis.com:443 delta:api.themoviedb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 enrich: full:api.themoviedb.org,files.tmdb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 function-test: notify:api.themoviedb.org,exp.host:443 vertical-trailers:www.googleapis.com:443"
+# 53 cluster DNS, 5432 PostgreSQL, 6379 the cache, 8080 the model gateway (for the function test the
+# API), 443 the hosts above
 same "each client reaches what it needs" \
   "$(q on "$CNP | $COMPONENT + \":\" + ([.spec.egress[].toPorts[0].ports[0].port] | join(\",\"))")" \
-  "api:53,7687,5432,6379,8080,443 copy-users:53,7687,5432 delta:53,7687,443 enrich:53,7687,6379,8080 full:53,7687,443 function-test:53,8080 notify:53,7687,5432,443 restore-users:53,7687,5432,443 vertical-trailers:53,7687,443"
+  "api:53,5432,6379,8080,443 delta:53,5432,443 enrich:53,5432,6379,8080 full:53,5432,443 function-test:53,8080 notify:53,5432,443 vertical-trailers:53,5432,443"
+OF='"app.kubernetes.io/name":"bp-cinova","app.kubernetes.io/instance":"cinova","app.kubernetes.io/component"'
+same "and behind each port the pods meant" \
+  "$(yq ea "[$CNP | .spec.egress[] | select(has(\"toEndpoints\")) | .toPorts[0].ports[0].port + (.toEndpoints | to_json(0))] | unique | sort | .[]" "$TMP/on.yaml")" \
+  '53[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"kube-system","k8s-app":"kube-dns"}}]
+5432[{"matchExpressions":[{"key":"cnpg.io/cluster","operator":"Exists"}]}]
+6379[{"matchLabels":{'"$OF"':"valkey"}}]
+8080[{"matchLabels":{'"$OF"':"api"}}]
+8080[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"model-gateway","catalyst.openova.io/model-plane":"gateway"},"matchExpressions":[{"key":"io.cilium.k8s.policy.cluster","operator":"Exists"}]}]'
 same "no policy opens an address range or the world" "$(grep -c -E 'ipBlock|toCIDR|toEntities' "$TMP/on.yaml" || true)" 0
 same "every pod has the policy of its client" \
   "$(q on "$CNP | .spec.endpointSelector.matchLabels[\"app.kubernetes.io/component\"]")" \
@@ -114,7 +131,7 @@ awk '$0 == "---" { on = 0 } $0 == "  name: bp-cinova" { on = 1 } on' "$SEED" | s
 yq -o json '.' "$CHART/values.yaml" >"$TMP/values.json"
 form() { jq -r -n --slurpfile form "$TMP/form.json" --slurpfile values "$TMP/values.json" \
   "[\$form[0] | paths(type == \"object\" and has(\"default\")) as \$at | $1] | join(\" \")"; }
-same "it has fields with a default" "$(form '1' | wc -w)" 17
+same "it has fields with a default" "$(form '1' | wc -w)" 15
 same "each default is that of values.yaml" \
   "$(form '[$at[] | select(. != "properties")] as $value | select(getpath($at).default != ($values[0] | getpath($value))) | $value | join(".")')" ""
 schedules() { jq -r --arg line "$1" '[.properties.ingestion.properties.jobs.properties[].properties.schedule.pattern as $p | $line | test($p)] | unique | join(" ")' "$TMP/form.json"; }
@@ -126,93 +143,124 @@ render many --set-json 'models.maxConcurrent=1000000'
 same "a large number of calls stays an integer" "$(q many 'select(.kind == "ConfigMap" and .metadata.name == "cinova-api") | .data.AXON_MAX_CALLS')" 1000000
 
 echo "F  files"
-yq ea 'select(.kind == "SecretProviderClass" and .metadata.name == "cinova-db") | .spec.parameters.objects' "$TMP/on.yaml" >"$TMP/binding.yaml"
+yq ea 'select(.kind == "SecretProviderClass" and .metadata.name == "cinova-db-*") | .spec.parameters.objects' "$TMP/on.yaml" >"$TMP/binding.yaml"
 same "the binding is read as the contract file says" "$(yq '[.[] | .objectName + "=" + .secretKey] | join(" ")' "$TMP/binding.yaml")" \
   "$(yq '[.spec.contracts[] | select(.version == "v1") | .keys[] | .name + "=" + .name] | join(" ")' "$CONTRACT")"
 same "from the binding's path" "$(yq '[.[].secretPath] | unique | join(" ")' "$TMP/binding.yaml")" "mounted/data/default/shared/binding-db/e1"
 same "the other classes: file, path, field" \
-  "$(q on 'select(.kind == "SecretProviderClass" and .metadata.name != "cinova-db") | .metadata.name + " " + (.spec.parameters.objects | from_yaml | .[] | .objectName + " " + .secretPath + " " + .secretKey) + ";"')" \
-  "cinova-expo value mounted/data/default/shared/user-expo-access-token/e1 value; cinova-jwt-secret value mounted/data/default/sa/cinova/jwt-secret/e1 password; cinova-model-key value mounted/data/default/shared/model-key-cinova/e1 key; cinova-neo4j-password value mounted/data/default/sa/cinova/neo4j-password/e1 password; cinova-tmdb value mounted/data/default/shared/user-tmdb-api-key/e1 value; cinova-valkey-password value mounted/data/default/sa/cinova/valkey-password/e1 password; cinova-youtube value mounted/data/default/shared/user-youtube-api-key/e1 value;"
+  "$(q on 'select(.kind == "SecretProviderClass" and .metadata.name != "cinova-db-*") | (.metadata.name | sub("-[0-9a-f]{8}$", "")) + " " + (.spec.parameters.objects | from_yaml | .[] | .objectName + " " + .secretPath + " " + .secretKey) + ";"')" \
+  "cinova-expo value mounted/data/default/shared/user-expo-access-token/e1 value; cinova-jwt-secret value mounted/data/default/sa/cinova/jwt-secret/e1 password; cinova-model-key value mounted/data/default/shared/model-key-cinova/e1 key; cinova-tmdb value mounted/data/default/shared/user-tmdb-api-key/e1 value; cinova-valkey-password value mounted/data/default/sa/cinova/valkey-password/e1 password; cinova-youtube value mounted/data/default/shared/user-youtube-api-key/e1 value;"
 # settings and mounts <render>: per client the secrets its settings name, and those it mounts
-settings() { q "$1" "select(.kind == \"ConfigMap\") | select(.data | has(\"NEO4J_URI\")) | $COMPONENT + \":\" + ([.data | to_entries | .[] | select(.key == \"*_FILE\") | .value | sub(\"^/var/run/secrets/openova/(.*)/value\$\", \"\${1}\")] | sort | join(\",\"))"; }
+settings() { q "$1" "select(.kind == \"ConfigMap\") | select(.data | has(\"AXON_URL\")) | $COMPONENT + \":\" + ([.data | to_entries | .[] | select(.key == \"*_FILE\") | .value | sub(\"^/var/run/secrets/openova/(.*)/value\$\", \"\${1}\")] | sort | join(\",\"))"; }
 mounts() { q "$1" "$CLIENTS | $COMPONENT + \":\" + ([$SPEC | .containers[0].volumeMounts[] | select(.mountPath == \"/var/run/secrets/openova/*\") | .mountPath | sub(\"^/var/run/secrets/openova/\", \"\")] | sort | join(\",\"))"; }
-WANT="api:jwt-secret,model-key,neo4j-password,valkey-password,youtube copy-users:jwt-secret,neo4j-password delta:jwt-secret,neo4j-password,tmdb enrich:jwt-secret,model-key,neo4j-password,valkey-password full:jwt-secret,neo4j-password,tmdb notify:expo,jwt-secret,neo4j-password,tmdb restore-users:jwt-secret,neo4j-password,tmdb vertical-trailers:jwt-secret,neo4j-password,youtube"
+WANT="api:jwt-secret,model-key,valkey-password,youtube delta:jwt-secret,tmdb enrich:jwt-secret,model-key,valkey-password full:jwt-secret,tmdb notify:expo,jwt-secret,tmdb vertical-trailers:jwt-secret,youtube"
 same "each client names the secrets it uses" "$(settings on)" "$WANT"
 same "and mounts them" "$(mounts on)" "$WANT"
-same "and the database login" "$(n on "$CLIENTS | $SPEC | .containers[0].volumeMounts[] | select(.mountPath == \"/bindings/db\")")" 8
+same "and the database login" "$(n on "$CLIENTS | $SPEC | .containers[0].volumeMounts[] | select(.mountPath == \"/bindings/db\")")" 6
+# The names are those that the programs read (config.Load of Cinova).
+same "the setting of each secret" \
+  "$(yq ea '[select(.kind == "ConfigMap") | select(.data | has("AXON_URL")) | .data | to_entries | .[] | select(.key == "*_FILE") | .key + "=" + (.value | sub("^/var/run/secrets/openova/(.*)/value$", "${1}"))] | unique | sort | join(" ")' "$TMP/on.yaml")" \
+  "AXON_API_KEY_FILE=model-key EXPO_ACCESS_TOKEN_FILE=expo JWT_SECRET_FILE=jwt-secret REDIS_PASSWORD_FILE=valkey-password TMDB_API_KEY_FILE=tmdb YOUTUBE_API_KEY_FILE=youtube"
+same "the other settings, the same for each client" \
+  "$(yq ea '[select(.kind == "ConfigMap") | select(.data | has("AXON_URL")) | .data | with_entries(select(.key != "*_FILE")) | to_entries | map(.key + "=" + .value) | join(" ")] | unique | .[]' "$TMP/on.yaml")" \
+  "AXON_CHAT_MODEL=agent-fast AXON_ENRICHMENT_MODEL=agent-default AXON_MAX_CALLS=1 AXON_SEARCH_MODEL=agent-fast AXON_URL=http://model-gateway.model-gateway.svc.cluster.local:8080 DATABASE_BINDING_DIR=/bindings/db PORT=8080 REDIS_URL=redis://cinova-valkey:6379/0"
 same "each client reads its own settings" "$(q on "$CLIENTS | $COMPONENT + \"=\" + ($SPEC | .containers[0].envFrom[0].configMapRef.name)")" \
-  "api=cinova-api copy-users=cinova-copy-users delta=cinova-delta enrich=cinova-enrich full=cinova-full notify=cinova-notify restore-users=cinova-restore-users vertical-trailers=cinova-vertical-trailers"
+  "api=cinova-api delta=cinova-delta enrich=cinova-enrich full=cinova-full notify=cinova-notify vertical-trailers=cinova-vertical-trailers"
 classes() { q "$1" 'select(.kind == "SecretProviderClass") | .metadata.name'; }
 mounted() { yq ea "[$PODS | select(has(\"volumes\")) | .volumes[] | select(has(\"csi\")) | .csi.volumeAttributes.secretProviderClass] | unique | sort | join(\" \")" "$TMP/$1.yaml"; }
 same "every class that is mounted is rendered, and no other" "$(classes on)" "$(mounted on)"
 
+echo "U  upgrade"
+# By hand what the chart does: a SHA-256 of the spec as compact JSON.
+named() {  # named <render>: the names that the classes should have
+  local name
+  while read -r name; do
+    echo "${name%-*}-$(yq ea -o json -I 0 "select(.kind == \"SecretProviderClass\" and .metadata.name == \"$name\") | .spec" "$TMP/$1.yaml" | tr -d '\n' | sha256sum | cut -c1-8)"
+  done < <(classes "$1" | tr ' ' '\n') | paste -sd' '
+}
+same "the name of each class ends with the hash of its whole spec" "$(classes on)" "$(named on)"
+same "Helm keeps each class" "$(yq ea '[select(.kind == "SecretProviderClass") | .metadata.annotations["helm.sh/resource-policy"]] | unique | join(" ")' "$TMP/on.yaml")" keep
+# uses <render>: a line per pod and secret, with the class
+uses() {
+  yq ea "[$WORKLOADS | $COMPONENT + \" \" + ([$SPEC | select(has(\"volumes\")) | .volumes[] | select(has(\"csi\")) | .name + \"=\" + .csi.volumeAttributes.secretProviderClass] | join(\" \"))] | .[]" "$TMP/$1.yaml" |
+    awk '{ for (i = 2; i <= NF; i++) { split($i, a, "="); print $1 ":" a[1], a[2] } }' | sort
+}
+uses on >"$TMP/on.uses"
+moves() {  # moves <the pods and secrets with another class> <helm flags>
+  local want=$1
+  shift
+  render moved "$@"
+  uses moved >"$TMP/moved.uses"
+  same "$* gives another class to: ${want:-none}" "$(comm -13 "$TMP/on.uses" "$TMP/moved.uses" | cut -d' ' -f1 | paste -sd' ')" "$want"
+  same "  and each is rendered" "$(classes moved)" "$(mounted moved)"
+}
+same "six clients and the cache mount 23 files or folders" "$(wc -l <"$TMP/on.uses")" 23
+moves "" --set models.chat=other,cache.port=6380
+moves "api:jwt-secret delta:jwt-secret enrich:jwt-secret full:jwt-secret notify:jwt-secret vertical-trailers:jwt-secret" --set generatedSecrets.jwt-secret.epoch=2
+moves "api:valkey-password enrich:valkey-password valkey:valkey-password" --set generatedSecrets.valkey-password.epoch=2
+moves "api:db delta:db enrich:db full:db notify:db vertical-trailers:db" --set bindings.db.path=mounted/data/default/shared/binding-db/e2
+moves "delta:tmdb full:tmdb notify:tmdb" --set credentials.tmdb.name=other
+moves "$(cut -d' ' -f1 "$TMP/on.uses" | paste -sd' ')" --set global.openbaoListenerStage=both-clients-plain
+
 echo "I  images"
 D0=sha256:0000000000000000000000000000000000000000000000000000000000000000
 P=registry.example.org/proxy-dockerhub
-OWN="$(yq '.cache.image' "$CHART/values.yaml") $(yq '.graph.image' "$CHART/values.yaml") $(yq '.secrets.image' "$CHART/values.yaml")"
+OWN="$(yq '.cache.image' "$CHART/values.yaml") $(yq '.secrets.image' "$CHART/values.yaml")"
 same "every image comes from the registry of the Sovereign" "$(yq ea "[$ALL | .image] | unique | sort | join(\" \")" "$TMP/on.yaml")" \
-  "registry.example.org/openova-io/openova/cinova-api:0000000@$D0 registry.example.org/openova-io/openova/cinova-ingestion:0000000@$D0 registry.example.org/$(yq '.graph.image' "$CHART/values.yaml") registry.example.org/$(yq '.cache.image' "$CHART/values.yaml")"
+  "registry.example.org/openova-io/openova/cinova-api:0000000@$D0 registry.example.org/openova-io/openova/cinova-ingestion:0000000@$D0 registry.example.org/$(yq '.cache.image' "$CHART/values.yaml")"
 same "so does that of the birth Job, whose identity the store knows" \
   "$(q on 'select(.kind == "Job") | .spec.template.spec | .containers[0].image + " " + .serviceAccountName')" "$P/curlimages/curl:8.10.1 cinova-secrets-birth"
-same "the stores are pinned by version and digest" \
-  "$(n on "$ALL | select(.image | test(\"/(valkey|neo4j):[0-9]+\\.[0-9]+\\.[0-9]+[a-z-]*@sha256:[0-9a-f]{64}\$\"))")" 3
+same "the cache is pinned by version and digest" \
+  "$(n on "$ALL | select(.image | test(\"/valkey:[0-9]+\\.[0-9]+\\.[0-9]+[a-z-]*@sha256:[0-9a-f]{64}\$\"))")" 1
 same "Chart.yaml lists the public images by their public names" \
   "$(yq '.annotations["artifacthub.io/images"]' "$CHART/Chart.yaml" | yq '[.[].image] | join(" ")')" "${OWN//proxy-dockerhub/docker.io}"
-
-same "the graph takes its password from the file that prepare writes, and no setting from the addresses of Services" \
-  "$(q on 'select(.kind == "StatefulSet") | .spec.template.spec | (.containers[0] | (.env[] | select(.name == "NEO4J_AUTH_PATH") | .value) + " " + (.volumeMounts[] | select(.name == "auth") | .mountPath)) + " " + (.enableServiceLinks | tostring)')" \
-  "/run/neo4j-auth/neo4j /run/neo4j-auth false"
 
 render own --set imagesFrom=ghcr.io,api.image.repository=ghcr.io/example/api,ingestion.image.repository=ghcr.io/example/ingestion
 same "imagesFrom: the two images of Cinova from there, the others through the proxy" \
   "$(q own "$ALL | .image | sub(\"[:@].*\", \"\")" | tr ' ' '\n' | sort -u | tr '\n' ' ')" \
-  "ghcr.io/example/api ghcr.io/example/ingestion registry.example.org/proxy-dockerhub/library/neo4j registry.example.org/proxy-dockerhub/valkey/valkey "
-render noregistry --set global.imageRegistry=
-same "without a registry: the images of others through the proxy of the platform" \
-  "$(q noregistry "$ALL | .image | select(test(\"proxy-dockerhub\")) | sub(\"/.*\", \"\")" | tr ' ' '\n' | sort -u) $(q noregistry 'select(.kind == "Job") | .spec.template.spec.containers[0].image')" \
-  "harbor.openova.io harbor.openova.io/proxy-dockerhub/curlimages/curl:8.10.1"
+  "ghcr.io/example/api ghcr.io/example/ingestion registry.example.org/proxy-dockerhub/valkey/valkey "
 
 echo "S  switches"
-for off in secrets.generate cache.install graph.install; do
+for off in secrets.generate cache.install; do
   render off --set "$off=false"
   same "no workload without $off" "$(n off "$WORKLOADS")$(n off 'select(.kind == "Job" or .kind == "HTTPRoute" or .kind == "SecretProviderClass")')" 00
 done
 render unbound --set-json 'bindings={}'
 same "no workload without the database" "$(n unbound "$WORKLOADS")" 0
 render bare --set modelKey.enabled=false,credentials.tmdb.enabled=false,credentials.youtube.enabled=false,credentials.expo.enabled=false
-same "without the keys from outside the API and the stores render" "$(q bare 'select(.kind == "Deployment" or .kind == "StatefulSet") | .metadata.name')" "cinova-api cinova-valkey cinova-neo4j"
-same "and no class of a key" "$(classes bare)" "cinova-db cinova-jwt-secret cinova-neo4j-password cinova-valkey-password"
-BARE="api:jwt-secret,neo4j-password,valkey-password copy-users:jwt-secret,neo4j-password delta:jwt-secret,neo4j-password enrich:jwt-secret,neo4j-password,valkey-password full:jwt-secret,neo4j-password notify:jwt-secret,neo4j-password restore-users:jwt-secret,neo4j-password vertical-trailers:jwt-secret,neo4j-password"
+same "without the keys from outside the API and the cache render" "$(q bare 'select(.kind == "Deployment" or .kind == "StatefulSet") | .metadata.name')" "cinova-api cinova-valkey"
+same "and no class of a key" "$(classes bare | sed -E 's/-[0-9a-f]{8}( |$)/\1/g')" "cinova-db cinova-jwt-secret cinova-valkey-password"
+BARE="api:jwt-secret,valkey-password delta:jwt-secret enrich:jwt-secret,valkey-password full:jwt-secret notify:jwt-secret vertical-trailers:jwt-secret"
 # What the program refuses to start without in every mode (config.Load), each as a value or as a file.
-for name in DATABASE_BINDING_DIR NEO4J_URI NEO4J_USER NEO4J_PASSWORD REDIS_URL JWT_SECRET AXON_URL; do
-  same "each client still has $name" "$(n bare "select(.kind == \"ConfigMap\") | .data | select(((.$name // .${name}_FILE) | length) > 0)")" 8
+for name in DATABASE_BINDING_DIR REDIS_URL JWT_SECRET AXON_URL; do
+  same "each client still has $name" "$(n bare "select(.kind == \"ConfigMap\") | .data | select(((.$name // .${name}_FILE) | length) > 0)")" 6
 done
 same "no setting names one and no pod mounts one" "$(settings bare) $(mounts bare)" "$BARE $BARE"
 same "the API does not reach YouTube" "$(q bare "$CNP | select($COMPONENT == \"api\") | .spec.egress[] | select(has(\"toFQDNs\")) | .toFQDNs[].matchName")" ""
-same "the jobs that need one are suspended" "$(suspended bare)" "cinova-delta cinova-enrich cinova-full cinova-notify cinova-restore-users cinova-vertical-trailers"
+same "the jobs that need one are suspended" "$(suspended bare)" "cinova-delta cinova-enrich cinova-full cinova-notify cinova-vertical-trailers"
 render nomodel --set modelKey.enabled=false
-same "without the model key: enrich" "$(suspended nomodel)" "cinova-enrich cinova-restore-users"
+same "without the model key: enrich" "$(suspended nomodel)" "cinova-enrich"
 render notmdb --set credentials.tmdb.enabled=false
-same "without TMDB: delta, full and notify" "$(suspended notmdb)" "cinova-delta cinova-full cinova-notify cinova-restore-users"
+same "without TMDB: delta, full and notify" "$(suspended notmdb)" "cinova-delta cinova-full cinova-notify"
 render noyoutube --set credentials.youtube.enabled=false
-same "without YouTube: vertical-trailers" "$(suspended noyoutube)" "cinova-restore-users cinova-vertical-trailers"
+same "without YouTube: vertical-trailers" "$(suspended noyoutube)" "cinova-vertical-trailers"
 render noexpo --set credentials.expo.enabled=false
-same "without Expo: notify" "$(suspended noexpo)" "cinova-notify cinova-restore-users"
-checksums() { yq ea '[select(.kind == "Deployment" or .kind == "StatefulSet") | .metadata.name + " " + .spec.template.metadata.annotations["checksum/config"]] | .[]' "$TMP/$1.yaml" | sort; }
-checksums on >"$TMP/on.sums"
+same "without Expo: notify" "$(suspended noexpo)" "cinova-notify"
+# A server starts again when anything in its pod changes.
+pods() { yq ea '[select(.kind == "Deployment") | .metadata.name + " " + (.spec.template | to_json(0))] | .[]' "$TMP/$1.yaml" | sort; }
+pods on >"$TMP/on.pods"
 restarts() {  # restarts <servers> <helm flags>
   local want=$1
   shift
   render again "$@"
-  checksums again >"$TMP/again.sums"
-  same "$* restarts $want" "$(comm -13 "$TMP/on.sums" "$TMP/again.sums" | cut -d' ' -f1 | paste -sd' ')" "$want"
+  pods again >"$TMP/again.pods"
+  same "$* restarts $want" "$(comm -13 "$TMP/on.pods" "$TMP/again.pods" | cut -d' ' -f1 | paste -sd' ')" "$want"
 }
 restarts "" --set modelKey.enabled=true
 restarts "cinova-api" --set modelKey.enabled=false
 restarts "cinova-api" --set models.chat=other
 restarts "cinova-api" --set bindings.db.path=mounted/data/default/shared/binding-db/e2
 restarts "cinova-api" --set generatedSecrets.jwt-secret.epoch=2
-restarts "cinova-api cinova-neo4j" --set generatedSecrets.neo4j-password.epoch=2
 restarts "cinova-api cinova-valkey" --set generatedSecrets.valkey-password.epoch=2
 render cache --set cache.install=false,cache.host=other,cache.port=6380,cache.passwordFile=
 same "another cache: its address, no password, and no Valkey of the chart" \
@@ -229,15 +277,20 @@ render nohost --set-json 'openova.endpoints=[]'
 same "no host, no route" "$(n nohost 'select(.kind == "HTTPRoute")')" 0
 
 echo "R  refusals"
+refused 'global.imageRegistry is empty; set the registry of the Sovereign' --set global.imageRegistry=
+refused 'cache.install is on and global.imageRegistry is empty' --set global.imageRegistry=,secrets.generate=false
 refused 'api.image.tag is empty' --set api.image.tag=
 refused 'ingestion.image.tag is empty' --set ingestion.image.tag=
 render alias --set bindings.db.path=mounted/data/default/shared/binding-cinova-db/e1
-same "takes the binding under the name of the product" "$(n alias "$WORKLOADS")" 11
+same "takes the binding under the name of the product" "$(n alias "$WORKLOADS")" 8
 refused 'is not mounted/data/other/shared/binding-db/e<N>' --namespace other
 refused 'is not mounted/data/default/shared/binding-db/e<N> or binding-cinova-db/e<N>' --set bindings.db.path=mounted/data/default/shared/binding-other-db/e1
 refused 'want postgres/v1' --set bindings.db.contract=v2
 refused 'mountPath /data, want /bindings/db' --set bindings.db.mountPath=/data
 refused 'want db alone' --set bindings.other.path=x
+
+echo "G  no graph database"
+same "nothing in any render contains neo4j, in any case of letters" "$(grep -l -i neo4j "$TMP"/*.yaml || true)" ""
 
 [ "$FAIL" = 0 ] || { echo "bp-cinova chart test: FAIL"; exit 1; }
 echo "bp-cinova chart test: PASS"

@@ -21,7 +21,6 @@ ingestion:
   image: {tag: "0000000", digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
 secrets: {generate: true}
 cache: {install: true}
-graph: {install: true}
 modelKey: {enabled: true}
 credentials:
   tmdb: {enabled: true}
