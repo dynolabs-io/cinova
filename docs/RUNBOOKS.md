@@ -69,6 +69,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 | `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
+| `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on an Intel Mac of GitHub that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
 
@@ -123,6 +124,27 @@ All settings are environment variables (`backend/internal/config/config.go`). A 
 
 Files are read once, at the start. After a password changes, restart the service. The ingestion worker answers `/healthz` and `/readyz` on `PORT` (8080), like the API.
 
+### Build the iPhone app without signing
+
+`mobile/scripts/ios-build.sh` builds the app from a checkout on any Mac. It needs no secret, no login and no certificate.
+
+```bash
+mobile/scripts/ios-build.sh               # build/App.xcarchive and build/App.entitlements, below mobile/
+mobile/scripts/ios-build.sh --simulator   # build/App.app, a Release build for the simulator
+```
+
+| Variable | Meaning |
+|---|---|
+| `IOS_BUILD_NUMBER` | The `CFBundleVersion`, 1 if not set. TestFlight takes each number only once |
+| `EXPO_PUBLIC_API_URL` | Address of the back-end, without a slash at the end. The default is in `mobile/constants/api.ts`. Everybody can read it in the app |
+
+- Exit code 0 means that the result is there and holds `io.dynolabs.cinova`. Each run builds everything again and replaces `mobile/ios` and `mobile/build`.
+- The Mac needs Xcode with the SDK and the platform of iOS 26 or newer, and a checkout path without a space. If Node 22 is missing, the script downloads it for that one build. If CocoaPods is missing, it installs it with Homebrew. It never asks for a password.
+- The archive is not signed, so it has no entitlements. Whoever signs it has to add those of `App.entitlements`, or push notifications do not work.
+- Expo writes two commands into `mobile/package.json` during the build. Do not commit them.
+
+`ios.yml` makes its project with the same steps, `mobile/scripts/ios-prepare.sh`.
+
 ### The signing certificate
 
 The Apple Distribution certificates belong to the whole team, which iogrid, vcard and ping use too. **Never revoke one, and never let a workflow create one.** Revoking one breaks the siblings' releases, and Apple allows only a few.
@@ -137,9 +159,9 @@ If the step says that Apple wants an agreement accepted, no secret is wrong. The
 
 Single workflow `ios.yml` triggers on every push to `main` touching `mobile/**` or `.maestro/**`. End-to-end on a `macos-latest` GitHub-hosted runner (~25–45 min wall time):
 
-1. **Prebuild** — `npx expo prebuild --platform ios --no-install --clean` generates the native Xcode project under `mobile/ios/`.
-2. **CFBundleVersion bump** — `PlistBuddy` sets `CFBundleVersion=${{ github.run_number }}` so each upload is unique (altool silently dedupes otherwise).
-3. **Podfile patch** — disables signing for Pod static-lib targets + forces `SKIP_INSTALL=NO` on the app target (Xcode 26 trap: `SKIP_INSTALL=YES` default leaves `Products/Applications/` empty).
+1. **Prebuild** — `mobile/scripts/ios-prepare.sh` generates the native Xcode project under `mobile/ios/` with `npx expo prebuild`.
+2. **CFBundleVersion** — the same script gets `IOS_BUILD_NUMBER=${{ github.run_number }}` so each upload is unique (altool silently dedupes otherwise).
+3. **Podfile patch** — it also disables signing for Pod static-lib targets + forces `SKIP_INSTALL=NO` on the app target (Xcode 26 trap: `SKIP_INSTALL=YES` default leaves `Products/Applications/` empty).
 4. **Certificate + provisioning profile** — the shared certificate comes from the secrets (see above); `fastlane sigh` regenerates the App Store profile bound to it. ASC API key is used directly; the per-app `IOS_DIST_PROVISION` secret is reserved as a fallback.
 5. **Simulator build + Maestro E2E gate** — `xcodebuild` builds for iOS Simulator, app is installed, Maestro flows under `.maestro/` run with crash-log monitoring. If any flow fails, archive + upload are skipped.
 6. **Archive** — `xcodebuild archive` with `CODE_SIGN_STYLE=Manual` and the just-fetched profile.

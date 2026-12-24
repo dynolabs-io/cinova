@@ -8,9 +8,9 @@
 import React, { useState, useEffect } from 'react';
 import { StyleSheet, Dimensions, View } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { EMBED_BASE } from '../../constants/api';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-const EMBED_BASE = 'https://api.cinova.openova.io/api/v1/embed';
 
 interface Props {
   initialVideoKey: string;

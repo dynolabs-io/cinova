@@ -35,6 +35,7 @@ import { getDiscoverMosaicFeed, saveTitle } from '../../services/api';
 import { useAppStore } from '../../store/useAppStore';
 import { hapticSuccess } from '../../services/haptics';
 import { offerWatchlistAlerts } from '../../services/notifications';
+import { EMBED_BASE } from '../../constants/api';
 import { Colors, Typography, Spacing, Radius, Layout } from '../../constants/theme';
 import type { Movie } from '../../types';
 
@@ -42,7 +43,6 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const GAP = 1;
 const U = (SCREEN_WIDTH - GAP * 5) / 6; // 6-column grid unit
 const TMDB = 'https://image.tmdb.org/t/p';
-const EMBED_BASE = 'https://api.cinova.openova.io/api/v1/embed';
 
 // Video tile pixel dimensions (2-tile row with 1 gap → each unit = (SCREEN_WIDTH-GAP)/6)
 const TILE_UNIT = (SCREEN_WIDTH - GAP) / 6;

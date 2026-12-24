@@ -3,9 +3,9 @@
 > **WHAT**: Live snapshot of open work bucketed by area + status. Cron-refreshable; current snapshot is hand-rolled until that automation lands.
 > **AUTHORITY**: 🟢 LIVE STATE. Refresh when issue board state materially changes (≥ 5 issue label changes) OR on any session-ending commit.
 > **POINTER**: Per-surface verification state in [TRUST.md](TRUST.md). What's shipped vs design in [../STATUS.md](../STATUS.md).
-> **AS-OF**: 2026-12-23. The section directly below is current. Everything after it is history.
+> **AS-OF**: 2026-12-24. The section directly below is current. Everything after it is history.
 
-## 2026-12-23 — Current state (34 open issues)
+## 2026-12-24 — Current state (34 open issues)
 
 Checked against the code, not against labels.
 
@@ -17,9 +17,13 @@ Checked against the code, not against labels.
 | [#117](https://github.com/dynolabs-io/cinova/pull/117) | Model calls fit the gateway: JSON Schema, no repeat when no login is stored, a broken chat answer is not taken for a whole one | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live gateway yet |
 | [#118](https://github.com/dynolabs-io/cinova/pull/118) | Background jobs: a failed trailer search leaves the film open, themes of shows stay with the show, no long wait for a used-up quota | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live YouTube or gateway yet |
 | [#119](https://github.com/dynolabs-io/cinova/pull/119) | One formula for the CinovaScore, and the influence of directors counts ([ADR 0004](../adr/0004-one-score-formula.md)) | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed twice. Shows after the next full load |
-| [#120](https://github.com/dynolabs-io/cinova/pull/120) | A TV show opens as a show, not as the film with its number | Tested on the build host and in a browser build of the app. Not walked on a phone |
+| [#120](https://github.com/dynolabs-io/cinova/pull/120) | A TV show opens as a show, not as the film with its number | Merged 2026-12-23. Images built. Tested on the build host and in a browser build of the app. Not walked on a phone |
+| [#121](https://github.com/dynolabs-io/cinova/pull/121) | One script builds the iPhone app on any Mac, without a secret; a new check runs it | Merged 2026-12-24. Proven on an Intel Mac at GitHub: the unsigned archive with the app in it, from a clean checkout. Not tried: the simulator option, a Mac with an Apple chip |
+| [#123](https://github.com/dynolabs-io/cinova/pull/123) | Cinova runs on PostgreSQL and Valkey alone, without Neo4j ([ADR 0002](../adr/0002-graph-moves-to-postgresql.md)) | Open. Compared with Neo4j on a generated catalogue of 30,006 titles: every answer and score equal. In review |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
+
+**The back-end runs again, on a test environment** (2026-12-24, the images of #120, chart `bp-cinova` 0.1.0-poc.2, published from the branch `ops/chart`). API, PostgreSQL, Neo4j and the cache are up, and an anonymous sign-in from the internet is stored. It has no films: that needs the TMDB key. Model calls, YouTube and push are off.
 
 What is not proven: nothing has run on a phone or with production data.
 

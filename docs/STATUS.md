@@ -8,7 +8,7 @@
 
 | Pillar | State | Notes |
 |---|---|---|
-| Backend API | 🟡 Shipped, scaled-to-0 | All routes exist; intentionally scaled-to-0 + Flux Kustomization suspended on `contabo-mkt` Sovereign per `openova-private` commit `faeffea2`. Re-enable required to walk content-facing UI surfaces. |
+| Backend API | 🟡 Shipped, scaled-to-0 | 2026-12-24: the current version runs on a test environment, without films (no TMDB key). The old installation: All routes exist; intentionally scaled-to-0 + Flux Kustomization suspended on `contabo-mkt` Sovereign per `openova-private` commit `faeffea2`. Re-enable required to walk content-facing UI surfaces. |
 | iOS pipeline (`ios.yml`) | 🟡 Built, needs a release run | macOS-native build → archive → IPA → altool → TestFlight → assign to Founders, all driven from `git push origin main`. Bundle ID, push capability and profile are made through the API. The certificate comes from the secrets since December 2026, not proven by a release yet. The last run that succeeded was number 21, on 2026-05-23. The two runs on 2026-06-02 failed. |
 | iOS app — CI sim launch + tab bar | 🟢 VERIFIED-PARTIAL | Screenshot at `docs/walks/2026-05-21-cinova-build14-launch.png` proves app launches without native crash + tab bar renders. iPhone-device install confirmation in #106. |
 | Ingestion (TMDB delta) | 🟢 Shipped — running as daily K8s CronJob on contabo-mkt. |
