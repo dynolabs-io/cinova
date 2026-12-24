@@ -365,7 +365,7 @@ func (s *Service) extractIntent(ctx context.Context, history []models.ChatMessag
 
 	var result intentResult
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		return nil, messages, fmt.Errorf("parse intent: %w (raw: %.200s)", err, raw)
+		return nil, messages, fmt.Errorf("parse intent of %d bytes: %w", len(raw), err)
 	}
 	return &result, messages, nil
 }
@@ -461,7 +461,7 @@ func (s *Service) writeRecommendations(
 
 	var out recOutput
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil, fmt.Errorf("parse recommendations: %w (raw: %.200s)", err, raw)
+		return nil, fmt.Errorf("parse recommendations of %d bytes: %w", len(raw), err)
 	}
 	return &out, nil
 }
@@ -697,7 +697,7 @@ func (s *Service) StreamChat(
 	// Parse recommendations JSON
 	var recs []recEntry
 	if err := json.Unmarshal([]byte(recJSONStr), &recs); err != nil {
-		log.Warn().Err(err).Str("raw", recJSONStr[:min(200, len(recJSONStr))]).Msg("chat stream: parse recs failed, sending candidates as-is")
+		log.Warn().Err(err).Int("bytes", len(recJSONStr)).Msg("chat stream: parse recs failed, sending candidates as-is")
 	}
 
 	// Map recs to enriched candidates
@@ -1014,7 +1014,7 @@ func (s *Service) userContext(ctx context.Context, userID, sessionID string) *gr
 	defer cancel()
 	userCtx, err := s.repo.GetUserChatContext(ctx, ownerID)
 	if err != nil {
-		log.Warn().Err(err).Str("owner", ownerID).Msg("chat: the answer does not know the taste of the person")
+		log.Warn().Err(err).Ctx(ctx).Msg("chat: the answer does not know the taste of the person")
 		return nil
 	}
 	return userCtx

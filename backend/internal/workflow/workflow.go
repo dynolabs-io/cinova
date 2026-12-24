@@ -42,7 +42,7 @@ type ChatOutput struct {
 // Activity timeouts are generous to handle peak LLM latency.
 func ChatWorkflow(ctx workflow.Context, input ChatInput) (*ChatOutput, error) {
 	logger := workflow.GetLogger(ctx)
-	logger.Info("ChatWorkflow started", "session_id", input.SessionID)
+	logger.Info("ChatWorkflow started")
 
 	// ── Progress query handler (used by SSE streaming path) ───────────────
 	progress := "extracting_intent"

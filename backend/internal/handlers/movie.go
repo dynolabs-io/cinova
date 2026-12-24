@@ -60,7 +60,7 @@ func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 	}
 	movie.Providers, err = h.repo.GetStreamingProviders(r.Context(), id, "movie", country)
 	if err != nil {
-		log.Error().Err(err).Int("id", id).Str("country", country).Msg("GetMovie providers")
+		log.Error().Err(err).Int("id", id).Ctx(r.Context()).Msg("GetMovie providers")
 		writeError(w, "internal_error", "failed to fetch providers", http.StatusInternalServerError)
 		return
 	}
@@ -94,7 +94,7 @@ func (h *MovieHandler) GetTV(w http.ResponseWriter, r *http.Request) {
 	}
 	show.Providers, err = h.repo.GetStreamingProviders(r.Context(), id, "tv", country)
 	if err != nil {
-		log.Error().Err(err).Int("id", id).Str("country", country).Msg("GetTV providers")
+		log.Error().Err(err).Int("id", id).Ctx(r.Context()).Msg("GetTV providers")
 		writeError(w, "internal_error", "failed to fetch providers", http.StatusInternalServerError)
 		return
 	}
@@ -128,7 +128,7 @@ func (h *MovieHandler) GetTrending(w http.ResponseWriter, r *http.Request) {
 
 	movies, err := h.repo.GetTrending(r.Context(), country, limit)
 	if err != nil {
-		log.Error().Err(err).Str("country", country).Msg("GetTrending")
+		log.Error().Err(err).Ctx(r.Context()).Msg("GetTrending")
 		writeError(w, "internal_error", "failed to fetch trending", http.StatusInternalServerError)
 		return
 	}
@@ -185,7 +185,7 @@ func (h *MovieHandler) GetPopular(w http.ResponseWriter, r *http.Request) {
 
 	movies, err := h.repo.GetPopular(r.Context(), country, limit, offset)
 	if err != nil {
-		log.Error().Err(err).Str("country", country).Msg("GetPopular")
+		log.Error().Err(err).Ctx(r.Context()).Msg("GetPopular")
 		writeError(w, "internal_error", "failed to fetch popular", http.StatusInternalServerError)
 		return
 	}
@@ -226,7 +226,7 @@ func (h *MovieHandler) GetMovieProviders(w http.ResponseWriter, r *http.Request)
 
 	providers, err := h.repo.GetStreamingProviders(r.Context(), id, "movie", country)
 	if err != nil {
-		log.Error().Err(err).Int("id", id).Str("country", country).Msg("GetMovieProviders")
+		log.Error().Err(err).Int("id", id).Ctx(r.Context()).Msg("GetMovieProviders")
 		writeError(w, "internal_error", "failed to fetch providers", http.StatusInternalServerError)
 		return
 	}
@@ -260,7 +260,7 @@ func (h *MovieHandler) GetReels(w http.ResponseWriter, r *http.Request) {
 
 	movies, err := h.repo.GetReels(r.Context(), country, limit)
 	if err != nil {
-		log.Error().Err(err).Str("country", country).Msg("GetReels")
+		log.Error().Err(err).Ctx(r.Context()).Msg("GetReels")
 		writeError(w, "internal_error", "failed to fetch reels", http.StatusInternalServerError)
 		return
 	}
@@ -358,7 +358,7 @@ func (h *MovieHandler) GetDiscoverMosaic(w http.ResponseWriter, r *http.Request)
 
 	movies, err := h.repo.GetDiscoverMosaic(r.Context(), country, filter, limit, offset)
 	if err != nil {
-		log.Error().Err(err).Str("country", country).Msg("GetDiscoverMosaic")
+		log.Error().Err(err).Ctx(r.Context()).Msg("GetDiscoverMosaic")
 		writeError(w, "internal_error", "failed to fetch mosaic", http.StatusInternalServerError)
 		return
 	}

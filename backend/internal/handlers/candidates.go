@@ -90,7 +90,7 @@ func (h *CandidatesHandler) GetCandidates(w http.ResponseWriter, r *http.Request
 	log.Debug().
 		Int("candidates", len(candidates)).
 		Bool("provider_dropped", providerDropped).
-		Str("country", country).
+		Ctx(r.Context()).
 		Msg("internal/candidates: fetched")
 
 	writeJSON(w, http.StatusOK, candidatesResponse{

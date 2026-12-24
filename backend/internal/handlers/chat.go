@@ -68,7 +68,7 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 
 	history, err := h.pg.GetChatHistory(r.Context(), models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, 10)
 	if err != nil {
-		log.Warn().Err(err).Str("conv_id", convID).Msg("chat: failed to load history")
+		log.Warn().Err(err).Ctx(r.Context()).Msg("chat: failed to load history")
 		history = []models.ChatMessage{}
 	}
 
@@ -176,7 +176,7 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 
 	history, err := h.pg.GetChatHistory(r.Context(), models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, 10)
 	if err != nil {
-		log.Warn().Err(err).Str("conv_id", convID).Msg("chat stream: failed to load history")
+		log.Warn().Err(err).Ctx(r.Context()).Msg("chat stream: failed to load history")
 		history = []models.ChatMessage{}
 	}
 

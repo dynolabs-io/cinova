@@ -210,7 +210,7 @@ func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := mergeAnonymousSessions(ctx, h.pg, clientID, userID); err != nil {
-		log.Error().Err(err).Str("user_id", userID).Msg("merge anonymous sessions, will be retried")
+		log.Error().Err(err).Ctx(ctx).Msg("merge anonymous sessions, will be retried")
 	}
 }
 
@@ -219,7 +219,7 @@ func (h *Handler) finishMerge(ctx context.Context, userID string) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	if err := mergeClaimedSessions(ctx, h.pg, userID); err != nil {
-		log.Error().Err(err).Str("user_id", userID).Msg("finish merge of anonymous sessions")
+		log.Error().Err(err).Ctx(ctx).Msg("finish merge of anonymous sessions")
 	}
 }
 

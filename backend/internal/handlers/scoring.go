@@ -40,7 +40,7 @@ func (h *ScoringHandler) GetScoringProfile(w http.ResponseWriter, r *http.Reques
 
 	profile, err := h.repo.GetScoringProfile(r.Context(), userID)
 	if err != nil {
-		log.Error().Err(err).Str("user_id", userID).Msg("GetScoringProfile")
+		log.Error().Err(err).Ctx(r.Context()).Msg("GetScoringProfile")
 		writeError(w, "internal_error", "failed to fetch scoring profile", http.StatusInternalServerError)
 		return
 	}
@@ -108,7 +108,7 @@ func (h *ScoringHandler) SetScoringProfile(w http.ResponseWriter, r *http.Reques
 	if err := h.repo.UpsertScoringProfile(r.Context(), userID, profile); ownerGone(w, err) {
 		return
 	} else if err != nil {
-		log.Error().Err(err).Str("user_id", userID).Msg("SetScoringProfile")
+		log.Error().Err(err).Ctx(r.Context()).Msg("SetScoringProfile")
 		writeError(w, "internal_error", "failed to save scoring profile", http.StatusInternalServerError)
 		return
 	}

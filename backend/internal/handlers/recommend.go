@@ -55,7 +55,7 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 
 	movies, err := h.repo.GetRecommendations(r.Context(), subjectID, country, limit)
 	if err != nil {
-		log.Error().Err(err).Str("subject", subjectID).Msg("GetRecommendations")
+		log.Error().Err(err).Ctx(r.Context()).Msg("GetRecommendations")
 		writeError(w, "internal_error", "failed to fetch recommendations", http.StatusInternalServerError)
 		return
 	}
@@ -66,7 +66,7 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 		source = "trending"
 		movies, err = h.repo.GetTrending(r.Context(), country, limit)
 		if err != nil {
-			log.Error().Err(err).Str("country", country).Msg("GetRecommendations fallback to trending")
+			log.Error().Err(err).Ctx(r.Context()).Msg("GetRecommendations fallback to trending")
 			writeError(w, "internal_error", "failed to fetch recommendations", http.StatusInternalServerError)
 			return
 		}
@@ -82,7 +82,7 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 	// Cache the result
 	if data, err := json.Marshal(response); err == nil {
 		if err := h.redis.Set(r.Context(), cacheKey, string(data), recCacheTTL); err != nil {
-			log.Warn().Err(err).Str("subject", subjectID).Msg("failed to cache recommendations")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("failed to cache recommendations")
 		}
 	}
 
