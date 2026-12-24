@@ -48,11 +48,14 @@ func Requests(next http.Handler) http.Handler {
 				method = "_OTHER"
 			}
 			route, status := "unmatched", cmp.Or(ww.Status(), http.StatusOK)
+			class := strconv.Itoa(status/100) + "xx"
 			if rc := chi.RouteContext(ctx); rc != nil {
 				route = cmp.Or(rc.RoutePattern(), route)
 			}
 			if status >= http.StatusInternalServerError && errors.Is(ctx.Err(), context.Canceled) {
-				status = 499 // the person left, and what failed because of that is no failure of ours
+				// The person left, and what failed because of that is no failure of ours. A class of its own,
+				// because people also leave when we are too slow.
+				status, class = 499, "499"
 			}
 
 			span.SetName(method + " " + route)
@@ -64,7 +67,7 @@ func Requests(next http.Handler) http.Handler {
 
 			labels := []attribute.KeyValue{
 				semconv.HTTPRequestMethodKey.String(method), semconv.HTTPRoute(route),
-				attribute.String("http.response.status_class", strconv.Itoa(status/100)+"xx"),
+				attribute.String("http.response.status_class", class),
 			}
 			if cache := ww.Header().Get("X-Cache"); cache != "" {
 				labels = append(labels, attribute.String("cinova.cache", cache))

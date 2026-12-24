@@ -303,10 +303,15 @@ func TestAPersonWhoLeavesIsNoFailure(t *testing.T) {
 			t.Errorf("want %s and %v, got %s and %+v", c.status, c.code, out, spans)
 		}
 	}
+	classes := map[string]int64{}
 	for of, n := range numbers(t, "http.server.request.duration") {
-		if strings.Contains(of, "/slow") && (n != 1 || !strings.Contains(of, "=4xx") && !strings.Contains(of, "=5xx")) {
-			t.Errorf("%d requests with %s", n, of)
+		if strings.Contains(of, "/slow") {
+			_, class, _ := strings.Cut(of, "status_class=")
+			classes[class[:3]] = n
 		}
+	}
+	if want := map[string]int64{"499": 1, "5xx": 1}; !maps.Equal(classes, want) {
+		t.Errorf("got %v, want %v", classes, want)
 	}
 }
 

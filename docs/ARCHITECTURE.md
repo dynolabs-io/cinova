@@ -266,7 +266,7 @@ The app asks for permission after the first saved movie, never at launch.
 
 | What | Where from | Name |
 |---|---|---|
-| Requests | API, without the probes | Span `GET /api/v1/movie/{id}`; `http.server.request.duration` by route pattern, method, status class, and `cinova.cache` where the answer has `X-Cache`. A request that fails because the person left has the status 499 and is no error |
+| Requests | API, without the probes | Span `GET /api/v1/movie/{id}`; `http.server.request.duration` by route pattern, method, status class, and `cinova.cache` where the answer has `X-Cache`. A request that fails because the person left has the status and the class 499 and is no error. The app gives up after 15 seconds, so many of them mean that Cinova hangs |
 | Calls to the model | Chat, search, enrichment | Span `model <kind>`; `cinova.model.call.duration` by kind and outcome (the status, `timeout`, `cancelled`, `unreachable`, or `broken` for a stream that ends in a failure), with waiting and repeating; `cinova.model.slot.wait`, the waiting for `AXON_MAX_CALLS` |
 | Services outside | TMDB, Wikidata, YouTube, Expo and others | Span with host and status |
 | PostgreSQL | Statements inside a traced request or title | Span `postgresql` with the statement, `$1` where a value goes; `db.client.connection.count` and `.max`, `cinova.db.pool.waits`, which also counts the waiting for a new connection to open |
