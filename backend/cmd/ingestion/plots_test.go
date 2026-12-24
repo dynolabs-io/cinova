@@ -8,6 +8,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
+	"github.com/dynolabs-io/cinova/backend/internal/store"
 	"github.com/dynolabs-io/cinova/backend/internal/tmdb"
 	"github.com/dynolabs-io/cinova/backend/internal/wikidata"
 )
@@ -26,6 +29,7 @@ type plots struct {
 	films  string
 	asked  int
 	stored map[int64]string
+	broken error // of every write
 }
 
 func (s *plots) GetMoviesWithoutPlot(_ context.Context, except []int64, limit int) ([]models.Movie, error) {
@@ -40,7 +44,7 @@ func (s *plots) GetMoviesWithoutPlot(_ context.Context, except []int64, limit in
 
 func (s *plots) UpdateMoviePlotSummary(_ context.Context, id int64, plot string) error {
 	s.stored[id] = plot
-	return nil
+	return s.broken
 }
 
 func (s *plots) find(_ context.Context, wikidataID string) (string, error) {
@@ -84,6 +88,47 @@ func TestFilmsWithoutAnAnswerStayOpen(t *testing.T) {
 		if s.asked != c.asked || !maps.Equal(s.stored, expected) {
 			t.Errorf("%s: asked %d times, want %d, stored %v", name, s.asked, c.asked, s.stored)
 		}
+	}
+}
+
+func TestAFailedWriteEndsTheRecovery(t *testing.T) {
+	s := &plots{films: "pp", stored: map[int64]string{}, broken: errBroken}
+	if err := runPlotRecovery(context.Background(), s, s.find, 0); !errors.Is(err, errBroken) || s.asked != 1 {
+		t.Errorf("asked %d times, error %v", s.asked, err)
+	}
+}
+
+// Whoever starts the program sees only its exit code. The test starts itself again as the program,
+// in a process where nobody answers.
+func TestAFailedRecoveryHasAnExitCode(t *testing.T) {
+	if os.Getenv("TEST_AS_PROGRAM") != "" {
+		replaceNetwork(t, func(*http.Request) (*http.Response, error) { return nil, errBroken })
+		os.Args = []string{"ingestion", "--mode=plot-recovery"}
+		main()
+		return
+	}
+	address := os.Getenv("TEST_DATABASE_URL")
+	if address == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pg, err := store.NewPostgresStore(ctx, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+	repo, id := graph.NewRepository(pg.Pool()), time.Now().UnixNano()
+	if err := repo.UpsertMovie(ctx, &models.Movie{TMDBID: id, Title: "Heat", WikidataID: "Q1", CinovaSynopsis: "Thieves."}); err != nil {
+		t.Fatal(err)
+	}
+	program := exec.Command(os.Args[0], "-test.run=^TestAFailedRecoveryHasAnExitCode$")
+	program.Env = append(os.Environ(), "TEST_AS_PROGRAM=1", "DATABASE_URL="+address, "REDIS_URL=redis://unused", "JWT_SECRET=unused", "AXON_URL=http://unused")
+	out, _ := program.CombinedOutput()
+	if code := program.ProcessState.ExitCode(); code != 1 || !strings.Contains(string(out), "no film got an answer") {
+		t.Errorf("exit code %d: %s", code, out)
+	}
+	if err := repo.UpdateMoviePlotSummary(ctx, id, graph.NoPlot); err != nil { // no other test shall find it
+		t.Error(err)
 	}
 }
 

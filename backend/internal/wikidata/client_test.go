@@ -73,6 +73,7 @@ func TestGetWikipediaPlot(t *testing.T) {
 		"no article":                {`{"entities":{"Q1":{"sitelinks":{}}}}`, slow, slow, "", ""},
 		"only pictures":             {`{"entities":{"Q1":{"sitelinks":{"commonswiki":{"title":"Category:Heat"}}}}}`, slow, slow, "", ""},
 		"the article is gone":       {item, gone, gone, "", ""},
+		"the section is gone":       {item, sections, `{"error":{"code":"nosuchsection","info":"There is no section 2."}}`, "", ""},
 		"the text is empty":         {item, sections, `{"parse":{"wikitext":{"*":"{{Infobox}}"}}}`, "", ""},
 		"Wikidata is slow":          {slow, sections, text, "", "deadline"},
 		"Wikidata has too much":     {"429", sections, text, "", "429"},
