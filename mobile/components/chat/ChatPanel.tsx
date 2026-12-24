@@ -20,7 +20,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Audio } from 'expo-av';
-import { streamChatMessage, transcribeAudio } from '../../services/api';
+import { streamChatMessage, transcribeAudio, TOO_MANY_MESSAGES } from '../../services/api';
 import type { ChatSuggestion } from '../../services/api';
 import ChatBubble from '../ui/ChatBubble';
 import { createConvId } from './convId';
@@ -66,6 +66,9 @@ async function discardRecording(recording: Audio.Recording) {
   }
 }
 
+// The server takes no longer message
+const MAX_MESSAGE = 500;
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export default function ChatPanel({
@@ -88,6 +91,7 @@ export default function ChatPanel({
   const [isTranscribing, setIsTranscribing] = useState(false);
   const recordingRef = useRef<Audio.Recording | null>(null);
   const micHeldRef = useRef(false);
+  const closedRef = useRef(false);
   const listRef = useRef<FlatList>(null);
 
   const scrollToBottom = useCallback(() => {
@@ -132,24 +136,28 @@ export default function ChatPanel({
       if (!uri) return;
       const transcript = await transcribeAudio(uri);
       if (transcript) {
-        setInput((prev) => (prev ? prev + ' ' + transcript : transcript));
+        setInput((prev) => (prev ? prev + ' ' + transcript : transcript).slice(0, MAX_MESSAGE));
       }
     } catch {
-      Alert.alert('Error', 'Could not transcribe audio. Please type instead.');
+      if (!closedRef.current) Alert.alert('Error', 'Could not transcribe audio. Please type instead.');
     } finally {
       setIsTranscribing(false);
     }
   }, []);
 
   // Release the microphone if the panel closes mid-recording
-  useEffect(() => () => {
-    micHeldRef.current = false;
-    if (recordingRef.current) discardRecording(recordingRef.current);
-    recordingRef.current = null;
+  useEffect(() => {
+    closedRef.current = false;
+    return () => {
+      closedRef.current = true;
+      micHeldRef.current = false;
+      if (recordingRef.current) discardRecording(recordingRef.current);
+      recordingRef.current = null;
+    };
   }, []);
 
   const sendMessage = useCallback((text: string) => {
-    const trimmed = text.trim();
+    const trimmed = text.trim().slice(0, MAX_MESSAGE);
     if (!trimmed || loading) return;
 
     const userMsg: Message = { id: `u-${Date.now()}`, role: 'user', content: trimmed };
@@ -217,12 +225,12 @@ export default function ChatPanel({
         scrollToBottom();
       },
       // onError
-      () => {
+      (err) => {
         clearCycle();
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
-              ? { ...m, content: "Sorry, I'm having trouble connecting right now. Please try again." }
+              ? { ...m, content: err.message === TOO_MANY_MESSAGES ? err.message : "Sorry, I'm having trouble connecting right now. Please try again." }
               : m
           )
         );
@@ -318,7 +326,7 @@ export default function ChatPanel({
           placeholder={isTranscribing ? 'Transcribing…' : 'Ask me anything about films…'}
           placeholderTextColor="#555"
           multiline
-          maxLength={500}
+          maxLength={MAX_MESSAGE}
           returnKeyType="send"
           blurOnSubmit={false}
           onSubmitEditing={() => sendMessage(input)}

@@ -48,7 +48,7 @@ type Config struct {
 
 	GroqAPIKey string // for Whisper STT via Groq (optional)
 
-	YouTubeAPIKey string // for YouTube Data API v3 (video aspect ratio lookup)
+	YouTubeAPIKey string // for YouTube Data API v3 (the ingestion looks for upright trailers)
 
 	ExpoAccessToken string // for the Expo push service, only with enhanced push security (optional)
 }

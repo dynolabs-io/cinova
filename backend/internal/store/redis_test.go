@@ -75,6 +75,12 @@ func TestACountEndsWithItsWindow(t *testing.T) {
 		t.Errorf("the count of the tries to sign in ends in %s", left)
 	}
 
+	_, err = r.CountCostly(ctx, "chat", email)
+	must(t, err)
+	if left := r.client.TTL(ctx, "cinova:costly:chat:"+email).Val(); left < 9*time.Minute || left > 10*time.Minute {
+		t.Errorf("the count of the messages ends in %s", left)
+	}
+
 	session := uuid.NewString()
 	for i := 1; i <= rateLimitMax+1; i++ {
 		allowed, remaining, err := r.CheckRateLimit(ctx, session)

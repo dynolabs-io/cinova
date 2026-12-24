@@ -20,6 +20,10 @@ const (
 	rateLimitWindow = time.Minute
 	rateLimitMax    = 30
 
+	// And costlyMax messages to the chat in costlyWindow, and as many recordings to write down.
+	costlyWindow = 10 * time.Minute
+	costlyMax    = 30
+
 	// An account takes signInMax wrong passwords in signInWindow.
 	signInWindow = 15 * time.Minute
 	signInMax    = 10
@@ -150,6 +154,13 @@ func (r *RedisStore) CheckRateLimit(ctx context.Context, owner string) (bool, in
 		remaining = 0
 	}
 	return count <= rateLimitMax, remaining, nil
+}
+
+// CountCostly counts one more request that a provider is paid for, and tells whether the owner may
+// still send it. what is the kind of the request: each kind has a count of its own.
+func (r *RedisStore) CountCostly(ctx context.Context, what, owner string) (bool, error) {
+	count, err := r.count(ctx, "cinova:costly:"+what+":"+owner, costlyWindow)
+	return count <= costlyMax, err
 }
 
 // CountSignIn counts a try to sign in and tells whether its password may be looked at. It counts

@@ -41,7 +41,7 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 
 | Secret | Where it lives | Rotation |
 |---|---|---|
-| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the platform, in the part of the Organization that all its applications can read (`tmdb-api-key`, `youtube-api-key`). An administrator puts them there | At the provider, on suspected compromise and every 12 months; then restart the API. |
+| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the platform, in the part of the Organization that all its applications can read (`tmdb-api-key`, `youtube-api-key`). An administrator puts them there | At the provider, on suspected compromise and every 12 months. Only the ingestion uses them, and reads them at its next run. |
 | `JWT_SECRET`, password of Valkey | Made by the installation in the secret store, never seen by a person | On incident, by raising `epoch` in the chart. A new `JWT_SECRET` ends every sign-in, because the refresh tokens are signed with it too: people with an account sign in again, the others get their session back by the ID of their device. |
 | Access to PostgreSQL | Given by the platform with the binding of the database | None by itself today. |
 | `AXON_API_KEY` | Key of the model gateway for Cinova, in the same part of the secret store. An administrator of the platform issues it | A new key at the gateway; then restart the API. |
@@ -62,7 +62,7 @@ Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not c
 | **Tampering** — modified watchlist | Direct DB write | DB access only from API pods; pod NetworkPolicy blocks lateral traffic |
 | **Repudiation** — "I didn't rate that" | User claims a rating wasn't theirs | All write endpoints are JWT-authenticated; user_id stamped on every interaction row; Langfuse trace per AI call |
 | **Information disclosure** — leaked email/watchlist | DB dump / API enumeration | API enforces `user_id == jwt.sub`; no PII in logs |
-| **DoS** — flood search endpoint | Naïve client / abuse | Valkey-backed limit of 30 searches a minute for an account or an anonymous session; a new anonymous session starts a new count. No limit per address: a caller can write the headers that name it. `AXON_MAX_CALLS` limits the calls to the model at the same time; Axon side has its own quota |
+| **DoS** — flood what costs a model call | Naïve client / abuse | Valkey-backed limits for an account or an anonymous session: 30 searches a minute, 30 messages of at most 500 characters and 30 recordings in ten minutes; a new anonymous session starts a new count. No limit per address: a caller can write the headers that name it. `AXON_MAX_CALLS` limits the calls to the model at the same time; Axon side has its own quota |
 | **Elevation of privilege** — anonymous → admin | Privilege escalation | No admin role exists in the API; admin actions are out-of-band via cluster kubectl |
 
 ## Cryptography
