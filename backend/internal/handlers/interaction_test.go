@@ -9,6 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/dynolabs-io/cinova/backend/internal/auth"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -49,6 +52,34 @@ func TestWithoutAnOwnerAnActionIsUnauthorized(t *testing.T) {
 			if rec.Code != want {
 				t.Errorf("%s after %q: status %d, want %d", name, err, rec.Code, want)
 			}
+		}
+	}
+}
+
+func TestEveryActionClearsWhatWasRecommended(t *testing.T) {
+	redis, ctx := valkey(t), context.Background()
+	h := &InteractionHandler{repo: failing{}, redis: redis} // without an error every action is stored
+	for name, handler := range map[string]http.HandlerFunc{"rate": h.Rate, "save": h.Save, "unsave": h.Unsave, "dismiss": h.Dismiss} {
+		ann, bob := uuid.NewString(), uuid.NewString()
+		left := func(owner string) (n int) {
+			for _, key := range []string{"cinova:rec:" + owner + ":US", "cinova:rec:" + owner + ":home:US"} {
+				if value, err := redis.Get(ctx, key); err != nil {
+					t.Fatal(err)
+				} else if value != "" {
+					n++
+				}
+			}
+			return n
+		}
+		for _, owner := range []string{ann, bob} {
+			must(t, redis.Set(ctx, "cinova:rec:"+owner+":US", "films", time.Minute))
+			must(t, redis.Set(ctx, "cinova:rec:"+owner+":home:US", "rows", time.Minute))
+		}
+		req := httptest.NewRequest("POST", "/", strings.NewReader(`{"tmdb_id":949,"media_type":"movie","rating":"like"}`))
+		rec := httptest.NewRecorder()
+		handler(rec, req.WithContext(auth.WithOwner(ctx, ann, "", false)))
+		if rec.Code != http.StatusOK || left(ann) != 0 || left(bob) != 2 {
+			t.Errorf("%s: status %d, %d left of the person, %d of 2 of somebody else", name, rec.Code, left(ann), left(bob))
 		}
 	}
 }
