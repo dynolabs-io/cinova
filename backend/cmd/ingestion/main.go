@@ -35,7 +35,7 @@ const (
 	logEvery       = 1000 // progress log interval
 	qualityEvery   = 100  // run quality check every N items
 	qualitySample  = 10   // number of records to sample per check
-	qualityMinPass = 0.70 // minimum pass rate — below this logs ERROR
+	qualityMinPass = 0.73 // minimum pass rate — below this logs ERROR: 24 of 90 checks may fail, as 24 of 80 before the plot was one
 )
 
 func main() {

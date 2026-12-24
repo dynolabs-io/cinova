@@ -16,3 +16,12 @@ func TestDisplayScore(t *testing.T) {
 		}
 	}
 }
+
+func TestWhenTheQualitySampleRaisesTheAlarm(t *testing.T) {
+	const checks = 9 * qualitySample
+	for failures, alarm := range map[float64]bool{24: false, 25: true} {
+		if rate := 1 - failures/checks; (rate < qualityMinPass) != alarm {
+			t.Errorf("%g of %d checks failed: alarm %t, want %t", failures, checks, !alarm, alarm)
+		}
+	}
+}
