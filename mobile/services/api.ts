@@ -326,9 +326,16 @@ export async function deletePushToken(token: string): Promise<void> {
   await api.delete('/api/v1/me/push-token', { data: { token }, timeout: 3_000 });
 }
 
-export async function getWatchlist(page = 1, limit = 20): Promise<Movie[]> {
-  const { data } = await api.get<{ results: Movie[] | null; total: number }>('/api/v1/me/watchlist', { params: { page, limit } });
-  return (data.results ?? []).map(normalizeMedia) as Movie[];
+/** Every saved title. The server gives at most a hundred at once. */
+export async function getWatchlist(): Promise<Movie[]> {
+  const limit = 100;
+  const saved: Movie[] = [];
+  for (let page = 1; ; page++) {
+    const { data } = await api.get<{ results: Movie[] | null }>('/api/v1/me/watchlist', { params: { page, limit } });
+    const titles = data.results ?? [];
+    saved.push(...(titles.map(normalizeMedia) as Movie[]));
+    if (titles.length < limit) return saved;
+  }
 }
 
 /** Alias used by search screen */
