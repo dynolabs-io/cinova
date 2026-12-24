@@ -182,7 +182,7 @@ export async function authLogin(email: string, password: string, sessionUuid?: s
 export function signInProblem(error: unknown): string {
   switch (axios.isAxiosError(error) ? error.response?.status : 500) {
     case undefined: return 'No answer from Cinova. Check your connection and try again.';
-    case 400: return 'Check your email and password. A password has 8 to 72 characters; accents and emoji count as several.';
+    case 400: return 'Check your email and password. A password has at least 8 characters and at most 72, fewer with accents or emoji.';
     case 401: return 'The email or the password is wrong.';
     case 409: return 'There is already an account with this email. Sign in instead.';
     case 429: return 'Too many tries. Wait 15 minutes, then try again.';

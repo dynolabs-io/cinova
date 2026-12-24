@@ -99,11 +99,33 @@ func TestTriesToSignInAreLimited(t *testing.T) {
 		t.Errorf("40 tries at once: %v", answers)
 	}
 
+	// Who gets no turn has not tried a password. The turns come back, also after a wrong one
+	patient, waiting := h.patience, account()
+	h.patience = time.Millisecond
+	for range cap(h.turns) {
+		h.turns <- struct{}{}
+	}
+	signIn(waiting, "right password", 11, http.StatusServiceUnavailable)
+	w := httptest.NewRecorder()
+	h.SignupHandler(w, httptest.NewRequest(http.MethodPost, "/",
+		strings.NewReader(`{"email":"new-`+uuid.NewString()+`@example.com","password":"right password"}`)))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("a sign-up without a turn: status %d", w.Code)
+	}
+	for range cap(h.turns) {
+		<-h.turns
+	}
+	h.patience = patient
+	signIn(waiting, "right password", 1, http.StatusOK)
+	if taken := len(h.turns); taken != 0 {
+		t.Errorf("%d turns were not given back", taken)
+	}
+
 	// Without the cache people can still sign in, also if it takes the question and never answers.
 	// The app gives up after 15 seconds.
 	silence()
 	start := time.Now()
-	w := httptest.NewRecorder()
+	w = httptest.NewRecorder()
 	h.LoginHandler(w, httptest.NewRequest(http.MethodPost, "/",
 		strings.NewReader(`{"email":"`+other+`","password":"right password","session_uuid":"`+uuid.NewString()+`"}`)))
 	if took := time.Since(start); w.Code != http.StatusOK || took > 5*time.Second {

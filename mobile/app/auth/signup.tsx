@@ -44,7 +44,7 @@ export default function SignupScreen() {
       setError('Please fill in all fields.');
       return;
     }
-    if (password.length < 8) {
+    if (Array.from(password).length < 8) { // an emoji is one character
       setError('Password must be at least 8 characters.');
       return;
     }
