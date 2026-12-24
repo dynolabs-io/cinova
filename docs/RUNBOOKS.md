@@ -212,7 +212,7 @@ The programs create the tables themselves. Run `--mode=full` to load the films, 
 
 ### After a restore
 
-A dump does not hold the statistics of the database. Renew them before people come back, or a search with several filters may not end (measured: more than 20 seconds without, 47 ms with them):
+A dump does not hold the statistics of the database. Renew them before people come back, or Home and a search with several filters can take far too long (measured for the search: more than 20 seconds without, 47 ms with them):
 
 ```sql
 VACUUM (ANALYZE);
