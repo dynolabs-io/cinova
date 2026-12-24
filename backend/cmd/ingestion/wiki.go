@@ -15,8 +15,8 @@ import (
 
 const (
 	// patience is how much time the workers together may lose without one answer in between. Then
-	// nobody asks for the time of a breather.
-	patience = time.Minute
+	// nobody asks for the time of a breather. Two plots that hang (30 seconds each) are not enough.
+	patience = 65 * time.Second
 	breather = 5 * time.Minute
 
 	// longestWait is how long a load waits at once when Wikidata got too many questions.

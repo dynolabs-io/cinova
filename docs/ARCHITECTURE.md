@@ -196,7 +196,7 @@ Where:
 
 The Bayesian adjustment prevents a film with 12 votes averaging 10.0 from outranking *The Godfather*. The influence signal rewards the works of directors who influenced many others.
 
-When Wikidata does not answer, nobody knows all critics and awards of a title, and without them it would get another score. So a stored title keeps its score until a load gets an answer, and only a new title gets one from what is known. When Wikidata has too many questions, no worker of the load asks until the time that it names: the titles wait for at most two minutes at once and half of the load in all, or go without. An outage must not make days of a load: when its three workers together lost a minute without one answer in between, the titles go without for five minutes, then the load tries again. The same holds for the plots, for which a load never waits (`cmd/ingestion/wiki.go`).
+When Wikidata does not answer, nobody knows all critics and awards of a title, and without them it would get another score. So a stored title keeps its score until a load gets an answer, and only a new title gets one from what is known. When Wikidata has too many questions, no worker of the load asks until the time that it names: the titles wait for at most two minutes at once and half of the load in all, or go without. An outage must not make days of a load: when its three workers together lost more than a minute without one answer in between, the titles go without for five minutes, then the load tries again. The same holds for the plots, for which a load never waits (`cmd/ingestion/wiki.go`).
 
 Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Arthouse / Blockbuster / AwardSeason) are listed in [GLOSSARY.md](GLOSSARY.md).
 
