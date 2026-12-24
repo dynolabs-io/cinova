@@ -10,6 +10,9 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
+// ErrNotFound is the error of a title, a person or an award that is not in the catalogue.
+var ErrNotFound = errors.New("not found")
+
 // The lists on the page of the title t. titleTags and titlePeople still need the kind or the role.
 const (
 	titleTags = `(
@@ -48,7 +51,7 @@ func (r *Repository) GetMovie(ctx context.Context, tmdbID int) (*models.Movie, e
 		FROM titles t WHERE t.media_type = 'movie' AND t.tmdb_id = $1`, tmdbID,
 	).Scan(append(movieFields(&m), &m.Keywords, &m.Genres, &m.Themes, &m.Moods, &m.Cast, &m.Directors, &m.Awards)...)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("movie %d not found", tmdbID)
+		return nil, fmt.Errorf("movie %d %w", tmdbID, ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("GetMovie query: %w", err)
@@ -65,7 +68,7 @@ func (r *Repository) GetTVShow(ctx context.Context, tmdbID int) (*models.TVShow,
 		FROM titles t WHERE t.media_type = 'tv' AND t.tmdb_id = $1`, tmdbID,
 	).Scan(append(showFields(&s), &s.Keywords, &s.Genres, &s.Themes, &s.Moods, &s.Cast, &s.Creators)...)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("tv show %d not found", tmdbID)
+		return nil, fmt.Errorf("tv show %d %w", tmdbID, ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("GetTVShow query: %w", err)
@@ -106,7 +109,7 @@ func (r *Repository) GetPerson(ctx context.Context, tmdbID int) (*personWithFilm
 		FROM people p WHERE p.tmdb_id = $1`, tmdbID,
 	).Scan(&p.Person.TMDBID, &p.Person.Name, &p.Person.ProfilePath, &p.Filmography)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("person %d not found", tmdbID)
+		return nil, fmt.Errorf("person %d %w", tmdbID, ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("GetPerson query: %w", err)
@@ -122,7 +125,7 @@ func (r *Repository) GetAwardWinners(ctx context.Context, wikidataID string) (*m
 	err := r.pool.QueryRow(ctx, `SELECT wikidata_id, award_name, ceremony_name FROM awards WHERE wikidata_id = $1`, wikidataID).
 		Scan(&result.Award.WikidataID, &result.Award.AwardName, &result.Award.CeremonyName)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("award %s not found", wikidataID)
+		return nil, fmt.Errorf("award %s %w", wikidataID, ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("GetAwardWinners query: %w", err)

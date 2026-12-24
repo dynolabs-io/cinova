@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	stdlog "log"
 	"os"
 	"regexp"
@@ -36,7 +37,7 @@ func setUpLog() {
 	if TextLog() {
 		log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stdout, TimeFormat: time.RFC3339})
 	}
-	log.Logger = log.With().Timestamp().Logger().Hook(traceID{})
+	log.Logger = log.With().Timestamp().Logger().Hook(traceID{}, canceled{})
 
 	stdlog.SetFlags(0)
 	stdlog.SetOutput(Library{})
@@ -49,6 +50,17 @@ type traceID struct{}
 func (traceID) Run(e *zerolog.Event, _ zerolog.Level, _ string) {
 	if span := trace.SpanContextFromContext(e.GetCtx()); span.IsValid() {
 		e.Str("trace_id", span.TraceID().String())
+	}
+}
+
+// canceled marks a warning or an error after the work was called off: a person left, or a job was
+// stopped. Most of these lines are no failure of ours. An alarm can leave them out, and a real
+// failure that comes at the same moment is still there to read.
+type canceled struct{}
+
+func (canceled) Run(e *zerolog.Event, level zerolog.Level, _ string) {
+	if level >= zerolog.WarnLevel && errors.Is(e.GetCtx().Err(), context.Canceled) {
+		e.Bool("canceled", true)
 	}
 }
 

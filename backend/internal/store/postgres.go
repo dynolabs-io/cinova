@@ -284,7 +284,7 @@ func (s *PostgresStore) CreateUser(ctx context.Context, id, email, passwordHash,
 	return u, nil
 }
 
-// GetUserByEmail retrieves a user row by email address.
+// GetUserByEmail retrieves a user row by email address, or nil if there is none.
 func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*UserRow, error) {
 	row := s.pool.QueryRow(ctx, `
 		SELECT id, email, password_hash, display_name, created_at, updated_at
@@ -293,6 +293,9 @@ func (s *PostgresStore) GetUserByEmail(ctx context.Context, email string) (*User
 
 	u := &UserRow{}
 	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.DisplayName, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("get user by email: %w", err)
 	}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -32,7 +33,7 @@ func (h *PersonHandler) GetPerson(w http.ResponseWriter, r *http.Request) {
 
 	person, err := h.repo.GetPerson(r.Context(), id)
 	if err != nil {
-		if isNotFound(err) {
+		if errors.Is(err, graph.ErrNotFound) {
 			writeError(w, "not_found", fmt.Sprintf("person %d not found", id), http.StatusNotFound)
 			return
 		}

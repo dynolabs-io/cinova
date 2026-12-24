@@ -40,6 +40,7 @@ func TestOnlyAFailureIsAnErrorInTheLog(t *testing.T) {
 	router.Get("/movie/{id}", movies.GetMovie)
 	router.Get("/tv/{id}", movies.GetTV)
 	router.Get("/person/{id}", people.GetPerson)
+	router.Get("/award/{wikidata_id}/winners", movies.GetAwardWinners)
 
 	ask := func(path string, want int, logged string) {
 		t.Helper()
@@ -56,8 +57,10 @@ func TestOnlyAFailureIsAnErrorInTheLog(t *testing.T) {
 	ask("/movie/-1", http.StatusNotFound, "")
 	ask("/tv/-1", http.StatusNotFound, "")
 	ask("/person/-1", http.StatusNotFound, "")
+	ask("/award/Q-1/winners", http.StatusNotFound, "")
 	pg.Close()
 	ask("/movie/-1", http.StatusInternalServerError, `"message":"GetMovie"`)
 	ask("/tv/-1", http.StatusInternalServerError, `"message":"GetTV"`)
 	ask("/person/-1", http.StatusInternalServerError, `"message":"GetPerson"`)
+	ask("/award/Q-1/winners", http.StatusInternalServerError, `"message":"GetAwardWinners"`)
 }

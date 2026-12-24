@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -45,7 +46,7 @@ func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 
 	movie, err := h.repo.GetMovie(r.Context(), id)
 	if err != nil {
-		if isNotFound(err) {
+		if errors.Is(err, graph.ErrNotFound) {
 			writeError(w, "not_found", fmt.Sprintf("movie %d not found", id), http.StatusNotFound)
 			return
 		}
@@ -79,7 +80,7 @@ func (h *MovieHandler) GetTV(w http.ResponseWriter, r *http.Request) {
 
 	show, err := h.repo.GetTVShow(r.Context(), id)
 	if err != nil {
-		if isNotFound(err) {
+		if errors.Is(err, graph.ErrNotFound) {
 			writeError(w, "not_found", fmt.Sprintf("tv show %d not found", id), http.StatusNotFound)
 			return
 		}
@@ -273,7 +274,7 @@ func (h *MovieHandler) GetAwardWinners(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "wikidata_id")
 	winners, err := h.repo.GetAwardWinners(r.Context(), id)
 	if err != nil {
-		if isNotFound(err) {
+		if errors.Is(err, graph.ErrNotFound) {
 			writeError(w, "not_found", "award not found", http.StatusNotFound)
 			return
 		}
@@ -356,18 +357,4 @@ func (h *MovieHandler) GetDiscoverMosaic(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("X-Cache", "MISS")
 	w.WriteHeader(http.StatusOK)
 	w.Write(data)
-}
-
-// isNotFound returns true if the error message contains "not found".
-func isNotFound(err error) bool {
-	if err == nil {
-		return false
-	}
-	s := err.Error()
-	for i := 0; i+9 <= len(s); i++ {
-		if s[i:i+9] == "not found" {
-			return true
-		}
-	}
-	return false
 }
