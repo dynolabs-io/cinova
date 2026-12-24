@@ -32,7 +32,7 @@ Checked against the code, not against labels.
 | [#134](https://github.com/dynolabs-io/cinova/pull/134) | A check that looks for keys and passwords in the commits of each pull request | Read three times by an independent reader, repaired, merged 2026-12-24. The whole history: no key found |
 | [#135](https://github.com/dynolabs-io/cinova/pull/135) | Thirty messages to the chat in ten minutes, of at most 500 characters, and thirty recordings; the app says so, and says when a recording could not be written down. An endpoint that nobody used and that asked YouTube is gone | Read twice by an independent reader, repaired, merged 2026-12-24 |
 | [#136](https://github.com/dynolabs-io/cinova/pull/136) | Two workflows gone that nobody has used since June: `asc-current.yml` and `register-iogrid-bundles.yml` | Read by an independent reader, repaired, merged 2026-12-24 |
-| [#137](https://github.com/dynolabs-io/cinova/pull/137) | `asc-key-number.yml`: which key of App Store Connect is stored, six letters of a hash. For one run | In review |
+| [#137](https://github.com/dynolabs-io/cinova/pull/137) | `asc-key-number.yml`: which key of App Store Connect is stored, six letters of a hash. It ran once on 2026-12-24 and is gone with [#138](https://github.com/dynolabs-io/cinova/pull/138) | Read by an independent reader, merged 2026-12-24 |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
