@@ -10,7 +10,7 @@
 ## When to write a proposal
 
 - A change that would require an ADR if accepted.
-- A change that touches multiple repos (cinova + openova-private).
+- A change that touches multiple repos (cinova and the platform with its chart).
 - A change that affects the user-facing product (CinovaScore tweaks, new surface, removed surface).
 - A change with non-obvious cost or vendor implications.
 

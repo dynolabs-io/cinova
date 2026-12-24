@@ -2,7 +2,7 @@
 
 > **WHAT**: Threat model, secrets policy, and identity model for Cinova.
 > **AUTHORITY**: 📐 Canon. Privacy policy (user-facing, store-required) lives at `mobile/store-assets/privacy-policy.md` and is the source served to Apple/Google reviewers — keep this doc and that document consistent.
-> **POINTER**: Operator how-tos (rotation procedures, manual rollback) in [RUNBOOKS.md](RUNBOOKS.md). Engineering rule "secrets are not committable" in [PRINCIPLES.md](PRINCIPLES.md).
+> **POINTER**: Going back to an older version is in [RUNBOOKS.md](RUNBOOKS.md), replacing a secret in the README of the chart `bp-cinova` (in the repository of the platform, once the chart is merged there). Engineering rule "secrets are not committable" in [PRINCIPLES.md](PRINCIPLES.md).
 
 ## Identity model
 
@@ -41,12 +41,10 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 
 | Secret | Where it lives | Rotation |
 |---|---|---|
-| `TMDB_API_KEY` | `openova-private` Sealed Secret → K8s Secret `cinova-tmdb` | TMDB dashboard; rotate every 12 months or on suspected compromise. |
-| `JWT_SECRET` | `openova-private` Sealed Secret → K8s Secret `cinova-jwt` | Rotate on incident; rotation invalidates all in-flight access tokens (acceptable — clients hold refresh tokens). |
-| Postgres credentials | `openova-private` Sealed Secret → K8s Secret `cinova-postgres` | Rotate every 6 months. |
-| Valkey password | `openova-private` Sealed Secret → K8s Secret `cinova-valkey` | Rotate every 6 months. |
-| `AXON_API_KEY` | `openova-private` Sealed Secret → K8s Secret `cinova-axon` | Tied to Axon gateway's token lifecycle; rotate on rotation of Axon. |
-| `OPENOVA_PRIVATE_PAT` | GitHub repo secret on `dynolabs-io/cinova` | Rotate every 90 days; tied to the cinova-bot machine user. |
+| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the platform, in the part of the Organization that all its applications can read (`tmdb-api-key`, `youtube-api-key`). An administrator puts them there | At the provider, on suspected compromise and every 12 months; then restart the API. |
+| `JWT_SECRET`, password of Valkey | Made by the installation in the secret store, never seen by a person | On incident, by raising `epoch` in the chart. A new `JWT_SECRET` ends every sign-in, because the refresh tokens are signed with it too: people with an account sign in again, the others get their session back by the ID of their device. |
+| Access to PostgreSQL | Given by the platform with the binding of the database | None by itself today. |
+| `AXON_API_KEY` | Key of the model gateway for Cinova, in the same part of the secret store. An administrator of the platform issues it | A new key at the gateway; then restart the API. |
 | `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
 | `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
 | App Store Connect API key, Apple Distribution certificate | GitHub repo secrets, used by `ios.yml` | The certificate is shared by the whole Apple team: replace it before it expires, never revoke it. |
@@ -68,9 +66,9 @@ Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not c
 ## Cryptography
 
 - Passwords: bcrypt, cost factor 12.
-- JWT: HS256, `JWT_SECRET` from sealed secret.
+- JWT: HS256, `JWT_SECRET` from the secret store.
 - TLS termination at the cluster ingress (cert-manager + Let's Encrypt) — backend never sees plaintext on the wire from clients.
-- All secret storage at rest is via Kubernetes Sealed Secrets in `openova-private`.
+- Secrets lie in the secret store of the installation and reach the programs as mounted files.
 
 ## Reporting a vulnerability
 

@@ -11,10 +11,10 @@ These add to (never override) the user-global rules.
 1. **Reels feed is fragile — revert before "fixing".** The vertical-trailer reels surface (mobile `(tabs)/discover`) has a documented regression history of well-intentioned "improvements" that broke autoplay or filtered out content. Default to reverting to the last green commit (e.g., the v12 baseline preserved in commits `7d865f9` / `180f453`) before attempting a forward fix. The fix-train of 2026-05 (commits `ca307a1` → `7d865f9` → `5f240fd`) is a case study in this pattern.
 2. **No country filter on the reels feed** unless a user explicitly sets a country preference. Commit `5f240fd` removed an accidental filter that hid 21 valid vertical trailers; do not reintroduce.
 3. **CinovaScore formula constants are not tunables-by-PR.** The Bayesian prior `m=1000`, the corpus mean `C=6.5` and the five weights live in `backend/internal/scoring`, and nowhere else ([ADR 0004](adr/0004-one-score-formula.md)). Any change requires an ADR in [adr/](adr/) and a separate DoD walk because the change touches every ranking surface.
-4. **Production manifests live in `openova-private`, not this repo.** Do not add Helm charts, raw `kubectl apply` manifests, or Flux Kustomizations to this repo's `deploy/` directory until the Sovereign Blueprint migration ships. Drift between `deploy/` and `openova-private/clusters/contabo-mkt/apps/cinova/` is a debugging-hours sink.
+4. **The chart lives with the platform, not in this repo** ([ADR 0005](adr/0005-installed-by-the-platform.md)). Do not add Helm charts, raw `kubectl apply` manifests, or Flux Kustomizations here: two descriptions of one installation drift apart.
 5. **Mobile fonts must be preloaded before `useFonts()`-gated render.** Tab icons rendering as `?` glyphs (#77) was a font-preload regression. When adding a new icon font, register it in the mobile font-loader bootstrap before any consumer renders.
 6. **Axon is the only path to Claude.** Backend Go code must never call `api.anthropic.com` directly — always go through the internal Axon gateway. This keeps cost + tracing centralised in Langfuse.
-7. **JWT secrets are not committable.** `JWT_SECRET`, `TMDB_API_KEY`, database URLs, and the Axon token are sealed-secret-only. See [SECURITY.md](SECURITY.md).
+7. **JWT secrets are not committable.** `JWT_SECRET`, `TMDB_API_KEY`, database URLs, and the Axon token lie only in the secret store of an installation. See [SECURITY.md](SECURITY.md).
 
 ## Anti-pattern catalog (with PR receipts)
 

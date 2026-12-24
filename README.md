@@ -9,7 +9,7 @@ AI-powered movie and TV discovery. Cinova surfaces what to watch next through a 
 | Database | PostgreSQL 16 |
 | Cache | Valkey |
 | AI gateway | Axon (Claude `claude-opus-4-6`) |
-| Deploy | K3s + Flux on `contabo-mkt` Sovereign; manifests in `openova-private` |
+| Deploy | Chart `bp-cinova` on the OpenOva platform ([ADR 0005](docs/adr/0005-installed-by-the-platform.md)) |
 
 ## Quickstart
 

@@ -44,9 +44,9 @@
 - **Search filter** — what the natural-language search works with: user text → Axon (Claude) fills in a small form → our code checks it → one fixed query with parameters → ranked results. If the model gives no usable form, the search looks for the text in titles.
 - **TMDB delta** — daily ingestion mode that pulls TMDB's `changes` endpoint since last run.
 - **TMDB bulk** — first-time / new-country ingestion mode that pulls full TMDB catalogue. Takes hours.
-- **Provider sync** — the 6-hour CronJob that refreshes streaming-provider availability per country.
-- **Sovereign instance** — a deployed OpenOva platform instance. Cinova currently deploys to the `contabo-mkt` Sovereign (legacy). See user-global `~/.claude/CLAUDE.md` §0.
-- **`openova-private`** — the legacy Sovereign instance repo at `openova-io/openova-private`. Holds the Flux manifests under `clusters/contabo-mkt/apps/cinova/`.
+- **Provider sync** — streaming offers per country. They come with each title that a load stores; there is no job of its own.
+- **Sovereign instance** — a deployed OpenOva platform instance. Cinova is installed on one with the chart `bp-cinova`.
+- **`bp-cinova`** — the chart (Blueprint) that installs Cinova. It belongs to the platform ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 
 ### Process
 
@@ -67,4 +67,4 @@ Do not use these in code, docs, commit messages, or PR descriptions. Use the can
 | `Open AI` / `OpenAI` (in cinova backend Go code) | Don't — cinova does not use OpenAI. | The AI provider is Anthropic via Axon. |
 | `users without an account` | `anonymous users` / `anonymous session` | Canonical term. |
 | `MVP` / `for now` / `quick fix` (in 📐 PERMANENT docs) | nothing — finish or don't ship | See [PRINCIPLES.md](PRINCIPLES.md) anti-pattern catalog. |
-| `cluster` (in docs referring to deploy target without qualification) | `contabo-mkt` (the specific Sovereign) | "The cluster" is ambiguous across OpenOva ecosystem. |
+| `cluster` (in docs referring to deploy target without qualification) | `Sovereign`, or `the test environment` | "The cluster" is ambiguous across OpenOva ecosystem. |

@@ -11,7 +11,7 @@
 
 - A bug class that took > 2 hours to find — write the diagnostic path so next time someone catches it faster.
 - A non-obvious config setting that, once flipped, fixed a class of issues.
-- A confusing repo / deploy boundary that tripped you up (e.g., manifests-in-openova-private-not-here).
+- A confusing repo / deploy boundary that tripped you up (e.g., the chart lives with the platform, not here).
 - A non-obvious EAS / Expo / Xcode behaviour.
 
 ## Template

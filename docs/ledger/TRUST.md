@@ -25,7 +25,7 @@ Per user-global `~/.claude/CLAUDE.md` §3 rule 6: verification is READ-ONLY. The
 | iOS Discover tab — visual frame renders | 🔴 UNVERIFIED (changed 2026-12-23, last pass in this row) | `ff6730e` build 18 | claude-cinova-session-222aa08c | 2026-05-23 | [docs/walks/walk-3-discover.png](../walks/walk-3-discover.png) |
 | iOS Watchlist tab — visual frame renders | 🔴 UNVERIFIED (changed 2026-12-23, last pass in this row) | `ff6730e` build 18 | claude-cinova-session-222aa08c | 2026-05-23 | [docs/walks/walk-4-watchlist.png](../walks/walk-4-watchlist.png) |
 | iOS Profile tab — visual frame renders | 🟢 VERIFIED-PASS | `ff6730e` build 18 | claude-cinova-session-222aa08c | 2026-05-23 | [docs/walks/walk-5-profile.png](../walks/walk-5-profile.png) |
-| Home tab — trending feed renders within 2s | 🔴 UNVERIFIED | — | — | — | Backend `api.cinova.openova.io` scaled-to-0 (openova-private `faeffea2`); content area is blank by design until backend re-enabled |
+| Home tab — trending feed renders within 2s | 🔴 UNVERIFIED | — | — | — | The test environment has no films yet (no TMDB key) |
 | Home tab — tap poster → movie detail loads w/ CinovaScore | 🔴 UNVERIFIED | — | — | — | Blocked on backend |
 | Discover (reels) — swipe through ≥ 5 vertical trailers autoplay | 🔴 UNVERIFIED | — | — | — | Blocked on backend |
 | Discover (reels) — Save persists across app restart | 🔴 UNVERIFIED | — | — | — | — |
@@ -39,8 +39,8 @@ Per user-global `~/.claude/CLAUDE.md` §3 rule 6: verification is READ-ONLY. The
 | Award screen — tap an award, see its films | 🔴 UNVERIFIED | — | — | — | New 2026-12-23 (#95) |
 | Reels — Watch on provider opens the installed app | 🔴 UNVERIFIED | — | — | — | Needs a real iPhone with the apps installed (#91) |
 | Auth — restart app, still logged in | 🔴 UNVERIFIED | — | — | — | Blocked on backend |
-| API `/healthz` returns 200 | 🔴 UNVERIFIED | — | — | — | Backend scaled to 0 |
-| API `/readyz` returns 200 (DB + cache check) | 🔴 UNVERIFIED | — | — | — | Backend scaled to 0 |
+| API `/healthz` returns 200 | 🔴 UNVERIFIED | — | — | — | Answered on the test environment on 2026-12-24, not walked with evidence |
+| API `/readyz` returns 200 (DB + cache check) | 🔴 UNVERIFIED | — | — | — | Answered on the test environment on 2026-12-24, not walked with evidence |
 
 ## Update protocol
 

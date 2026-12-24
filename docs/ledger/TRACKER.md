@@ -12,7 +12,7 @@ Checked against the code, not against labels.
 | Pull request | What | State |
 |---|---|---|
 | [#114](https://github.com/dynolabs-io/cinova/pull/114) | The app's open items, accounts, push notifications, and the signing of the iOS build with the shared Apple certificate | Merged 2026-12-23. Walked on an iPhone simulator: all pages come up, onboarding shows once. Reels playback and "Where to Watch" are not proven |
-| [#115](https://github.com/dynolabs-io/cinova/pull/115) | Search with one fixed query | Merged 2026-12-23. Images built. The step that writes the new image tags to `openova-private` fails: `OPENOVA_PRIVATE_PAT` is no longer valid |
+| [#115](https://github.com/dynolabs-io/cinova/pull/115) | Search with one fixed query | Merged 2026-12-23. Images built |
 | [#116](https://github.com/dynolabs-io/cinova/pull/116) | Delete account in the app. Settings from files, repeatable image builds, tests with real databases on every pull request, a nightly copy of the user data with a restore, a limit on model calls, a full load that goes on after a restart, ADR 0002 and 0003 | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed by independent readers, all serious findings fixed. The new button was not tried on a phone |
 | [#117](https://github.com/dynolabs-io/cinova/pull/117) | Model calls fit the gateway: JSON Schema, no repeat when no login is stored, a broken chat answer is not taken for a whole one | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live gateway yet |
 | [#118](https://github.com/dynolabs-io/cinova/pull/118) | Background jobs: a failed trailer search leaves the film open, themes of shows stay with the show, no long wait for a used-up quota | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live YouTube or gateway yet |
@@ -22,11 +22,12 @@ Checked against the code, not against labels.
 | [#123](https://github.com/dynolabs-io/cinova/pull/123) | Cinova runs on PostgreSQL and Valkey alone, without Neo4j ([ADR 0002](../adr/0002-graph-moves-to-postgresql.md)) | Compared with Neo4j on a generated catalogue of 30,006 titles: every answer and score equal. Reviewed by an independent reader, repaired, merged 2026-12-24 |
 | [#124](https://github.com/dynolabs-io/cinova/pull/124) | Repairs that came up around #123: the whole watchlist in the app, checked filters in the chat, no typed text in the log, offers that ended leave the catalogue, free and ad-paid services count, a plot recovery that survives an outage | Tested with real databases on the build host, reviewed by an independent reader, repaired, merged 2026-12-24 and on the test environment. Real answers of TMDB are not tried yet |
 | [#125](https://github.com/dynolabs-io/cinova/pull/125) | Logs as JSON with the ID of the trace and without anything personal, traces and metrics over OpenTelemetry, an alarm for a job that did not run | Tested with real databases on the build host against a collector of the test, reviewed by an independent reader, repaired, merged 2026-12-24 and on the test environment. Nobody has looked yet at what arrives in the collector of the cluster |
-| [#126](https://github.com/dynolabs-io/cinova/pull/126) | An outage of Wikidata changes no score and does not hold up a load for days; nobody is asked about titles with too few votes; cached recommendations are kept per number of titles | Tested with real databases on the build host, reviewed by an independent reader. Not tried yet: a real load |
+| [#126](https://github.com/dynolabs-io/cinova/pull/126) | An outage of Wikidata changes no score and does not hold up a load for days; nobody is asked about titles with too few votes; cached recommendations are kept per number of titles | Tested with real databases on the build host, reviewed by an independent reader, merged 2026-12-24 and on the test environment. Not tried yet: a real load |
+| [#127](https://github.com/dynolabs-io/cinova/pull/127) | The step that deployed to the old installation is gone, and the documents describe the installation by the platform ([ADR 0005](../adr/0005-installed-by-the-platform.md)) | Reviewed by an independent reader, repaired, merged 2026-12-24 |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
-**The back-end runs on a test environment** (since 2026-12-24, now the images of #125, chart `bp-cinova` 0.1.0-poc.4, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. An anonymous sign-in, home, search and chat answer from the internet. It has no films: that needs the TMDB key. Model calls, YouTube and push are off.
+**The back-end runs on a test environment** (since 2026-12-24, now the images of #126, chart `bp-cinova` 0.1.0-poc.4, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. An anonymous sign-in, home, search and chat answer from the internet. It has no films: that needs the TMDB key. Model calls, YouTube and push are off.
 
 What is not proven: nothing has run on a phone or with production data.
 
@@ -65,7 +66,7 @@ What is not proven: nothing has run on a phone or with production data.
 |---|---|---|
 | 103 | Flip repo back to private | **Overdue since 2026-07-20.** Repo admin only |
 | 106 | Build on the founder's iPhone | TestFlight builds expire after 90 days, so builds 14 and 18 are gone. Needs a new build. The last two `ios.yml` runs (2026-06-02) failed and their logs have expired |
-| 107 | Re-enable backend | Parked. `/healthz` returns 503 |
+| 107 | Re-enable backend | The old installation stays off. The backend runs on the test environment, without films until it has a TMDB key |
 | 111, 112, 113 | Play Console, store listings | Google and Apple console access. The privacy policy draft was corrected on 2026-12-23 (microphone, AI chat, push) and needs the owner's approval. It lists AdMob, which is not built. Apple asks every app with sign-up for a way to delete the account in the app: written on 2026-12-23, not on a phone yet |
 | 45 | Chromecast | Parked, needs a Chromecast |
 

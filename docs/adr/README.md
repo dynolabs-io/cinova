@@ -11,6 +11,7 @@
 | [0002](0002-graph-moves-to-postgresql.md) | The graph moves to PostgreSQL, after a proof | Done |
 | [0003](0003-schedules-without-temporal.md) | Schedules run as CronJobs, Temporal is optional | Accepted |
 | [0004](0004-one-score-formula.md) | One formula for the CinovaScore | Accepted |
+| [0005](0005-installed-by-the-platform.md) | Cinova is installed by the platform | Accepted |
 
 An ADR on TMDB and Wikidata as canonical sources should be retroactively written before the next data-source change.
 
@@ -23,7 +24,7 @@ Open a new file `NNNN-<slug>.md` (next-free numeric prefix) when:
 - A new persistence layer is added or an existing one's role changes.
 - A mobile architectural change affects multiple routes (state-management, routing-library swap).
 - A security model changes (auth flow, secret store, identity provider).
-- A deployment target changes (e.g., migrating from `contabo-mkt` Sovereign to a Hetzner Sovereign Blueprint).
+- The way Cinova is installed changes (today: [ADR 0005](0005-installed-by-the-platform.md)).
 
 ## ADR template
 

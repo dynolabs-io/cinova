@@ -24,9 +24,9 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The product surf
 | AI gateway | Axon, behind the model gateway of the platform. The models are settings (`AXON_*_MODEL`) |
 | Data sources | TMDB API v3 + Wikidata SPARQL + YouTube (vertical trailers) |
 | Mobile | React Native 0.81 + Expo SDK 54 (expo-router) |
-| Infrastructure | K3s + Flux GitOps |
+| Infrastructure | The OpenOva platform: Kubernetes, Flux, PostgreSQL, secrets, model gateway |
 | Container registry | GHCR (`ghcr.io/dynolabs-io/cinova`) |
-| Deploy target | `contabo-mkt` K3s cluster (legacy Sovereign instance) |
+| Deploy target | An Organization on a Sovereign, with the chart `bp-cinova` ([ADR 0005](adr/0005-installed-by-the-platform.md)) |
 | iOS distribution | TestFlight via App Store Connect (no Expo Go) — built on GitHub-hosted `macos-latest` runners |
 | Mobile bundle ID | `io.dynolabs.cinova` (iOS + Android) |
 
@@ -78,11 +78,10 @@ cinova/
 │   ├── store-assets/               # App-store metadata (privacy policy, icons)
 │   └── package.json
 ├── catalog/                        # Static catalog assets (vertical-trailers.html)
-├── data-samples/                   # Reference JSON samples
-└── deploy/                         # (reserved) — production manifests live in openova-private
+└── data-samples/                   # Reference JSON samples
 ```
 
-> Production Kubernetes manifests live in [`openova-io/openova-private`](https://github.com/openova-io/openova-private) at `clusters/contabo-mkt/apps/cinova/`. This repo's `deploy/` directory is reserved for blueprint-style packaging once cinova migrates to a Sovereign Blueprint.
+> This repository tests the backend and builds its two images. The chart that installs them is `bp-cinova`, a Blueprint of the platform ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 
 ## Runtime topology
 
@@ -96,7 +95,7 @@ cinova/
                           │ HTTPS / JWT
                           ▼
 ┌──────────────────────────────────────────────────────────┐
-│            Go API  (api.cinova.openova.io)               │
+│                        Go API                            │
 │                                                          │
 │  /auth/*   /trending   /recommend   /search              │
 │  /movie/*  /tv/*       /me/*        /person/*            │
@@ -130,7 +129,7 @@ GitOps:
 ```
 ┌──────────────────────────────────────────────────────────┐
 │  GitHub Actions (dynolabs-io/cinova)                     │
-│  backend/**  → build → push GHCR → bump SHA in Flux      │
+│  backend/**  → tests → build → push GHCR                 │
 │  mobile/**   → ci.yml: tsc + lint (ubuntu-latest)        │
 │  mobile/** + .maestro/** → ios.yml: macos-latest         │
 │                  │ prebuild → patch Podfile              │
@@ -138,8 +137,8 @@ GitOps:
 │                  │ → archive → IPA → altool TestFlight   │
 │                  │ → ASC: assign build to "Founders"     │
 │                     ▼                                    │
-│  Flux CD → K3s (namespace: cinova) on contabo-mkt        │
-│    postgres, valkey, api, ingestion CronJobs             │
+│  OpenOva: chart bp-cinova with tag + digest of an image  │
+│    api, ingestion CronJobs, valkey; PostgreSQL is bound  │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -151,7 +150,7 @@ The platform's list of supported technologies decides. These are not on it:
 
 | What | Why | Until |
 |---|---|---|
-| Temporal | Existing installation only | That installation ends ([ADR 0003](adr/0003-schedules-without-temporal.md)) |
+| Temporal | Old installation only, switched off | The code for it goes ([ADR 0003](adr/0003-schedules-without-temporal.md)) |
 | Own passwords and tokens | Built before the platform's sign-in | Before the first real users: Keycloak |
 | React Native with Expo | One code base for iOS and Android. The platform's list covers web consoles, not phone apps | Stays |
 
@@ -251,7 +250,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 
 ## Push notifications
 
-`ingestion --mode=notify` runs once a day at 17:00 UTC. In the existing installation Temporal starts it (`cinova-notify-daily`, with its own task queue, because a full ingestion occupies the other one for up to two days).
+`ingestion --mode=notify` runs once a day at 17:00 UTC. A CronJob of the chart starts it.
 
 1. For every movie on the watchlist of someone with alerts on, it asks TMDB which services offer it and compares that with the last check (`streaming_checks`). The first check of a movie only records what is there.
 2. A new subscription service becomes one alert per device in `push_alerts`. An offer that is free, with ads, for rent or for sale does not. The catalogue is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.

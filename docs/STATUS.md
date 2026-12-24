@@ -8,15 +8,15 @@
 
 | Pillar | State | Notes |
 |---|---|---|
-| Backend API | 🟡 Shipped, scaled-to-0 | 2026-12-24: the current version runs on a test environment, without films (no TMDB key). The old installation: All routes exist; intentionally scaled-to-0 + Flux Kustomization suspended on `contabo-mkt` Sovereign per `openova-private` commit `faeffea2`. Re-enable required to walk content-facing UI surfaces. |
+| Backend API | 🟡 Shipped, on a test environment | 2026-12-24: the current version runs on a test environment, without films (no TMDB key). The old installation is switched off since May 2026 (#107) and gets no new images. |
 | iOS pipeline (`ios.yml`) | 🟡 Built, needs a release run | macOS-native build → archive → IPA → altool → TestFlight → assign to Founders, all driven from `git push origin main`. Bundle ID, push capability and profile are made through the API. The certificate comes from the secrets since December 2026, not proven by a release yet. The last run that succeeded was number 21, on 2026-05-23. The two runs on 2026-06-02 failed. |
 | iOS app — CI sim launch + tab bar | 🟢 VERIFIED-PARTIAL | Screenshot at `docs/walks/2026-05-21-cinova-build14-launch.png` proves app launches without native crash + tab bar renders. iPhone-device install confirmation in #106. |
-| Ingestion (TMDB delta) | 🟢 Shipped — running as daily K8s CronJob on contabo-mkt. |
-| Ingestion (TMDB bulk) | 🟢 Shipped — operator runs manually for first-time / country addition. |
+| Ingestion (TMDB delta) | 🟡 Shipped as a daily CronJob of the chart. Waits for the TMDB key on the test environment. |
+| Ingestion (TMDB bulk) | 🟡 Shipped as a weekly CronJob of the chart; the first load can be started by hand. Waits for the TMDB key. |
 | Ingestion (Wikidata influence graph) | 🟢 Shipped — director influences + TV award/critic data. |
 | Catalogue in PostgreSQL | 🟡 2026-12-24: the code runs on PostgreSQL and Valkey alone ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)). Not yet loaded with the real catalogue in an installation. |
 | Ingestion (Axon enrichment) | 🟢 Shipped — nightly theme/mood extraction via Axon. |
-| Ingestion (vertical trailers) | 🟢 Shipped — `vertical-trailers-job` CronJob pulls portrait YouTube keys. |
+| Ingestion (vertical trailers) | 🟡 Shipped as a daily CronJob of the chart, pulls portrait YouTube keys. Waits for the YouTube key. |
 | CinovaScore | 🟢 Shipped — computed when a title is loaded; the influence of directors counts since [ADR 0004](adr/0004-one-score-formula.md) and shows after the next full load. |
 | Per-user scoring profile | 🟢 Shipped — Mainstream / Cinephile / Arthouse / Blockbuster / AwardSeason presets. |
 | Mobile auth | 🟢 Shipped — anonymous → registered with session migration. |
@@ -99,7 +99,7 @@ Live, machine-current snapshot lives in [ledger/TRACKER.md](ledger/TRACKER.md).
 
 ## Known gaps vs target architecture
 
-- **`deploy/` directory is empty.** Production manifests live in `openova-private/clusters/contabo-mkt/apps/cinova/`. When cinova migrates to a Sovereign Blueprint (per `openova-io/openova` Blueprint authoring guide), the manifests will move under `deploy/` as a Blueprint artifact.
+- **No manifests in this repository.** On purpose: the chart belongs to the platform ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 - **No CHANGELOG.** Per user-global §11 rule 8, GitHub commit history + PRs are the changelog.
 - **Maestro flows are smoke-only today.** `.maestro/01-launch.yaml` proves the app boots + tab bar renders. Per-pillar flows (Reels / Discover / Search / Watchlist / Profile) are scheduled to land incrementally — each per-pillar PR adds its own Maestro flow and references it from `.maestro/00-all.yaml`.
 - **Bundle ID changed 2026-05-21**: `io.openova.cinova` → `io.dynolabs.cinova` (issue #100). Any existing TestFlight installs under the old ID are invalidated; first TestFlight under the new ID is `ios.yml` run #1 after the new ASC record is created.

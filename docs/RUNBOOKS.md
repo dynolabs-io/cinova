@@ -81,7 +81,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
-| `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
+| `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
 | `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on an Intel Mac of GitHub that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
@@ -89,30 +89,23 @@ These GitHub Actions workflows live in `.github/workflows/`:
 
 Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`), `eas-build.yml` (EAS no longer in the build path — `ios.yml` builds natively on macOS runners; EAS retained only as a manual local fallback via `eas build` for developer-machine builds).
 
-### Backend deploy flow
+### Backend: from a push to an installation
 
 ```
 Push to backend/**
   → build-api       (go build + docker build/push to GHCR)
   → build-ingestion (same for ingestion image)
-  → deploy          (checkout openova-private, sed SHA into:
-                       clusters/contabo-mkt/apps/cinova/services/api.yaml
-                       clusters/contabo-mkt/apps/cinova/services/ingestion-worker.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/ingestion.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/ingestion-full.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/ingestion-enrich.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/vertical-trailers-job.yaml
-                     commit + push → Flux reconciles in ~1 min)
 ```
 
 Images published: `ghcr.io/dynolabs-io/cinova/api:<sha>` and `ghcr.io/dynolabs-io/cinova/ingestion:<sha>`.
+
+Nothing is installed by itself ([ADR 0005](adr/0005-installed-by-the-platform.md)): the test environment sets `repository`, `tag` and `digest` of both images in its values (`api.image`, `ingestion.image`), and `imagesFrom: ghcr.io`, so that it runs the images of this repository. In a release the platform builds and signs the images itself from a commit of this repository, and a new version comes with a new version of the chart. The log of each build prints the digest (`pushing manifest for …@sha256:…`).
 
 Required repo secrets:
 
 | Secret | Used by | Source |
 |---|---|---|
 | `GITHUB_TOKEN` | `backend.yml` | Auto-provided |
-| `OPENOVA_PRIVATE_PAT` | `backend.yml` | PAT with write access to `openova-io/openova-private` |
 | `APPLE_TEAM_ID` | `ios.yml` | Dynolabs Apple Developer Team ID (`77GHJHUGD4`) |
 | `APP_STORE_CONNECT_ISSUER_ID` | `ios.yml`, `asc-assign-build.yml` | ASC API issuer UUID |
 | `APP_STORE_CONNECT_KEY_ID` | `ios.yml`, `asc-assign-build.yml` | ASC API key ID |
@@ -188,26 +181,9 @@ Single workflow `ios.yml` triggers on every push to `main` touching `mobile/**` 
 
 Android EAS builds remain manual (`eas build --platform android`); the existing `mobile/eas.json` is retained for that purpose only.
 
-## Manual rollback (when GitHub Actions can't deploy)
+## Go back to an older version
 
-If you must roll back to a specific SHA without going through CI:
-
-```bash
-# 1. Find a known-good short SHA from the GHCR registry or commit log
-KNOWN_GOOD=abc1234
-
-# 2. Edit the manifest pin in openova-private
-cd ~/repos/openova-private
-sed -i "s|image: ghcr.io/dynolabs-io/cinova/api:.*|image: ghcr.io/dynolabs-io/cinova/api:${KNOWN_GOOD}|" \
-  clusters/contabo-mkt/apps/cinova/services/api.yaml
-
-# 3. Commit + push — Flux reconciles in ~1 min
-git add clusters/contabo-mkt/apps/cinova/services/api.yaml
-git commit -m "rollback: cinova api to ${KNOWN_GOOD}"
-git push
-```
-
-Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also affects ingestion.
+Put the tag and the digest of the older images back into the values of the test environment, for both images; in a release, install the earlier version of the chart (its README, in the repository of the platform once the chart is merged there, says how). Look first at what changed in the tables in between (`backend/internal/store`): the older program must work with them. Between #123 and #126 nothing changed. No version before #123 can come back: it needs Neo4j, and its copies of the ratings are dropped (see [below](#from-a-version-with-neo4j)).
 
 ## Ingestion operations
 
@@ -218,9 +194,9 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Enrichment | `--mode=enrich-only` | Nightly CronJob — themes, moods and texts via Axon. The only mode that calls the model: one call at a time, and it waits while somebody uses the chat or the search. A title without a result is tried again after three days, alone. Stops with an error after five failed calls in a row |
 | Vertical-trailer fetch | `--mode=vertical-trailers` | Daily, after 08:00 UTC, when YouTube gives a new quota. Reels shows only films with such a trailer. One day is enough for 25 to 100 films, the most popular first |
 | Plots | `--mode=plot-recovery` | By hand, for films that were loaded while Wikipedia did not answer. Asks Wikipedia for each film without a plot, the most popular first. A film for which Wikipedia has none gets a mark that nobody sees, and this mode does not ask for it again; a full load asks for every film. A film for which nobody answered is only in the log, and the next run asks for it again. When Wikidata refuses because of too many questions, it waits as long as told, one minute at most. Fails after ten failed searches in a row, or when no film got an answer |
-| Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
+| Notifications | `--mode=notify` | Daily CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
 
-The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
+The chart `bp-cinova` holds a CronJob for each mode that runs by itself ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 
 A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer.
 
@@ -287,7 +263,7 @@ When user-global `~/.claude/CLAUDE.md` §-3 requires walk-screenshot in an issue
 5. Commit relevant screenshots to `docs/walks/YYYY-MM-DD-<context>.png`.
 6. Embed in GitHub issue with `![alt](https://raw.githubusercontent.com/dynolabs-io/cinova/main/docs/walks/...)`.
 
-This is autonomous walk-evidence for the **iOS-binary layer**. CONTENT-FACING surfaces (Home feed, Reels swipe, Search results, Watchlist render, AI chat) require the backend at `api.cinova.openova.io` to be running — currently scaled-to-0 + Flux Kustomization suspended on the `contabo-mkt` Sovereign per `openova-private` commit `faeffea2`. Re-enable via `flux resume kustomization cinova -n flux-system` on the cluster (or by editing the Kustomization YAML to remove `suspend: true`) when backend-dependent surfaces need to be walked.
+This is autonomous walk-evidence for the **iOS-binary layer**. CONTENT-FACING surfaces (Home feed, Reels swipe, Search results, Watchlist render, AI chat) need an app that is built with the address of an installation (`EXPO_PUBLIC_API_URL`) that has films. The test environment has none until it gets a TMDB key.
 
 ## TestFlight build distribution checklist
 
