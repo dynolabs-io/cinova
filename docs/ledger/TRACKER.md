@@ -142,8 +142,8 @@ Filed as **#106**.
 
 Build 14 is in ASC, processingState=VALID, attached to Founders group. But:
 - `/v1/betaTesters/{id}/builds` returns `[]` for both testers
-- Founder reports Cinova doesn't appear in iPhone TestFlight (signed in as hatyil)
-- Apple invitation emails to gmail.com unreliable (emrahbaysal got nothing; hatyil's invite "revoked or invalid" on forward)
+- Founder reports Cinova doesn't appear in iPhone TestFlight (signed in with the invited account)
+- Apple's invitation mails do not arrive reliably: one tester got nothing, the other an invitation that was "revoked or invalid" once forwarded
 
 | Attempt | Mechanism | Result |
 |---|---|---|
