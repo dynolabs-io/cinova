@@ -2,11 +2,13 @@ package wikidata
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 type answers func(*http.Request) (string, error)
@@ -21,6 +23,34 @@ func (a answers) RoundTrip(r *http.Request) (*http.Response, error) {
 		status = http.StatusOK
 	}
 	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// tooMany refuses every question, with this text in the header Retry-After.
+type tooMany string
+
+func (after tooMany) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {string(after)}}, Body: http.NoBody, Request: r}, nil
+}
+
+func TestWhenToAskAgain(t *testing.T) {
+	date := func(in time.Duration) string { return time.Now().Add(in).UTC().Format(http.TimeFormat) }
+	for after, want := range map[string]time.Duration{
+		"12":             12 * time.Second,
+		"0":              0,
+		date(time.Hour):  time.Hour,
+		date(-time.Hour): 0,
+		"":               5 * time.Second,
+		"-1":             5 * time.Second,
+		"soon":           5 * time.Second,
+	} {
+		client := NewClient()
+		client.httpClient.Transport = tooMany(after)
+		_, err := client.GetWikipediaPlot(context.Background(), "Q1")
+		var busy *BusyError
+		if !errors.As(err, &busy) || busy.Host != "www.wikidata.org" || (busy.After-want).Abs() > 2*time.Second {
+			t.Errorf("%q: %v, want %s", after, err, want)
+		}
+	}
 }
 
 func TestGetWikipediaPlot(t *testing.T) {

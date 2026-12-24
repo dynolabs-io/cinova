@@ -339,6 +339,28 @@ func (c *Client) GetWikipediaPlot(ctx context.Context, wikidataID string) (strin
 
 // ---- Wikipedia helpers ----
 
+// BusyError means that a server got too many questions. After is how long it wants to have none.
+type BusyError struct {
+	Host  string
+	After time.Duration
+}
+
+func (e *BusyError) Error() string {
+	return fmt.Sprintf("%s answers with status 429, to be asked again after %s", e.Host, e.After)
+}
+
+// askAgainAfter reads the header Retry-After, a number of seconds or a date. Without one it is a
+// few seconds.
+func askAgainAfter(header string) time.Duration {
+	if seconds, err := strconv.ParseUint(header, 10, 31); err == nil {
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil {
+		return max(time.Until(at), 0)
+	}
+	return 5 * time.Second
+}
+
 // askWiki asks the API of Wikidata or of a Wikipedia and reads the given part of the answer. When
 // they do not have the item or the article, out stays empty. They answer with status 200 also when
 // they refuse, for example because they are busy: the part is not there then.
@@ -355,6 +377,9 @@ func (c *Client) askWiki(ctx context.Context, host string, params url.Values, pa
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return &BusyError{host, askAgainAfter(resp.Header.Get("Retry-After"))}
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s answers with status %d", host, resp.StatusCode)
 	}

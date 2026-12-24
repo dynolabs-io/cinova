@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
@@ -74,7 +77,7 @@ func TestFilmsWithoutAnAnswerStayOpen(t *testing.T) {
 				expected[int64(i)] = graph.NoPlot
 			}
 		}
-		err := runPlotRecovery(context.Background(), s, s.find)
+		err := runPlotRecovery(context.Background(), s, s.find, 0)
 		if errors.Is(err, context.DeadlineExceeded) != c.fails || (err != nil) != c.fails {
 			t.Errorf("%s: error %v", name, err)
 		}
@@ -88,12 +91,73 @@ type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func replaceNetwork(t *testing.T, by transport) {
+	before := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = before })
+	http.DefaultTransport = by
+}
+
+// busyWiki is a local server in the place of Wikidata, which knows no article for any film. It
+// refuses the first questions and counts all.
+func busyWiki(t *testing.T, refused int, retryAfter string) (find findPlot, asked *int) {
+	asked = new(int)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if *asked++; *asked <= refused {
+			w.Header().Set("Retry-After", retryAfter)
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+		_, _ = io.WriteString(w, `{"entities":{}}`)
+	}))
+	t.Cleanup(server.Close)
+	network := http.DefaultTransport
+	replaceNetwork(t, func(r *http.Request) (*http.Response, error) {
+		r = r.Clone(r.Context())
+		r.URL.Scheme, r.URL.Host = "http", server.Listener.Addr().String()
+		return network.RoundTrip(r)
+	})
+	return wikidata.NewClient().GetWikipediaPlot, asked
+}
+
+func TestARecoveryWaitsAsItIsTold(t *testing.T) {
+	for name, c := range map[string]struct {
+		refused     int
+		retryAfter  string
+		longestWait time.Duration
+		runEnds     time.Duration
+		asked       int // for two films
+		takes       time.Duration
+		err         string
+	}{
+		"a second":                  {1, "1", time.Minute, time.Minute, 3, time.Second, "<nil>"},
+		"an hour is too long":       {1, "3600", time.Millisecond, time.Minute, 3, 0, "<nil>"},
+		"the run ends meanwhile":    {1, "3600", time.Hour, 200 * time.Millisecond, 1, 0, "deadline exceeded"},
+		"it does not wait for ever": {99, "0", time.Minute, time.Minute, 10, 0, "status 429"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			find, asked := busyWiki(t, c.refused, c.retryAfter)
+			ctx, cancel := context.WithTimeout(context.Background(), c.runEnds)
+			defer cancel()
+			start := time.Now()
+			err := runPlotRecovery(ctx, &plots{films: "--", stored: map[int64]string{}}, find, c.longestWait)
+			if took := time.Since(start); !strings.Contains(fmt.Sprint(err), c.err) || *asked != c.asked || took < c.takes {
+				t.Errorf("asked %d times in %s, want %d, error %v", *asked, took, c.asked, err)
+			}
+		})
+	}
+}
+
+func TestALoadDoesNotWait(t *testing.T) {
+	find, asked := busyWiki(t, 99, "3600")
+	start := time.Now()
+	if plot := plotForLoad(context.Background(), find, "Q1"); plot != "" || *asked != 1 || time.Since(start) > 10*time.Second {
+		t.Errorf("plot %q, asked %d times in %s", plot, *asked, time.Since(start))
+	}
+}
+
 // A load must go on when Wikipedia is slow, and must not wait for it twice.
 func TestALoadGoesOnWithoutWikipedia(t *testing.T) {
 	asked := map[string]int{}
-	before := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = before })
-	http.DefaultTransport = transport(func(r *http.Request) (*http.Response, error) {
+	replaceNetwork(t, func(r *http.Request) (*http.Response, error) {
 		asked[r.URL.Host+r.URL.Path]++
 		if r.URL.Host != "api.themoviedb.org" {
 			return nil, context.DeadlineExceeded

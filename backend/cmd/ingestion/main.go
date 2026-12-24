@@ -116,7 +116,7 @@ func main() {
 			failed = append(failed, runEnrichOnlyTV(ctx, enrichClient, repo))
 		}
 	case "plot-recovery":
-		failed = append(failed, runPlotRecovery(ctx, repo, wikiClient.GetWikipediaPlot))
+		failed = append(failed, runPlotRecovery(ctx, repo, wikiClient.GetWikipediaPlot, time.Minute))
 	case "assess":
 		runAssessment(ctx, repo)
 	case "vertical-trailers":
@@ -611,8 +611,8 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 	return movie, nil
 }
 
-// plotForLoad asks Wikipedia for a plot once. A load goes on without an answer: the title keeps the
-// plot that is stored, and the next load asks again.
+// plotForLoad asks Wikipedia for a plot once, and does not wait when it is refused. A load goes on
+// without an answer: the title keeps the plot that is stored, and the next load asks again.
 func plotForLoad(ctx context.Context, find findPlot, wikidataID string) string {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -778,7 +778,7 @@ type findPlot func(ctx context.Context, wikidataID string) (string, error)
 // A film for which nobody answered stays open for the next run. The run does not fail because of
 // it: one film that never gets an answer would make every run fail, and nobody would look at them
 // any more. It fails when no film got an answer, because that looks the same as an outage.
-func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot) error {
+func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot, longestWait time.Duration) error {
 	const batchSize = 50
 	var found, notFound, inARow int
 	var open []int64
@@ -793,9 +793,7 @@ func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot) error {
 		}
 
 		for _, m := range movies {
-			plotCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			plot, err := find(plotCtx, m.WikidataID)
-			cancel()
+			plot, err := findPatiently(ctx, find, m.WikidataID, longestWait)
 			if err != nil {
 				if inARow++; inARow == 10 {
 					return fmt.Errorf("plots: ten searches failed one after another, the last one with: %w", err)
@@ -822,6 +820,27 @@ func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot) error {
 	}
 	log.Info().Int("found", found).Int("not_found", notFound).Int("open", len(open)).Msg("plots: every film was looked for")
 	return nil
+}
+
+// findPatiently asks for a plot in a job that has time. When Wikidata or Wikipedia got too many
+// questions, it waits as long as they say, but never longer than longestWait, and asks for the same
+// film again. It gives up when they refuse five times.
+func findPatiently(ctx context.Context, find findPlot, wikidataID string, longestWait time.Duration) (string, error) {
+	for try := 1; ; try++ {
+		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		plot, err := find(askCtx, wikidataID)
+		cancel()
+		var busy *wikidata.BusyError
+		if try == 5 || !errors.As(err, &busy) {
+			return plot, err
+		}
+		log.Info().Err(err).Msg("plots: waiting")
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(min(busy.After, longestWait)):
+		}
+	}
 }
 
 // runAssessment is an independent quality assessor for fully-enriched titles.
