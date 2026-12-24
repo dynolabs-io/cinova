@@ -19,7 +19,7 @@ A change is done when **all five gates** pass. "PR merged + tests green" is **no
 ### 2. CI gate
 
 - Required workflows are green on the PR's HEAD SHA:
-  - `backend.yml` (if backend touched) — `build-api`, `build-ingestion`, `deploy` all succeeded.
+  - `backend.yml` (if backend touched) — `build-api` and `build-ingestion` succeeded.
   - `mobile.yml` (if mobile touched) — `tsc` step succeeded.
   - `eas-build.yml` — runs async to TestFlight / Play Console; not strictly required for merge but tracked separately.
 - **No admin-merge through red CI.** "Pre-existing failure" is not a bypass — fix the check first.
@@ -30,10 +30,8 @@ A change is done when **all five gates** pass. "PR merged + tests green" is **no
 After merge:
 
 - GHCR tag `ghcr.io/dynolabs-io/cinova/api:<short-sha>` exists.
-- `openova-private/clusters/contabo-mkt/apps/cinova/services/api.yaml` is bumped to that SHA on `main`.
-- Flux reconcile log shows the deployment rolled out cleanly: `kubectl -n cinova rollout status deploy/api` returns `successfully rolled out`.
-- `curl https://api.cinova.openova.io/healthz` returns 200.
-- `curl https://api.cinova.openova.io/readyz` returns 200 (DB + cache check).
+- The test environment runs that image: its values name the tag and the digest, the release is Ready, and the function test of the chart passed.
+- `/healthz` and `/readyz` of that installation answer 200 (the second one looks at the database and the cache).
 
 ### 4. Operator-walk gate (the canonical proof)
 

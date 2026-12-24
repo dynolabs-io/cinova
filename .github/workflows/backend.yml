@@ -1,4 +1,4 @@
-name: Build & Deploy Backend
+name: Build Backend
 
 on:
   push:
@@ -21,8 +21,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    outputs:
-      sha_short: ${{ steps.vars.outputs.sha_short }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -65,8 +63,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    outputs:
-      sha_short: ${{ steps.vars.outputs.sha_short }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -102,48 +98,3 @@ jobs:
           tags: |
             ${{ env.INGESTION_IMAGE }}:${{ steps.vars.outputs.sha_short }}
             ${{ env.INGESTION_IMAGE }}:latest
-
-  deploy:
-    needs: [build-api, build-ingestion]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout openova-private (manifests repo)
-        uses: actions/checkout@v4
-        with:
-          repository: openova-io/openova-private
-          token: ${{ secrets.OPENOVA_PRIVATE_PAT }}
-          path: openova-private
-
-      - name: Update API and ingestion manifests with new SHA
-        env:
-          SHA_SHORT: ${{ needs.build-api.outputs.sha_short }}
-        run: |
-          API_MANIFEST="openova-private/clusters/contabo-mkt/apps/cinova/services/api.yaml"
-          sed -i "s|image: ${API_IMAGE}:.*|image: ${API_IMAGE}:${SHA_SHORT}|" "$API_MANIFEST"
-          echo "Updated API manifest to SHA ${SHA_SHORT}:"
-          grep "image:" "$API_MANIFEST"
-
-          for INGESTION_MANIFEST in \
-            "openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/ingestion.yaml" \
-            "openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/ingestion-full.yaml" \
-            "openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/ingestion-enrich.yaml" \
-            "openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/vertical-trailers-job.yaml" \
-            "openova-private/clusters/contabo-mkt/apps/cinova/services/ingestion-worker.yaml"; do
-            sed -i "s|image: ${INGESTION_IMAGE}:.*|image: ${INGESTION_IMAGE}:${SHA_SHORT}|" "$INGESTION_MANIFEST"
-            echo "Updated $(basename $INGESTION_MANIFEST) to SHA ${SHA_SHORT}:"
-            grep "image:" "$INGESTION_MANIFEST"
-          done
-
-      - name: Commit and push manifest updates
-        env:
-          SHA_SHORT: ${{ needs.build-api.outputs.sha_short }}
-        run: |
-          cd openova-private
-          git config user.name "cinova-bot"
-          git config user.email "bot@dynolabs.io"
-          git add clusters/contabo-mkt/apps/cinova/
-          git diff --staged --quiet && echo "No changes to commit" && exit 0
-          git commit -m "deploy: update cinova images to ${SHA_SHORT}"
-          git push

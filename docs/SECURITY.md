@@ -41,12 +41,10 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 
 | Secret | Where it lives | Rotation |
 |---|---|---|
-| `TMDB_API_KEY` | `openova-private` Sealed Secret → K8s Secret `cinova-tmdb` | TMDB dashboard; rotate every 12 months or on suspected compromise. |
-| `JWT_SECRET` | `openova-private` Sealed Secret → K8s Secret `cinova-jwt` | Rotate on incident; rotation invalidates all in-flight access tokens (acceptable — clients hold refresh tokens). |
-| Postgres credentials | `openova-private` Sealed Secret → K8s Secret `cinova-postgres` | Rotate every 6 months. |
-| Valkey password | `openova-private` Sealed Secret → K8s Secret `cinova-valkey` | Rotate every 6 months. |
-| `AXON_API_KEY` | `openova-private` Sealed Secret → K8s Secret `cinova-axon` | Tied to Axon gateway's token lifecycle; rotate on rotation of Axon. |
-| `OPENOVA_PRIVATE_PAT` | GitHub repo secret on `dynolabs-io/cinova` | Rotate every 90 days; tied to the cinova-bot machine user. |
+| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the installation, stored there by its operator (`tmdb-api-key`, `youtube-api-key`) | At the provider, on suspected compromise and every 12 months. |
+| `JWT_SECRET`, password of Valkey | Made by the installation in its secret store, never seen by a person | On incident; a new `JWT_SECRET` ends every access token (acceptable — clients hold refresh tokens). |
+| Access to PostgreSQL | Given by the platform with the binding of the database | By the platform. |
+| `AXON_API_KEY` | Key of the model gateway for Cinova, in the secret store of the platform | By the platform. |
 | `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
 | `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
 | App Store Connect API key, Apple Distribution certificate | GitHub repo secrets, used by `ios.yml` | The certificate is shared by the whole Apple team: replace it before it expires, never revoke it. |
@@ -68,9 +66,9 @@ Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not c
 ## Cryptography
 
 - Passwords: bcrypt, cost factor 12.
-- JWT: HS256, `JWT_SECRET` from sealed secret.
+- JWT: HS256, `JWT_SECRET` from the secret store.
 - TLS termination at the cluster ingress (cert-manager + Let's Encrypt) — backend never sees plaintext on the wire from clients.
-- All secret storage at rest is via Kubernetes Sealed Secrets in `openova-private`.
+- Secrets lie in the secret store of the installation and reach the programs as mounted files.
 
 ## Reporting a vulnerability
 

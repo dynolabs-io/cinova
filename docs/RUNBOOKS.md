@@ -81,7 +81,7 @@ These GitHub Actions workflows live in `.github/workflows/`:
 | Workflow | Trigger | What it does |
 |---|---|---|
 | `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
-| `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR, bumps SHA in `openova-private` manifests |
+| `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR |
 | `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
 | `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on an Intel Mac of GitHub that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
 | `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
@@ -89,30 +89,23 @@ These GitHub Actions workflows live in `.github/workflows/`:
 
 Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`), `eas-build.yml` (EAS no longer in the build path — `ios.yml` builds natively on macOS runners; EAS retained only as a manual local fallback via `eas build` for developer-machine builds).
 
-### Backend deploy flow
+### Backend: from a push to an installation
 
 ```
 Push to backend/**
   → build-api       (go build + docker build/push to GHCR)
   → build-ingestion (same for ingestion image)
-  → deploy          (checkout openova-private, sed SHA into:
-                       clusters/contabo-mkt/apps/cinova/services/api.yaml
-                       clusters/contabo-mkt/apps/cinova/services/ingestion-worker.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/ingestion.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/ingestion-full.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/ingestion-enrich.yaml
-                       clusters/contabo-mkt/apps/cinova/cronjobs/vertical-trailers-job.yaml
-                     commit + push → Flux reconciles in ~1 min)
 ```
 
 Images published: `ghcr.io/dynolabs-io/cinova/api:<sha>` and `ghcr.io/dynolabs-io/cinova/ingestion:<sha>`.
+
+Nothing is installed by itself. An installation of the chart `bp-cinova` names the tag and the digest of both images in its values (`api.image`, `ingestion.image`), and the platform rolls them out ([ADR 0005](adr/0005-installed-by-the-platform.md)). The log of each build prints the digest (`pushing manifest for …@sha256:…`).
 
 Required repo secrets:
 
 | Secret | Used by | Source |
 |---|---|---|
 | `GITHUB_TOKEN` | `backend.yml` | Auto-provided |
-| `OPENOVA_PRIVATE_PAT` | `backend.yml` | PAT with write access to `openova-io/openova-private` |
 | `APPLE_TEAM_ID` | `ios.yml` | Dynolabs Apple Developer Team ID (`77GHJHUGD4`) |
 | `APP_STORE_CONNECT_ISSUER_ID` | `ios.yml`, `asc-assign-build.yml` | ASC API issuer UUID |
 | `APP_STORE_CONNECT_KEY_ID` | `ios.yml`, `asc-assign-build.yml` | ASC API key ID |
@@ -188,26 +181,9 @@ Single workflow `ios.yml` triggers on every push to `main` touching `mobile/**` 
 
 Android EAS builds remain manual (`eas build --platform android`); the existing `mobile/eas.json` is retained for that purpose only.
 
-## Manual rollback (when GitHub Actions can't deploy)
+## Go back to an older version
 
-If you must roll back to a specific SHA without going through CI:
-
-```bash
-# 1. Find a known-good short SHA from the GHCR registry or commit log
-KNOWN_GOOD=abc1234
-
-# 2. Edit the manifest pin in openova-private
-cd ~/repos/openova-private
-sed -i "s|image: ghcr.io/dynolabs-io/cinova/api:.*|image: ghcr.io/dynolabs-io/cinova/api:${KNOWN_GOOD}|" \
-  clusters/contabo-mkt/apps/cinova/services/api.yaml
-
-# 3. Commit + push — Flux reconciles in ~1 min
-git add clusters/contabo-mkt/apps/cinova/services/api.yaml
-git commit -m "rollback: cinova api to ${KNOWN_GOOD}"
-git push
-```
-
-Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also affects ingestion.
+Put the tag and the digest of the older images back into the values of the installation, for both images, and let the platform roll them out. The database stays as it is: its changes only add, so the older program works with it.
 
 ## Ingestion operations
 
@@ -220,7 +196,7 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 | Plots | `--mode=plot-recovery` | By hand, for films that were loaded while Wikipedia did not answer. Asks Wikipedia for each film without a plot, the most popular first. A film for which Wikipedia has none gets a mark that nobody sees, and this mode does not ask for it again; a full load asks for every film. A film for which nobody answered is only in the log, and the next run asks for it again. When Wikidata refuses because of too many questions, it waits as long as told, one minute at most. Fails after ten failed searches in a row, or when no film got an answer |
 | Notifications | `--mode=notify` | Daily, scheduled by the Temporal worker (`--mode=worker`). Without that worker it needs its own CronJob. Sends real push notifications. Takes 15 minutes longer than the sending itself, to read delivery receipts |
 
-The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
+The chart `bp-cinova` holds a CronJob for each mode that runs by itself ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 
 A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer.
 

@@ -24,9 +24,9 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The product surf
 | AI gateway | Axon, behind the model gateway of the platform. The models are settings (`AXON_*_MODEL`) |
 | Data sources | TMDB API v3 + Wikidata SPARQL + YouTube (vertical trailers) |
 | Mobile | React Native 0.81 + Expo SDK 54 (expo-router) |
-| Infrastructure | K3s + Flux GitOps |
+| Infrastructure | The OpenOva platform: Kubernetes, Flux, PostgreSQL, secrets, model gateway |
 | Container registry | GHCR (`ghcr.io/dynolabs-io/cinova`) |
-| Deploy target | `contabo-mkt` K3s cluster (legacy Sovereign instance) |
+| Deploy target | An Organization on a Sovereign, with the chart `bp-cinova` ([ADR 0005](adr/0005-installed-by-the-platform.md)) |
 | iOS distribution | TestFlight via App Store Connect (no Expo Go) — built on GitHub-hosted `macos-latest` runners |
 | Mobile bundle ID | `io.dynolabs.cinova` (iOS + Android) |
 
@@ -79,10 +79,10 @@ cinova/
 │   └── package.json
 ├── catalog/                        # Static catalog assets (vertical-trailers.html)
 ├── data-samples/                   # Reference JSON samples
-└── deploy/                         # (reserved) — production manifests live in openova-private
+└── deploy/                         # empty: the chart belongs to the platform (ADR 0005)
 ```
 
-> Production Kubernetes manifests live in [`openova-io/openova-private`](https://github.com/openova-io/openova-private) at `clusters/contabo-mkt/apps/cinova/`. This repo's `deploy/` directory is reserved for blueprint-style packaging once cinova migrates to a Sovereign Blueprint.
+> This repository builds the two images. The chart that installs them is `bp-cinova`, a Blueprint of the platform ([ADR 0005](adr/0005-installed-by-the-platform.md)).
 
 ## Runtime topology
 
@@ -130,7 +130,7 @@ GitOps:
 ```
 ┌──────────────────────────────────────────────────────────┐
 │  GitHub Actions (dynolabs-io/cinova)                     │
-│  backend/**  → build → push GHCR → bump SHA in Flux      │
+│  backend/**  → tests → build → push GHCR                 │
 │  mobile/**   → ci.yml: tsc + lint (ubuntu-latest)        │
 │  mobile/** + .maestro/** → ios.yml: macos-latest         │
 │                  │ prebuild → patch Podfile              │
@@ -138,8 +138,8 @@ GitOps:
 │                  │ → archive → IPA → altool TestFlight   │
 │                  │ → ASC: assign build to "Founders"     │
 │                     ▼                                    │
-│  Flux CD → K3s (namespace: cinova) on contabo-mkt        │
-│    postgres, valkey, api, ingestion CronJobs             │
+│  OpenOva: chart bp-cinova with tag + digest of an image  │
+│    api, ingestion CronJobs, valkey; PostgreSQL is bound  │
 └──────────────────────────────────────────────────────────┘
 ```
 
