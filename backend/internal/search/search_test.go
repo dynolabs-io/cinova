@@ -1,8 +1,10 @@
 package search
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
@@ -65,6 +70,9 @@ func (f *fakeTitles) SearchTitles(ctx context.Context, filter graph.SearchFilter
 	if slices.Contains(filter.Topics, "nothing") {
 		return nil, nil
 	}
+	if slices.Contains(filter.Topics, "broken") {
+		return nil, errors.New("no connection")
+	}
 	return []models.SearchResult{{TMDBID: 949, Title: "Heat"}}, nil
 }
 
@@ -84,7 +92,8 @@ const late = "late"
 
 var kept int // how many results the last search put into the cache
 
-// ask sends one search while the model gives the answers in turn. An empty answer is a failure of the model.
+// ask sends one search while the model gives the answers in turn. An empty answer is a failure of
+// the model, and its message repeats the request.
 func ask(t *testing.T, q string, answers ...string) (status int, filters []graph.SearchFilter, requests []chatRequest, body string) {
 	t.Helper()
 	axon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +112,7 @@ func ask(t *testing.T, q string, answers ...string) (status int, filters []graph
 		}
 		if answer == "" {
 			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": req.Messages[1].Content, "type": "upstream_error"}})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": answer}}}})
@@ -125,6 +135,28 @@ func TestSearchUsesTheFilterOfTheModel(t *testing.T) {
 	}
 	if len(requests) != 1 || requests[0].ResponseFormat.Type != "json_schema" || kept != 1 {
 		t.Fatalf("kept %d, requests: %+v", kept, requests)
+	}
+}
+
+func TestTheLogHoldsNoTexts(t *testing.T) {
+	var written bytes.Buffer
+	before := log.Logger
+	log.Logger = zerolog.New(&written)
+	t.Cleanup(func() { log.Logger = before })
+	for name, tc := range map[string]struct {
+		answers []string
+		logged  string
+	}{
+		"understood":           {[]string{`{"title":"Zebulon","people":["Zebulon"],"topics":["Zebulon"],"providers":["Zebulon"]}`}, `"topics":1`},
+		"no filter":            {[]string{"Zebulon who?", "Zebulon who?"}, "parse filter of 12 bytes"},
+		"model is down":        {nil, "upstream_error"},
+		"the database is away": {[]string{`{"topics":["broken","Zebulon"]}`}, "search query failed"},
+	} {
+		written.Reset()
+		ask(t, "films for Zebulon", tc.answers...)
+		if got := written.String(); strings.Contains(got, "Zebulon") || !strings.Contains(got, tc.logged) || !strings.Contains(got, `"query_len":17`) {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }
 

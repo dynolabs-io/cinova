@@ -78,7 +78,7 @@ func parseFilter(content string) (f graph.SearchFilter, explanation string, err 
 		Explanation string   `json:"explanation"`
 	}
 	if err := json.Unmarshal([]byte(content), &a); err != nil {
-		return f, "", fmt.Errorf("parse filter: %w (raw: %.200s)", err, content)
+		return f, "", fmt.Errorf("parse filter of %d bytes: %w", len(content), err)
 	}
 
 	if a.MediaType == "movie" || a.MediaType == "tv" {

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
@@ -30,11 +34,14 @@ func TestDisplayReply(t *testing.T) {
 	}
 }
 
-// model is the chat with a model that gives these answers in turn, and then none.
+// model is the chat with a model that gives these answers in turn, and then an error with a
+// message that repeats the request.
 func model(t *testing.T, answers ...string) *Service {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if len(answers) == 0 {
+			request, _ := io.ReadAll(r.Body)
 			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": string(request), "type": "upstream_error"}})
 			return
 		}
 		_, _ = io.WriteString(w, answers[0])
@@ -125,6 +132,44 @@ func TestNoFilmIsFound(t *testing.T) {
 	}
 }
 
+func TestTheLogHoldsNoTexts(t *testing.T) {
+	var written bytes.Buffer
+	before := log.Logger
+	log.Logger = zerolog.New(&written)
+	t.Cleanup(func() { log.Logger = before })
+	films := []models.MovieSummary{{TMDBID: 1, Title: "Heat"}, {TMDBID: 2, Title: "Ronin"}, {TMDBID: 3, Title: "Casino"}}
+	understood, failed := says(`{"needs_clarification":false}`), `data: {"error":{"message":"Zebulon","type":"overloaded_error","code":529}}`+"\n\n"
+	for name, tc := range map[string]struct {
+		streams bool
+		answers []string
+		logged  []string
+	}{
+		"no JSON":                   {false, []string{says("Zebulon who?"), says("Zebulon who?")}, []string{"parse intent of 12 bytes", "parse recommendations of 12 bytes"}},
+		"the model is down":         {false, nil, []string{"intent extraction failed", "recommendation generation failed", "upstream_error"}},
+		"stream, no JSON":           {true, []string{says("Zebulon who?"), streamed("Watch these.|||[Zebulon]") + ended("stop")}, []string{"parse intent of 12 bytes", `"bytes":9`}},
+		"stream, the model fails":   {true, []string{understood, streamed("Watch") + failed}, []string{"overloaded_error", "529"}},
+		"stream, the model is down": {true, nil, []string{"intent extraction failed", "sending fallback", "upstream_error"}},
+	} {
+		written.Reset()
+		s := model(t, tc.answers...)
+		s.repo = &fakeTitles{films: films}
+		if tc.streams {
+			stream(t, s, "films for Zebulon")
+		} else if _, err := s.Chat(context.Background(), "", "phone", "conv", "US", nil, "films for Zebulon"); err != nil {
+			t.Error(err)
+		}
+		got := written.String()
+		for _, part := range tc.logged {
+			if !strings.Contains(got, part) {
+				t.Errorf("%s: %q is not in the log: %s", name, part, got)
+			}
+		}
+		if strings.Contains(got, "Zebulon") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
 func TestAQuestionBackWithoutFilms(t *testing.T) {
 	s := model(t, says(`{"needs_clarification":true,"clarifying_question":"Something funny?"}`))
 	s.repo = &fakeTitles{err: errors.New("the database is away")}
@@ -140,8 +185,8 @@ func TestOnlyAWholeStreamIsAnAnswer(t *testing.T) {
 		"whole":           {text("Two thieves.||") + text("|"+recs) + end("stop"), "Two thieves.", recs, ""},
 		"too long":        {text("Two thieves.|||") + text(recs[:20]) + end("length"), "Two thieves.", "", ""},
 		"breaks off":      {text("Two thieves and"), "Two thieves a", "", "no end"},
-		"error in stream": {text("Two thieves.") + `data: {"error":{"message":"overloaded"}}` + "\n\n", "Two thieve", "", "overloaded"},
-		"error in films":  {text("Two thieves.|||[") + `data: {"error":{"message":"overloaded"}}` + "\n\n", "Two thieves.", "", ""},
+		"error in stream": {text("Two thieves.") + `data: {"error":{"message":"busy","type":"overloaded_error"}}` + "\n\n", "Two thieve", "", "overloaded"},
+		"error in films":  {text("Two thieves.|||[") + `data: {"error":{"message":"busy","type":"overloaded_error"}}` + "\n\n", "Two thieves.", "", ""},
 		"refused":         {end("content_filter"), "", "", "content_filter"},
 		"empty":           {end("stop"), "", "", "stop"},
 	} {

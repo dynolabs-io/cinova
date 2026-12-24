@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -73,9 +72,7 @@ type axonStreamChunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error"`
+	Error *axon.Failure `json:"error"`
 }
 
 // ── Intent extraction ────────────────────────────────────────────────────────
@@ -365,7 +362,7 @@ func (s *Service) extractIntent(ctx context.Context, history []models.ChatMessag
 
 	var result intentResult
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		return nil, messages, fmt.Errorf("parse intent: %w (raw: %.200s)", err, raw)
+		return nil, messages, fmt.Errorf("parse intent of %d bytes: %w", len(raw), err)
 	}
 	return &result, messages, nil
 }
@@ -464,7 +461,7 @@ func (s *Service) writeRecommendations(
 
 	var out recOutput
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil, fmt.Errorf("parse recommendations: %w (raw: %.200s)", err, raw)
+		return nil, fmt.Errorf("parse recommendations of %d bytes: %w", len(raw), err)
 	}
 	return &out, nil
 }
@@ -503,8 +500,7 @@ func (s *Service) callAxon(ctx context.Context, messages []axonMessage, maxToken
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("axon returned %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return "", axon.StatusError(resp)
 	}
 
 	var axonResp axonResponse
@@ -702,7 +698,7 @@ func (s *Service) StreamChat(
 	// Parse recommendations JSON
 	var recs []recEntry
 	if err := json.Unmarshal([]byte(recJSONStr), &recs); err != nil {
-		log.Warn().Err(err).Str("raw", recJSONStr[:min(200, len(recJSONStr))]).Msg("chat stream: parse recs failed, sending candidates as-is")
+		log.Warn().Err(err).Int("bytes", len(recJSONStr)).Msg("chat stream: parse recs failed, sending candidates as-is")
 	}
 
 	// Map recs to enriched candidates
@@ -871,8 +867,7 @@ func (s *Service) streamAxonToSSE(
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", "", fmt.Errorf("axon stream returned %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return "", "", axon.StatusError(resp)
 	}
 
 	const separator = "|||"
@@ -899,7 +894,7 @@ func (s *Service) streamAxonToSSE(
 			continue
 		}
 		if chunk.Error != nil {
-			failure = chunk.Error.Message
+			failure = chunk.Error.String()
 			break
 		}
 		if len(chunk.Choices) == 0 {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +25,17 @@ func run(t *testing.T, status int, answer string) (*PipelineOutput, error) {
 func component(text string) string {
 	b, _ := json.Marshal(text)
 	return `{"outputs":[{"outputs":[{"results":{"message":{"text":` + string(b) + `}}}]}]}`
+}
+
+func TestAnErrorDoesNotRepeatTheAnswer(t *testing.T) {
+	for want, got := range map[string]func() (*PipelineOutput, error){
+		"status 500":      func() (*PipelineOutput, error) { return run(t, http.StatusInternalServerError, `{"detail":"Zebulon"}`) },
+		"output of 7 byt": func() (*PipelineOutput, error) { return run(t, http.StatusOK, component("Zebulon")) },
+	} {
+		if _, err := got(); err == nil || strings.Contains(err.Error(), "Zebulon") || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+	}
 }
 
 func TestAnAnswerWithoutFilmsHasAList(t *testing.T) {
