@@ -160,7 +160,7 @@ func (h *InteractionHandler) Unsave(w http.ResponseWriter, r *http.Request) {
 
 	// Invalidate recommendation cache: Home has rows from what is saved.
 	if err := h.redis.InvalidateRecommendations(r.Context(), ownerID); err != nil {
-		log.Warn().Err(err).Str("owner", ownerID).Msg("invalidate rec cache after unsave")
+		log.Warn().Err(err).Ctx(r.Context()).Msg("invalidate rec cache after unsave")
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{

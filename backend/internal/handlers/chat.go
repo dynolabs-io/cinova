@@ -84,7 +84,7 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.svc.Chat(r.Context(), userID, sessionID, convID, country, history, req.Message)
 	if err != nil {
-		log.Error().Err(err).Msg("chat: service error")
+		log.Error().Err(err).Ctx(r.Context()).Msg("chat: service error")
 		writeError(w, "internal_error", "chat service unavailable", http.StatusInternalServerError)
 		return
 	}
@@ -118,14 +118,14 @@ func (h *ChatHandler) chatViaWorkflow(
 	ctx := r.Context()
 	run, err := h.temporalClient.ExecuteWorkflow(ctx, wfOptions, workflow.ChatWorkflow, wfInput)
 	if err != nil {
-		log.Error().Err(err).Msg("chat workflow: failed to start")
+		log.Error().Err(err).Ctx(r.Context()).Msg("chat workflow: failed to start")
 		writeError(w, "internal_error", "workflow unavailable", http.StatusInternalServerError)
 		return
 	}
 
 	var output workflow.ChatOutput
 	if err := run.Get(ctx, &output); err != nil {
-		log.Error().Err(err).Str("workflow_id", run.GetID()).Msg("chat workflow: execution failed")
+		log.Error().Err(err).Ctx(r.Context()).Str("workflow_id", run.GetID()).Msg("chat workflow: execution failed")
 		writeError(w, "internal_error", "workflow execution failed", http.StatusInternalServerError)
 		return
 	}
@@ -201,7 +201,7 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.svc.StreamChat(r.Context(), userID, sessionID, convID, country, history, req.Message, w, flusher); err != nil {
-		log.Error().Err(err).Msg("chat stream: service error")
+		log.Error().Err(err).Ctx(r.Context()).Msg("chat stream: service error")
 	}
 }
 
@@ -234,7 +234,7 @@ func (h *ChatHandler) streamViaWorkflow(
 
 	run, err := h.temporalClient.ExecuteWorkflow(ctx, wfOptions, workflow.ChatWorkflow, wfInput)
 	if err != nil {
-		log.Error().Err(err).Msg("chat stream workflow: failed to start")
+		log.Error().Err(err).Ctx(ctx).Msg("chat stream workflow: failed to start")
 		sendSSE(map[string]string{"type": "error", "text": "workflow unavailable"})
 		sendSSE(map[string]string{"type": "done"})
 		return
@@ -265,7 +265,7 @@ func (h *ChatHandler) streamViaWorkflow(
 		select {
 		case r := <-resultCh:
 			if r.err != nil {
-				log.Error().Err(r.err).Str("workflow_id", run.GetID()).Msg("chat stream workflow: failed")
+				log.Error().Err(r.err).Ctx(ctx).Str("workflow_id", run.GetID()).Msg("chat stream workflow: failed")
 				sendSSE(map[string]string{"type": "error", "text": "workflow execution failed"})
 				sendSSE(map[string]string{"type": "done"})
 				return
@@ -317,7 +317,7 @@ func (h *ChatHandler) chatViaLangflow(
 	ctx := r.Context()
 	out, err := h.langflowClient.Run(ctx, input)
 	if err != nil {
-		log.Error().Err(err).Msg("chat langflow: pipeline failed")
+		log.Error().Err(err).Ctx(r.Context()).Msg("chat langflow: pipeline failed")
 		writeError(w, "internal_error", "chat pipeline unavailable", http.StatusInternalServerError)
 		return
 	}
@@ -380,7 +380,7 @@ func (h *ChatHandler) streamViaLangflow(
 		select {
 		case r := <-resultCh:
 			if r.err != nil {
-				log.Error().Err(r.err).Msg("chat stream langflow: pipeline failed")
+				log.Error().Err(r.err).Ctx(ctx).Msg("chat stream langflow: pipeline failed")
 				sendSSE(map[string]string{"type": "error", "text": "pipeline execution failed"})
 				sendSSE(map[string]string{"type": "done"})
 				return

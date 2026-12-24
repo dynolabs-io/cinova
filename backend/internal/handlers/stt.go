@@ -62,7 +62,7 @@ func (h *STTHandler) Transcribe(w http.ResponseWriter, r *http.Request) {
 	// Forward to Groq Whisper
 	transcript, err := h.callGroqWhisper(audioBytes, header.Filename)
 	if err != nil {
-		log.Error().Err(err).Msg("stt: groq whisper failed")
+		log.Error().Err(err).Ctx(r.Context()).Msg("stt: groq whisper failed")
 		http.Error(w, `{"error":"transcription failed"}`, http.StatusInternalServerError)
 		return
 	}

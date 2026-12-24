@@ -118,7 +118,7 @@ func (h *VideoInfoHandler) GetVideoInfo(w http.ResponseWriter, r *http.Request) 
 		if errors.As(err, &urlErr) {
 			err = urlErr.Err
 		}
-		log.Error().Err(err).Str("youtube_key", key).Msg("YouTube API request failed")
+		log.Error().Err(err).Ctx(r.Context()).Str("youtube_key", key).Msg("YouTube API request failed")
 		writeError(w, "upstream_error", "failed to reach YouTube API", http.StatusBadGateway)
 		return
 	}
@@ -133,7 +133,7 @@ func (h *VideoInfoHandler) GetVideoInfo(w http.ResponseWriter, r *http.Request) 
 		} `json:"items"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&ytResp); err != nil {
-		log.Error().Err(err).Str("youtube_key", key).Msg("failed to decode YouTube API response")
+		log.Error().Err(err).Ctx(r.Context()).Str("youtube_key", key).Msg("failed to decode YouTube API response")
 		writeError(w, "upstream_error", "invalid response from YouTube API", http.StatusBadGateway)
 		return
 	}

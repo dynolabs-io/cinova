@@ -76,14 +76,14 @@ func (h *Handler) AnonymousHandler(w http.ResponseWriter, r *http.Request) {
 
 	sessionUUID, err := anonymousSessionFor(r.Context(), h.pg, req.DeviceID)
 	if err != nil {
-		log.Error().Err(err).Msg("anonymous session")
+		log.Error().Err(err).Ctx(r.Context()).Msg("anonymous session")
 		writeError(w, "internal_error", "failed to create session", http.StatusInternalServerError)
 		return
 	}
 
 	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), sessionUUID, sessionUUID, true, "")
 	if err != nil {
-		log.Error().Err(err).Msg("issue anonymous token pair")
+		log.Error().Err(err).Ctx(r.Context()).Msg("issue anonymous token pair")
 		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
 		return
 	}
@@ -125,7 +125,7 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
-		log.Error().Err(err).Msg("bcrypt hash")
+		log.Error().Err(err).Ctx(r.Context()).Msg("bcrypt hash")
 		writeError(w, "internal_error", "failed to hash password", http.StatusInternalServerError)
 		return
 	}
@@ -133,7 +133,7 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 	userID := uuid.New().String()
 	user, err := h.pg.CreateUser(r.Context(), userID, req.Email, string(hash), req.DisplayName)
 	if err != nil {
-		log.Error().Err(err).Msg("create user")
+		log.Error().Err(err).Ctx(r.Context()).Msg("create user")
 		writeError(w, "internal_error", "failed to create user", http.StatusInternalServerError)
 		return
 	}
@@ -142,7 +142,7 @@ func (h *Handler) SignupHandler(w http.ResponseWriter, r *http.Request) {
 
 	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), user.ID, "", false, "")
 	if err != nil {
-		log.Error().Err(err).Msg("issue token pair on signup")
+		log.Error().Err(err).Ctx(r.Context()).Msg("issue token pair on signup")
 		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
 		return
 	}
@@ -185,7 +185,7 @@ func (h *Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 	accessToken, refreshToken, err := h.issueTokenPair(r.Context(), user.ID, "", false, "")
 	if err != nil {
-		log.Error().Err(err).Msg("issue token pair on login")
+		log.Error().Err(err).Ctx(r.Context()).Msg("issue token pair on login")
 		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
 		return
 	}
@@ -256,7 +256,7 @@ func (h *Handler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 	row, err := h.pg.GetRefreshToken(r.Context(), tokenHash)
 	if err != nil {
 		// Not a 401: that would make the app sign the user out
-		log.Error().Err(err).Msg("look up refresh token")
+		log.Error().Err(err).Ctx(r.Context()).Msg("look up refresh token")
 		writeError(w, "internal_error", "failed to look up token", http.StatusInternalServerError)
 		return
 	}
@@ -267,7 +267,7 @@ func (h *Handler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 
 	// The client has this token, so it no longer needs the one before it
 	if err := h.pg.RevokeReplacedToken(r.Context(), row); err != nil {
-		log.Error().Err(err).Msg("revoke replaced refresh token")
+		log.Error().Err(err).Ctx(r.Context()).Msg("revoke replaced refresh token")
 		writeError(w, "internal_error", "failed to rotate token", http.StatusInternalServerError)
 		return
 	}
@@ -279,7 +279,7 @@ func (h *Handler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 
 	accessToken, newRefreshToken, err := h.issueTokenPair(r.Context(), row.UserID, row.SessionID, row.Anonymous, row.ID)
 	if err != nil {
-		log.Error().Err(err).Msg("issue token pair on refresh")
+		log.Error().Err(err).Ctx(r.Context()).Msg("issue token pair on refresh")
 		writeError(w, "internal_error", "failed to issue tokens", http.StatusInternalServerError)
 		return
 	}
@@ -303,7 +303,7 @@ func (h *Handler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.pg.EndSignIn(r.Context(), hashToken(req.RefreshToken)); err != nil {
-		log.Error().Err(err).Msg("end sign-in")
+		log.Error().Err(err).Ctx(r.Context()).Msg("end sign-in")
 		writeError(w, "internal_error", "failed to sign out", http.StatusInternalServerError)
 		return
 	}
@@ -322,7 +322,7 @@ func (h *Handler) DeleteAccountHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := h.deleteAccount(ctx, UserIDFromCtx(ctx)); err != nil {
-		log.Error().Err(err).Msg("delete account")
+		log.Error().Err(err).Ctx(r.Context()).Msg("delete account")
 		writeError(w, "internal_error", "failed to delete the account", http.StatusInternalServerError)
 		return
 	}
@@ -334,7 +334,7 @@ func (h *Handler) deleteAccount(ctx context.Context, userID string) error {
 		return err
 	}
 	if err := h.redis.InvalidateRecommendations(ctx, userID); err != nil {
-		log.Warn().Err(err).Msg("cached recommendations of a deleted account stay until they expire")
+		log.Warn().Err(err).Ctx(ctx).Msg("cached recommendations of a deleted account stay until they expire")
 	}
 	return nil
 }
@@ -374,7 +374,7 @@ func (h *Handler) ExtractSession(next http.Handler) http.Handler {
 			found, err := h.pg.UserExists(lookup, claims.UserID)
 			cancel()
 			if err != nil {
-				log.Error().Err(err).Msg("look up the account of a token")
+				log.Error().Err(err).Ctx(r.Context()).Msg("look up the account of a token")
 			} else if !found {
 				writeError(w, "unauthorized", "the account does not exist", http.StatusUnauthorized)
 				return

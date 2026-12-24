@@ -45,7 +45,7 @@ func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 
 	movie, err := h.repo.GetMovie(r.Context(), id)
 	if err != nil {
-		log.Error().Err(err).Int("id", id).Msg("GetMovie")
+		log.Error().Err(err).Ctx(r.Context()).Int("id", id).Msg("GetMovie")
 		if isNotFound(err) {
 			writeError(w, "not_found", fmt.Sprintf("movie %d not found", id), http.StatusNotFound)
 			return
@@ -79,7 +79,7 @@ func (h *MovieHandler) GetTV(w http.ResponseWriter, r *http.Request) {
 
 	show, err := h.repo.GetTVShow(r.Context(), id)
 	if err != nil {
-		log.Error().Err(err).Int("id", id).Msg("GetTV")
+		log.Error().Err(err).Ctx(r.Context()).Int("id", id).Msg("GetTV")
 		if isNotFound(err) {
 			writeError(w, "not_found", fmt.Sprintf("tv show %d not found", id), http.StatusNotFound)
 			return
@@ -137,7 +137,7 @@ func (h *MovieHandler) GetTrending(w http.ResponseWriter, r *http.Request) {
 	data, err := json.Marshal(response)
 	if err == nil {
 		if err := h.redis.Set(r.Context(), cacheKey, string(data), trendingCacheTTL); err != nil {
-			log.Warn().Err(err).Msg("failed to cache trending results")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("failed to cache trending results")
 		}
 	}
 
@@ -185,7 +185,7 @@ func (h *MovieHandler) GetPopular(w http.ResponseWriter, r *http.Request) {
 	data, err := json.Marshal(response)
 	if err == nil {
 		if err := h.redis.Set(r.Context(), cacheKey, string(data), popularCacheTTL); err != nil {
-			log.Warn().Err(err).Msg("failed to cache popular results")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("failed to cache popular results")
 		}
 	}
 
@@ -258,7 +258,7 @@ func (h *MovieHandler) GetReels(w http.ResponseWriter, r *http.Request) {
 	data, err := json.Marshal(response)
 	if err == nil {
 		if err := h.redis.Set(r.Context(), cacheKey, string(data), reelsCacheTTL); err != nil {
-			log.Warn().Err(err).Msg("failed to cache reels")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("failed to cache reels")
 		}
 	}
 
@@ -277,7 +277,7 @@ func (h *MovieHandler) GetAwardWinners(w http.ResponseWriter, r *http.Request) {
 			writeError(w, "not_found", "award not found", http.StatusNotFound)
 			return
 		}
-		log.Error().Err(err).Str("wikidata_id", id).Msg("GetAwardWinners")
+		log.Error().Err(err).Ctx(r.Context()).Str("wikidata_id", id).Msg("GetAwardWinners")
 		writeError(w, "internal_error", "failed to fetch award winners", http.StatusInternalServerError)
 		return
 	}
@@ -348,7 +348,7 @@ func (h *MovieHandler) GetDiscoverMosaic(w http.ResponseWriter, r *http.Request)
 	data, err := json.Marshal(response)
 	if err == nil {
 		if err := h.redis.Set(r.Context(), cacheKey, string(data), reelsCacheTTL); err != nil {
-			log.Warn().Err(err).Msg("failed to cache mosaic")
+			log.Warn().Err(err).Ctx(r.Context()).Msg("failed to cache mosaic")
 		}
 	}
 
