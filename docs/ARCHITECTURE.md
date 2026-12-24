@@ -58,7 +58,6 @@ cinova/
 │   │   ├── wikidata/               # Wikidata SPARQL client
 │   │   ├── workflow/               # Workflow orchestration
 │   │   └── youtube/                # YouTube vertical-trailer ingestion
-│   ├── migrations/                 # SQL migrations (NNN_*.sql)
 │   ├── Dockerfile                  # API server image
 │   ├── Dockerfile.ingestion        # Ingestion pipeline image
 │   └── go.mod
