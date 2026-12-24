@@ -239,6 +239,8 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
 | `POST` | `/api/v1/me/push-token` | Register a device for push notifications, or update its region and settings |
 | `DELETE` | `/api/v1/me/push-token` | Remove a device, sent before signing out |
+| `POST` | `/api/v1/me/chat/stream`, `/api/v1/me/chat` | One message to the AI, at most 500 characters, answered as a stream or at once. 429 after 30 messages of an account or an anonymous session in ten minutes |
+| `POST` | `/api/v1/me/stt` | Writes down a recording. 429 after 30 recordings of an account or an anonymous session in ten minutes, 503 without a provider |
 | `GET` | `/api/v1/me/chat/sessions` | The caller's past AI conversations |
 | `GET` | `/api/v1/me/chat/sessions/{conv_id}/messages` | Messages of one conversation |
 

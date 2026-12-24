@@ -416,6 +416,8 @@ export async function getChatSessionMessages(convId: string): Promise<ChatHistor
   return camelizeKeys(data.messages ?? []) as ChatHistoryMessage[];
 }
 
+export const TOO_MANY_MESSAGES = 'That was a lot at once. Wait a few minutes, then ask me again.';
+
 /**
  * SSE streaming chat — fires callbacks as events arrive.
  * Returns an abort function.
@@ -503,7 +505,7 @@ export function streamChatMessage(
       }
       processChunk(req.responseText);
       // An error status, or a stream cut off before its 'done' event
-      fail(new Error(`Chat ended early (HTTP ${req.status})`));
+      fail(new Error(req.status === 429 ? TOO_MANY_MESSAGES : `Chat ended early (HTTP ${req.status})`));
     };
     req.onerror = () => fail(new Error('Network error'));
     req.ontimeout = () => fail(new Error('Request timed out'));
@@ -518,25 +520,21 @@ export function streamChatMessage(
 /**
  * Transcribe an audio file recorded with expo-av.
  * Sends to the backend /api/v1/me/stt endpoint.
- * Returns the transcript string or null on failure.
+ * Returns the transcript, or null if nothing was said.
  */
 export async function transcribeAudio(fileUri: string): Promise<string | null> {
-  try {
-    const formData = new FormData();
-    // expo-av records to .m4a on iOS, .3gp/.webm on Android
-    const filename = fileUri.split('/').pop() ?? 'audio.m4a';
-    const ext = filename.split('.').pop()?.toLowerCase() ?? 'm4a';
-    const mimeMap: Record<string, string> = { m4a: 'audio/m4a', mp4: 'audio/mp4', '3gp': 'audio/3gpp', webm: 'audio/webm', wav: 'audio/wav' };
-    const mime = mimeMap[ext] ?? 'audio/m4a';
-    formData.append('audio', { uri: fileUri, name: filename, type: mime } as unknown as Blob);
-    const res = await api.post('/api/v1/me/stt', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 30000,
-    });
-    return (res.data as { transcript?: string }).transcript ?? null;
-  } catch {
-    return null;
-  }
+  const formData = new FormData();
+  // expo-av records to .m4a on iOS, .3gp/.webm on Android
+  const filename = fileUri.split('/').pop() ?? 'audio.m4a';
+  const ext = filename.split('.').pop()?.toLowerCase() ?? 'm4a';
+  const mimeMap: Record<string, string> = { m4a: 'audio/m4a', mp4: 'audio/mp4', '3gp': 'audio/3gpp', webm: 'audio/webm', wav: 'audio/wav' };
+  const mime = mimeMap[ext] ?? 'audio/m4a';
+  formData.append('audio', { uri: fileUri, name: filename, type: mime } as unknown as Blob);
+  const res = await api.post('/api/v1/me/stt', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 30000,
+  });
+  return (res.data as { transcript?: string }).transcript ?? null;
 }
 
 /** Aliases matching screen import names */

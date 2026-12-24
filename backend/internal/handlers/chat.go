@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -19,6 +20,9 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 	"github.com/dynolabs-io/cinova/backend/internal/workflow"
 )
+
+// maxMessage is what the app lets a person type. Each message goes to the model again with the next ones.
+const maxMessage = 500
 
 // ChatHandler handles POST /api/v1/me/chat and POST /api/v1/me/chat/stream.
 type ChatHandler struct {
@@ -44,8 +48,8 @@ func (h *ChatHandler) Chat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "invalid_request", "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	if req.Message == "" {
-		writeError(w, "invalid_request", "message is required", http.StatusBadRequest)
+	if n := utf8.RuneCountInString(req.Message); n == 0 || n > maxMessage {
+		writeError(w, "invalid_request", "message must have 1 to 500 characters", http.StatusBadRequest)
 		return
 	}
 
@@ -152,8 +156,8 @@ func (h *ChatHandler) ChatStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "invalid_request", "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-	if req.Message == "" {
-		writeError(w, "invalid_request", "message is required", http.StatusBadRequest)
+	if n := utf8.RuneCountInString(req.Message); n == 0 || n > maxMessage {
+		writeError(w, "invalid_request", "message must have 1 to 500 characters", http.StatusBadRequest)
 		return
 	}
 

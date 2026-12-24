@@ -65,7 +65,6 @@ func main() {
 	pushTokenHandler := handlers.NewPushTokenHandler(pg)
 	scoringHandler := handlers.NewScoringHandler(repo)
 	sttHandler := handlers.NewSTTHandler(cfg)
-	videoInfoHandler := handlers.NewVideoInfoHandler(cfg.YouTubeAPIKey)
 
 	// Search
 	modelCalls := axon.NewTransport(cfg.AxonMaxCalls, 5*time.Minute, func(ctx context.Context) {
@@ -166,8 +165,7 @@ func main() {
 		r.Get("/tv/{id}", movieHandler.GetTV)
 		r.Get("/person/{id}", personHandler.GetPerson)
 		r.Get("/award/{wikidata_id}/winners", movieHandler.GetAwardWinners)
-		r.Get("/video-info", videoInfoHandler.GetVideoInfo)
-		r.Get("/embed/{key}", videoInfoHandler.ServeEmbed)
+		r.Get("/embed/{key}", handlers.ServeEmbed)
 
 		// Protected routes (require valid JWT)
 		r.Group(func(r chi.Router) {
@@ -188,11 +186,11 @@ func main() {
 				r.Delete("/push-token", pushTokenHandler.DeletePushToken)
 				r.Get("/scoring-profile", scoringHandler.GetScoringProfile)
 				r.Put("/scoring-profile", scoringHandler.SetScoringProfile)
-				r.Post("/chat", chatHandler.Chat)
-				r.Post("/chat/stream", chatHandler.ChatStream)
+				r.With(handlers.Costly(rdb, "chat")).Post("/chat", chatHandler.Chat)
+				r.With(handlers.Costly(rdb, "chat")).Post("/chat/stream", chatHandler.ChatStream)
 				r.Get("/chat/sessions", chatHandler.ListSessions)
 				r.Get("/chat/sessions/{conv_id}/messages", chatHandler.GetSessionMessages)
-				r.Post("/stt", sttHandler.Transcribe)
+				r.With(handlers.Costly(rdb, "stt")).Post("/stt", sttHandler.Transcribe)
 			})
 		})
 	})
