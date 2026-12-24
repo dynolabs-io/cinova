@@ -173,7 +173,8 @@ CREATE TABLE IF NOT EXISTS full_loads (
 );
 
 -- What people did. owner_id is users.id or anonymous_sessions.uuid. No foreign key to titles:
--- a row for a title that is not loaded waits for it.
+-- what people did stays when the titles are loaded anew. An action on a title that is not there
+-- is answered with success and not stored.
 CREATE TABLE IF NOT EXISTS user_titles (
     owner_id   TEXT   NOT NULL,
     kind       TEXT   NOT NULL CHECK (kind IN ('RATED', 'SAVED', 'DISMISSED')),
