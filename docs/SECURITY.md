@@ -48,6 +48,7 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
 | `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
 | App Store Connect API key, Apple Distribution certificate | GitHub repo secrets, used by `ios.yml` | The certificate is shared by the whole Apple team: replace it before it expires, never revoke it. |
+| `IOGRID_API_KEY` | GitHub repo secret, used by `ios-build-iogrid.yml`: Cinova's own key for builds on ioGrid's Macs. Pull requests from forks cannot read it; whoever may write to the repository can | ioGrid issues a new one, on suspected compromise. |
 | Google Play credentials | EAS dashboard only | Service-account key 12 months. |
 
 Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not commit a populated `.env`.
