@@ -132,6 +132,32 @@ func TestModelCallsAreCountedByTheirOutcome(t *testing.T) {
 	}
 }
 
+// The counters of a load are for its log and for the metric.
+func TestTitlesAreCountedTwice(t *testing.T) {
+	done, failed := Titles{Mode: "test", Done: true}, Titles{Mode: "test"}
+	if done.Add(1) != 1 || done.Add(1) != 2 || failed.Add(1) != 1 {
+		t.Error("the counter does not return its number")
+	}
+	var all metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &all); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, scope := range all.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if sum, ok := m.Data.(metricdata.Sum[int64]); ok && m.Name == "cinova.job.titles" {
+				for _, p := range sum.DataPoints {
+					o, _ := p.Attributes.Value(attribute.Key("outcome"))
+					got[o.AsString()] = p.Value
+				}
+			}
+		}
+	}
+	if fmt.Sprint(got) != "map[done:2 failed:1]" {
+		t.Errorf("got %v", got)
+	}
+}
+
 func TestAPanicIsOneLineOfTheLog(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(Requests, middleware.Recoverer)

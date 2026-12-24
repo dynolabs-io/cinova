@@ -259,13 +259,16 @@ func TestTheAPITellsWhatItDoesAndNothingAboutThePerson(t *testing.T) {
 	if spans["GET /readyz"]+spans["GET unmatched"] != 2 {
 		t.Errorf("the probes are traced: %v", spans)
 	}
-	for metric, want := range map[string]string{
-		"http.server.request.duration": "http.request.method=GET http.response.status_class=5xx http.route=/api/v1/me/watchlist",
-		"cinova.model.call.duration":   "kind=search outcome=200",
-		"cinova.model.slot.wait":       "",
-		"db.client.connection.count":   "db.client.connection.state=idle",
-		"db.client.connection.max":     "",
+	for _, m := range [][2]string{
+		{"http.server.request.duration", "http.request.method=GET http.response.status_class=5xx http.route=/api/v1/me/watchlist"},
+		{"http.server.request.duration", "cinova.cache=MISS http.request.method=GET http.response.status_class=2xx http.route=/api/v1/search"},
+		{"cinova.model.call.duration", "kind=search outcome=200"},
+		{"cinova.model.call.duration", "kind=chat outcome=200"},
+		{"cinova.model.slot.wait", ""},
+		{"db.client.connection.count", "db.client.connection.state=idle"},
+		{"db.client.connection.max", ""},
 	} {
+		metric, want := m[0], m[1]
 		values := collector.Values(metric)
 		if _, there := values[want]; !there {
 			t.Errorf("%s: no value for %q in %v", metric, want, values)
@@ -275,6 +278,21 @@ func TestTheAPITellsWhatItDoesAndNothingAboutThePerson(t *testing.T) {
 		if !strings.Contains(received, want) {
 			t.Errorf("%s was not sent", want)
 		}
+	}
+}
+
+func TestOneTraceInFourIsKept(t *testing.T) {
+	collector := telemetrytest.Start(t)
+	a := startAPI(t, echo, "OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL)
+	for range 200 {
+		a.ask(t, "GET", "/api/v1/popular", "", "")
+	}
+	a.stop(t)
+	if n := collector.Spans()["GET /api/v1/popular"]; n < 20 || n > 80 {
+		t.Errorf("%d of 200 requests are traced, want about 50", n)
+	}
+	if counted := collector.Values("http.server.request.duration"); !strings.Contains(fmt.Sprint(counted), "/api/v1/popular:") {
+		t.Errorf("the requests are not measured: %v", counted)
 	}
 }
 
