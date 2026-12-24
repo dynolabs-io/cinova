@@ -31,7 +31,7 @@
 | Monetisation (AdMob + RevenueCat) | 🔴 2026-12-23: unused stubs, no SDKs installed (#50, #51, #52). |
 | Affiliate deep links | 🔴 2026-12-23: not started (#53). |
 | Google Cast / Chromecast | 🔴 Parked — #45. |
-| App Store / Play Store submission | 🔴 In progress — #54, #55, #57. The workflow with Expo's build service (#73) is retired. |
+| App Store / Play Store submission | 🔴 Open — #111, #112, #113. The workflow with Expo's build service (#73) is retired. |
 
 ## Backend modules — coverage vs design
 

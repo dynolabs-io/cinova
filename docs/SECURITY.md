@@ -45,8 +45,8 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | `JWT_SECRET`, password of Valkey | Made by the installation in the secret store, never seen by a person | On incident, by raising `epoch` in the chart. A new `JWT_SECRET` ends every sign-in, because the refresh tokens are signed with it too: people with an account sign in again, the others get their session back by the ID of their device. |
 | Access to PostgreSQL | Given by the platform with the binding of the database | None by itself today. |
 | `AXON_API_KEY` | Key of the model gateway for Cinova, in the same part of the secret store. An administrator of the platform issues it | A new key at the gateway; then restart the API. |
-| `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
-| `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
+| `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | At Expo, on suspected compromise. |
+| `EXPO_TOKEN` | GitHub repo secret from the time of Expo's build service. No workflow uses it any more: it can be deleted | None, end it in the Expo account. |
 | App Store Connect API key, Apple Distribution certificate | GitHub repo secrets, used by `ios.yml` | The certificate is shared by the whole Apple team: replace it before it expires, never revoke it. |
 | `IOGRID_API_KEY` | GitHub repo secret, used by `ios-build-iogrid.yml`: Cinova's own key for builds on ioGrid's Macs. Pull requests from forks cannot read it; whoever may write to the repository can | ioGrid issues a new one, on suspected compromise. |
 | Google Play credentials | None in this repository; if there are any, in the Expo account (#111) | Service-account key 12 months. |
@@ -61,7 +61,7 @@ Local dev uses `.env` files (gitignored) populated from `.env.example`. Do not c
 | **Tampering** — modified watchlist | Direct DB write | DB access only from API pods; pod NetworkPolicy blocks lateral traffic |
 | **Repudiation** — "I didn't rate that" | User claims a rating wasn't theirs | All write endpoints are JWT-authenticated; user_id stamped on every interaction row; Langfuse trace per AI call |
 | **Information disclosure** — leaked email/watchlist | DB dump / API enumeration | API enforces `user_id == jwt.sub`; no PII in logs |
-| **DoS** — flood search endpoint | Naïve client / abuse | Valkey-backed limit of requests per session, never per address: a caller can write the headers that name it; Axon side has its own quota |
+| **DoS** — flood search endpoint | Naïve client / abuse | Valkey-backed limit for the search, today only for anonymous sessions, and a new session starts a new count. No limit per address: a caller can write the headers that name it. `AXON_MAX_CALLS` limits the calls to the model at the same time; Axon side has its own quota |
 | **Elevation of privilege** — anonymous → admin | Privilege escalation | No admin role exists in the API; admin actions are out-of-band via cluster kubectl |
 
 ## Cryptography
