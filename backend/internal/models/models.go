@@ -106,6 +106,10 @@ type Movie struct {
 	// ProvidersCountry is the country for which a load has read all offers into Providers, also when
 	// there are none. It is empty when TMDB told nothing about offers.
 	ProvidersCountry string `json:"-"`
+
+	// KeepScore means that a load did not hear of all critics and awards. CinovaScore is without
+	// the others then, and only counts when no score is stored.
+	KeepScore bool `json:"-"`
 }
 
 // TVShow is a TV series with everything that belongs to it.
@@ -142,6 +146,7 @@ type TVShow struct {
 	CinovaEditorial  string     `json:"cinova_editorial,omitempty"`
 
 	ProvidersCountry string `json:"-"` // as in Movie
+	KeepScore        bool   `json:"-"` // as in Movie
 }
 
 // Person represents an actor, director, or other crew member.

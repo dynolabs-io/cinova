@@ -3,6 +3,7 @@ package wikidata
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -160,9 +161,13 @@ func (c *Client) query(ctx context.Context, sparql string) ([]map[string]sparqlV
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("sparql http: %w", err)
+		// Without the address, which holds the whole question
+		return nil, fmt.Errorf("sparql http: %w", errors.Unwrap(err))
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, &BusyError{req.URL.Host, askAgainAfter(resp.Header.Get("Retry-After"))}
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
@@ -172,6 +177,9 @@ func (c *Client) query(ctx context.Context, sparql string) ([]map[string]sparqlV
 	var result sparqlResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("decode sparql response: %w", err)
+	}
+	if result.Results.Bindings == nil { // what is not known gives an empty list
+		return nil, errors.New("sparql response without bindings")
 	}
 
 	return result.Results.Bindings, nil
@@ -215,7 +223,9 @@ type MovieEnrichment struct {
 }
 
 // GetMovieEnrichment fetches critic scores and award data for a film by Wikidata QID.
-// Runs two separate SPARQL queries to avoid timeout.
+// Runs separate SPARQL queries to avoid timeout. An error means that one of them got no answer:
+// the result is what came before it, and nobody knows the rest. A film that Wikidata does not know
+// has no critics and awards.
 func (c *Client) GetMovieEnrichment(ctx context.Context, wikidataID string) (*MovieEnrichment, error) {
 	result := &MovieEnrichment{
 		WikidataID: wikidataID,
@@ -235,17 +245,18 @@ SELECT ?score ?reviewer ?reviewerLabel WHERE {
 LIMIT 20
 `, wikidataID)
 	scoreRows, err := c.query(ctx, scoreSPARQL)
-	if err == nil {
-		for _, row := range scoreRows {
-			scoreStr := extractLiteral(row["score"])
-			reviewer := strings.ToLower(extractLiteral(row["reviewerLabel"]))
-			if rt, ok := parseRTScore(scoreStr); ok && strings.Contains(reviewer, "rotten tomatoes") {
-				result.RTScore = rt
-			} else if meta, ok := parseMetacriticScore(scoreStr); ok && strings.Contains(reviewer, "metacritic") {
-				result.MetaScore = meta
-			} else if imdb, ok := parseIMDbScore(scoreStr); ok && strings.Contains(reviewer, "imdb") {
-				result.IMDbScore = imdb
-			}
+	if err != nil {
+		return result, fmt.Errorf("review scores of %s: %w", wikidataID, err)
+	}
+	for _, row := range scoreRows {
+		scoreStr := extractLiteral(row["score"])
+		reviewer := strings.ToLower(extractLiteral(row["reviewerLabel"]))
+		if rt, ok := parseRTScore(scoreStr); ok && strings.Contains(reviewer, "rotten tomatoes") {
+			result.RTScore = rt
+		} else if meta, ok := parseMetacriticScore(scoreStr); ok && strings.Contains(reviewer, "metacritic") {
+			result.MetaScore = meta
+		} else if imdb, ok := parseIMDbScore(scoreStr); ok && strings.Contains(reviewer, "imdb") {
+			result.IMDbScore = imdb
 		}
 	}
 
@@ -261,26 +272,27 @@ SELECT ?award ?awardLabel ?year ?recipient ?recipientLabel WHERE {
 LIMIT 50
 `, wikidataID)
 	awardRows, err := c.query(ctx, awardSPARQL)
-	if err == nil {
-		for _, row := range awardRows {
-			qid := extractQID(row["award"])
-			name := extractLiteral(row["awardLabel"])
-			if qid == "" || name == "" {
-				continue
-			}
-			a := models.Award{
-				WikidataID:   qid,
-				AwardName:    name,
-				IsNomination: false,
-			}
-			if yr, ok := row["year"]; ok {
-				a.Year = parseYear(extractLiteral(yr))
-			}
-			if rec, ok := row["recipientLabel"]; ok {
-				a.RecipientName = extractLiteral(rec)
-			}
-			result.Awards = append(result.Awards, a)
+	if err != nil {
+		return result, fmt.Errorf("awards of %s: %w", wikidataID, err)
+	}
+	for _, row := range awardRows {
+		qid := extractQID(row["award"])
+		name := extractLiteral(row["awardLabel"])
+		if qid == "" || name == "" {
+			continue
 		}
+		a := models.Award{
+			WikidataID:   qid,
+			AwardName:    name,
+			IsNomination: false,
+		}
+		if yr, ok := row["year"]; ok {
+			a.Year = parseYear(extractLiteral(yr))
+		}
+		if rec, ok := row["recipientLabel"]; ok {
+			a.RecipientName = extractLiteral(rec)
+		}
+		result.Awards = append(result.Awards, a)
 	}
 
 	// Query 3: nominations (P1411)
@@ -294,23 +306,24 @@ SELECT ?award ?awardLabel ?year WHERE {
 LIMIT 50
 `, wikidataID)
 	nomRows, err := c.query(ctx, nomSPARQL)
-	if err == nil {
-		for _, row := range nomRows {
-			qid := extractQID(row["award"])
-			name := extractLiteral(row["awardLabel"])
-			if qid == "" || name == "" {
-				continue
-			}
-			a := models.Award{
-				WikidataID:   qid,
-				AwardName:    name,
-				IsNomination: true,
-			}
-			if yr, ok := row["year"]; ok {
-				a.Year = parseYear(extractLiteral(yr))
-			}
-			result.Awards = append(result.Awards, a)
+	if err != nil {
+		return result, fmt.Errorf("nominations of %s: %w", wikidataID, err)
+	}
+	for _, row := range nomRows {
+		qid := extractQID(row["award"])
+		name := extractLiteral(row["awardLabel"])
+		if qid == "" || name == "" {
+			continue
 		}
+		a := models.Award{
+			WikidataID:   qid,
+			AwardName:    name,
+			IsNomination: true,
+		}
+		if yr, ok := row["year"]; ok {
+			a.Year = parseYear(extractLiteral(yr))
+		}
+		result.Awards = append(result.Awards, a)
 	}
 
 	return result, nil

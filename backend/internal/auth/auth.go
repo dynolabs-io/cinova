@@ -211,6 +211,10 @@ func (h *Handler) mergeOnSignIn(ctx context.Context, clientID, userID string) {
 	defer cancel()
 	if err := mergeAnonymousSessions(ctx, h.pg, clientID, userID); err != nil {
 		log.Error().Err(err).Ctx(ctx).Msg("merge anonymous sessions, will be retried")
+		return
+	}
+	if err := h.redis.InvalidateRecommendations(ctx, userID); err != nil {
+		log.Warn().Err(err).Ctx(ctx).Msg("recommendations from before the merge stay until they expire")
 	}
 }
 

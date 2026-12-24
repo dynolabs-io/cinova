@@ -3,6 +3,7 @@ package wikidata
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -50,6 +51,74 @@ func TestWhenToAskAgain(t *testing.T) {
 		if !errors.As(err, &busy) || busy.Host != "www.wikidata.org" || (busy.After-want).Abs() > 2*time.Second {
 			t.Errorf("%q: %v, want %s", after, err, want)
 		}
+	}
+}
+
+// Without one of the three answers a load must not take the others for all that Wikidata knows.
+func TestGetMovieEnrichment(t *testing.T) {
+	const nothing = `{"results":{"bindings":[]}}`
+	known := map[string]string{
+		"P444":  `{"results":{"bindings":[{"score":{"value":"87%"},"reviewerLabel":{"value":"Rotten Tomatoes"}}]}}`,
+		"P166":  `{"results":{"bindings":[{"award":{"type":"uri","value":"http://www.wikidata.org/entity/Q102427"},"awardLabel":{"value":"Best Picture"}}]}}`,
+		"P1411": `{"results":{"bindings":[{"award":{"type":"uri","value":"http://www.wikidata.org/entity/Q103360"},"awardLabel":{"value":"Best Director"}}]}}`,
+	}
+	ask := func(answer func(property string) string) (*MovieEnrichment, error) {
+		client := NewClient()
+		client.httpClient.Transport = answers(func(r *http.Request) (string, error) {
+			for property := range known {
+				if strings.Contains(r.URL.Query().Get("query"), "p:"+property+" ") {
+					if body := answer(property); body != "" {
+						return body, nil
+					}
+					return "", context.DeadlineExceeded
+				}
+			}
+			return "", errors.New("another question")
+		})
+		return client.GetMovieEnrichment(context.Background(), "Q1")
+	}
+
+	film, err := ask(func(property string) string { return known[property] })
+	if err != nil || film.RTScore != 0.87 || film.MetaScore != -1 || len(film.Awards) != 2 || film.Awards[0].IsNomination || !film.Awards[1].IsNomination {
+		t.Errorf("a known film: %+v, %v", film, err)
+	}
+	film, err = ask(func(string) string { return nothing })
+	if err != nil || film.RTScore != -1 || film.MetaScore != -1 || film.IMDbScore != -1 || len(film.Awards) != 0 {
+		t.Errorf("an unknown film: %+v, %v", film, err)
+	}
+	for property, c := range map[string]struct {
+		what   string
+		score  float64 // what came before
+		awards int
+	}{"P444": {"review scores of Q1", -1, 0}, "P166": {"awards of Q1", 0.87, 0}, "P1411": {"nominations of Q1", 0.87, 1}} {
+		for answer, failure := range map[string]string{
+			"":            "deadline exceeded",
+			"503":         "status 503",
+			"429":         "status 429",
+			`{"results":`: "unexpected EOF",
+			`{}`:          "without bindings",
+		} {
+			film, err := ask(func(p string) string {
+				if p == property {
+					return answer
+				}
+				return known[p]
+			})
+			if text := fmt.Sprint(err); !strings.HasPrefix(text, c.what) || !strings.Contains(text, failure) || strings.Contains(text, "query=") {
+				t.Errorf("%s with %q: %v", c.what, answer, err)
+			}
+			if film.RTScore != c.score || len(film.Awards) != c.awards {
+				t.Errorf("%s with %q: %+v", c.what, answer, film)
+			}
+		}
+	}
+
+	client := NewClient()
+	client.httpClient.Transport = tooMany("12")
+	_, err = client.GetMovieEnrichment(context.Background(), "Q1")
+	var busy *BusyError
+	if !errors.As(err, &busy) || *busy != (BusyError{"query.wikidata.org", 12 * time.Second}) {
+		t.Errorf("too many questions: %v", err)
 	}
 }
 

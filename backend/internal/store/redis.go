@@ -97,29 +97,6 @@ func (r *RedisStore) InvalidateSearchCache(ctx context.Context) error {
 
 // ---- Recommendation cache ----
 
-// CacheRecommendations stores recommendation results keyed by session/user ID and country.
-func (r *RedisStore) CacheRecommendations(ctx context.Context, subjectID, country string, results interface{}, ttl time.Duration) error {
-	key := fmt.Sprintf("cinova:rec:%s:%s", subjectID, country)
-	data, err := json.Marshal(results)
-	if err != nil {
-		return fmt.Errorf("marshal recommendations: %w", err)
-	}
-	return r.client.Set(ctx, key, data, ttl).Err()
-}
-
-// GetCachedRecommendations retrieves cached recommendations. Returns (nil, nil) on miss.
-func (r *RedisStore) GetCachedRecommendations(ctx context.Context, subjectID, country string) ([]byte, error) {
-	key := fmt.Sprintf("cinova:rec:%s:%s", subjectID, country)
-	data, err := r.client.Get(ctx, key).Bytes()
-	if err == redis.Nil {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get cached recommendations: %w", err)
-	}
-	return data, nil
-}
-
 // InvalidateRecommendations removes the cached recommendations for a subject.
 func (r *RedisStore) InvalidateRecommendations(ctx context.Context, subjectID string) error {
 	keys, err := r.client.Keys(ctx, fmt.Sprintf("cinova:rec:%s:*", subjectID)).Result()

@@ -37,9 +37,13 @@ func TestDeleteAccount(t *testing.T) {
 	_, err = pg.CreateUser(ctx, user, user+"@example.com", "hash", "Test")
 	must(err)
 	must(pg.CreateAnonymousSession(ctx, session, device))
-	must(pg.ClaimSessions(ctx, device, user))
-	must(pg.MergeAnonymousSessions(ctx, []string{session}, user))
-	must(redis.Set(ctx, "cinova:rec:"+user+":US", "[]", 0))
+	cached := "cinova:rec:" + user + ":US:20"
+	must(redis.Set(ctx, cached, "[]", 0))
+	h.mergeOnSignIn(ctx, device, user)
+	if old, err := redis.Get(ctx, cached); err != nil || old != "" {
+		t.Errorf("recommendations from before the sign-in: %q, %v", old, err)
+	}
+	must(redis.Set(ctx, cached, "[]", 0))
 	access, refresh, err := h.issueTokenPair(ctx, user, "", false, "")
 	must(err)
 	anonymous, _, err := h.issueTokenPair(ctx, uuid.NewString(), uuid.NewString(), true, "")
@@ -60,8 +64,8 @@ func TestDeleteAccount(t *testing.T) {
 	if found, err := pg.UserExists(ctx, user); err != nil || found {
 		t.Errorf("the account is still there: %v, %v", found, err)
 	}
-	if cached, _ := redis.GetCachedRecommendations(ctx, user, "US"); cached != nil {
-		t.Errorf("still cached: %s", cached)
+	if old, err := redis.Get(ctx, cached); err != nil || old != "" {
+		t.Errorf("still cached: %q, %v", old, err)
 	}
 
 	// A second phone

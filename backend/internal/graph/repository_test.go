@@ -77,8 +77,8 @@ func lines(t *testing.T, r *Repository, sql string) []string {
 }
 
 func TestEveryFieldOfATitle(t *testing.T) {
-	want(t, "fields of the film without a value", unset(fullMovie), []string{"Writers", "Producers", "ProvidersCountry"})
-	want(t, "fields of the show without a value", unset(fullShow), []string{"ProvidersCountry"})
+	want(t, "fields of the film without a value", unset(fullMovie), []string{"Writers", "Producers", "ProvidersCountry", "KeepScore"})
+	want(t, "fields of the show without a value", unset(fullShow), []string{"ProvidersCountry", "KeepScore"})
 	r := postgresWith(t, testData{movies: []models.Movie{fullMovie, bareMovie}, shows: []models.TVShow{fullShow, bareShow}})
 	ctx := context.Background()
 

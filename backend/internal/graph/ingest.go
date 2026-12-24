@@ -84,7 +84,7 @@ func (r *Repository) inTx(ctx context.Context, do func(tx pgx.Tx) error) error {
 // UpsertMovie stores a film as TMDB describes it now, all of it or nothing. What TMDB and
 // Wikidata leave out does not erase what is known: lists, critic scores, the plot and our own
 // texts. Only offers do end: those in m.ProvidersCountry that are not in m.Providers are deleted.
-// Its points for the influence of the directors stay too.
+// Its points for the influence of the directors stay too, and with m.KeepScore its whole score.
 func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 	var b pgx.Batch
 	b.Queue(`
@@ -121,12 +121,14 @@ func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 			imdb_score          = COALESCE(excluded.imdb_score, t.imdb_score),
 			rt_score            = COALESCE(excluded.rt_score, t.rt_score),
 			metacritic_score    = COALESCE(excluded.metacritic_score, t.metacritic_score),
-			`+keptWhenUnknown,
+			`+keptWhenUnknown+`,
+			base_score          = CASE WHEN $32 THEN t.base_score ELSE excluded.base_score END,
+			cinova_score        = CASE WHEN $32 THEN t.cinova_score ELSE excluded.base_score + t.prestige_points END`,
 		cleanValues(m.TMDBID, m.IMDbID, m.WikidataID, m.Title, m.OriginalTitle,
 			m.Tagline, m.Overview, m.ReleaseDate, m.Runtime, m.VoteAverage, m.VoteCount, m.Popularity, m.Budget, m.Revenue,
 			m.Certification, m.TrailerYouTubeKey, m.PosterPath, m.BackdropPath, m.OriginalLanguage,
 			m.SpokenLanguages, m.CollectionID, m.CollectionName, m.Adult, m.IMDbScore, m.RTScore, m.MetacriticScore,
-			cleanKeywords(m.Keywords), m.PlotSummary, m.CinovaSynopsis, m.CinovaEditorial, m.CinovaScore)...)
+			cleanKeywords(m.Keywords), m.PlotSummary, m.CinovaSynopsis, m.CinovaEditorial, m.CinovaScore, m.KeepScore)...)
 	queueSearchText(&b, "movie", m.TMDBID, m.Title, m.Overview)
 	queueGenres(&b, "movie", m.TMDBID, m.Genres)
 	queuePeople(&b, "movie", m.TMDBID, m.Cast, m.Directors, nil)
@@ -165,11 +167,13 @@ func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 			original_language   = excluded.original_language,
 			status              = excluded.status,
 			trailer_youtube_key = COALESCE(NULLIF(excluded.trailer_youtube_key, ''), t.trailer_youtube_key),
-			`+keptWhenUnknown,
+			`+keptWhenUnknown+`,
+			base_score          = CASE WHEN $24 THEN t.base_score ELSE excluded.base_score END,
+			cinova_score        = CASE WHEN $24 THEN t.cinova_score ELSE excluded.base_score + t.prestige_points END`,
 		cleanValues(s.TMDBID, s.WikidataID, s.Name, s.OriginalName,
 			s.Tagline, s.Overview, s.FirstAirDate, s.LastAirDate, s.NumberOfSeasons, s.NumberOfEpisodes,
 			s.VoteAverage, s.VoteCount, s.Popularity, s.PosterPath, s.BackdropPath, s.OriginalLanguage, s.Status,
-			s.TrailerYouTubeKey, cleanKeywords(s.Keywords), s.PlotSummary, s.CinovaSynopsis, s.CinovaEditorial, s.CinovaScore)...)
+			s.TrailerYouTubeKey, cleanKeywords(s.Keywords), s.PlotSummary, s.CinovaSynopsis, s.CinovaEditorial, s.CinovaScore, s.KeepScore)...)
 	queueSearchText(&b, "tv", s.TMDBID, s.Name, s.Overview)
 	queueGenres(&b, "tv", s.TMDBID, s.Genres)
 	queuePeople(&b, "tv", s.TMDBID, s.Cast, nil, s.Creators)
@@ -180,14 +184,12 @@ func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 	return nil
 }
 
-// keptWhenUnknown is the end of both statements above.
+// keptWhenUnknown is a part of both statements above.
 const keptWhenUnknown = `
 			keywords            = COALESCE(NULLIF(excluded.keywords, '[]'), t.keywords),
 			plot_summary        = COALESCE(NULLIF(excluded.plot_summary, ''), t.plot_summary),
 			cinova_synopsis     = COALESCE(NULLIF(excluded.cinova_synopsis, ''), t.cinova_synopsis),
-			cinova_editorial    = COALESCE(NULLIF(excluded.cinova_editorial, ''), t.cinova_editorial),
-			base_score          = excluded.base_score,
-			cinova_score        = excluded.base_score + t.prestige_points`
+			cinova_editorial    = COALESCE(NULLIF(excluded.cinova_editorial, ''), t.cinova_editorial)`
 
 // cleanValues is clean for the texts and lists of texts among the values of a statement.
 func cleanValues(values ...any) []any {

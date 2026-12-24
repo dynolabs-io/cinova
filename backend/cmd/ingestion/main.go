@@ -189,7 +189,9 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph.
 		skipped   atomic.Int64
 		errors    = telemetry.Titles{Mode: "full"}
 		start     = time.Now()
+		wiki      = newWikiLoad(wikiClient)
 	)
+	wiki.minVotes = minVotes
 
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
@@ -213,7 +215,7 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph.
 			ctx, end := telemetry.Title(ctx, movieID)
 			defer end()
 
-			movie, err := fetchMovie(ctx, tmdbClient, wikiClient, movieID, country)
+			movie, err := fetchMovie(ctx, tmdbClient, wiki, movieID, country)
 			if isGone(err) {
 				log.Info().Int("tmdb_id", movieID).Msg("TMDB no longer has this title")
 				return
@@ -264,6 +266,7 @@ func runFullIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph.
 		Int64("processed", processed.Load()).
 		Int64("skipped", skipped.Load()).
 		Int64("errors", errors.Load()).
+		Int64("without_wikidata", wiki.unanswered.Load()).
 		Str("elapsed", time.Since(start).Round(time.Second).String()).
 		Msg("phase 1 complete — all movies stored")
 
@@ -288,7 +291,9 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 		skipped   atomic.Int64
 		errors    = telemetry.Titles{Mode: "full"}
 		start     = time.Now()
+		wiki      = newWikiLoad(wikiClient)
 	)
+	wiki.minVotes = minVotes
 
 	sem := make(chan struct{}, workers)
 	var wg sync.WaitGroup
@@ -312,7 +317,7 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 			ctx, end := telemetry.Title(ctx, showID)
 			defer end()
 
-			show, err := fetchTVShow(ctx, tmdbClient, wikiClient, showID, country)
+			show, err := fetchTVShow(ctx, tmdbClient, wiki, showID, country)
 			if isGone(err) {
 				log.Info().Int("tmdb_id", showID).Msg("TMDB no longer has this title")
 				return
@@ -357,6 +362,7 @@ func runFullTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClient
 		Int64("processed", processed.Load()).
 		Int64("skipped", skipped.Load()).
 		Int64("errors", errors.Load()).
+		Int64("without_wikidata", wiki.unanswered.Load()).
 		Str("elapsed", time.Since(start).Round(time.Second).String()).
 		Msg("phase 1 complete — all TV shows stored")
 	return nil
@@ -386,6 +392,7 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph
 		processed = telemetry.Titles{Mode: "delta", Done: true}
 		errors    = telemetry.Titles{Mode: "delta"}
 		start     = time.Now()
+		wiki      = newWikiLoad(wikiClient)
 	)
 
 	sem := make(chan struct{}, workers)
@@ -411,7 +418,7 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph
 			ctx, end := telemetry.Title(ctx, movieID)
 			defer end()
 
-			movie, err := fetchMovie(ctx, tmdbClient, wikiClient, movieID, country)
+			movie, err := fetchMovie(ctx, tmdbClient, wiki, movieID, country)
 			if isGone(err) {
 				log.Info().Int("tmdb_id", movieID).Msg("TMDB no longer has this title")
 				return
@@ -437,6 +444,7 @@ func runDeltaIngestion(ctx context.Context, tmdbClient *tmdb.Client, repo *graph
 	log.Info().
 		Int64("processed", processed.Load()).
 		Int64("errors", errors.Load()).
+		Int64("without_wikidata", wiki.unanswered.Load()).
 		Str("elapsed", time.Since(start).Round(time.Second).String()).
 		Msg("delta movie ingest complete")
 	if n := int(errors.Load()); sourceDown(n, len(allIDs)) {
@@ -469,6 +477,7 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 		processed = telemetry.Titles{Mode: "delta", Done: true}
 		errors    = telemetry.Titles{Mode: "delta"}
 		start     = time.Now()
+		wiki      = newWikiLoad(wikiClient)
 	)
 
 	sem := make(chan struct{}, workers)
@@ -494,7 +503,7 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 			ctx, end := telemetry.Title(ctx, showID)
 			defer end()
 
-			show, err := fetchTVShow(ctx, tmdbClient, wikiClient, showID, country)
+			show, err := fetchTVShow(ctx, tmdbClient, wiki, showID, country)
 			if isGone(err) {
 				log.Info().Int("tmdb_id", showID).Msg("TMDB no longer has this title")
 				return
@@ -520,6 +529,7 @@ func runDeltaTVIngestion(ctx context.Context, tmdbClient *tmdb.Client, wikiClien
 	log.Info().
 		Int64("processed", processed.Load()).
 		Int64("errors", errors.Load()).
+		Int64("without_wikidata", wiki.unanswered.Load()).
 		Str("elapsed", time.Since(start).Round(time.Second).String()).
 		Msg("delta TV ingest complete")
 	if n := int(errors.Load()); sourceDown(n, len(allIDs)) {
@@ -551,7 +561,7 @@ func storeMovie(ctx context.Context, repo filmStore, movie *models.Movie) error 
 
 // fetchMovie fetches full TMDB movie details + providers + Wikidata enrichment,
 // then computes a CinovaScore incorporating critic scores and awards when available.
-func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikidata.Client, id int, country string) (*models.Movie, error) {
+func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, id int, country string) (*models.Movie, error) {
 	details, err := tmdbClient.GetMovieDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -570,15 +580,10 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 		Revenue:       movie.Revenue,
 	}
 
-	if movie.WikidataID != "" {
-		enrichCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		enrichData, enrichErr := wikiClient.GetMovieEnrichment(enrichCtx, movie.WikidataID)
-		cancel()
-		if enrichErr != nil {
-			log.Warn().Err(enrichErr).Int("tmdb_id", id).Msg("no critics and awards from Wikidata, the score is without them until the next load")
-		}
-
-		if enrichErr == nil && enrichData != nil {
+	if movie.WikidataID != "" && int(movie.VoteCount) >= wiki.minVotes {
+		enrichData, complete, plot := wiki.about(ctx, id, movie.WikidataID)
+		movie.PlotSummary, movie.KeepScore = plot, !complete
+		if enrichData != nil {
 			movie.Awards = enrichData.Awards
 			movie.IMDbScore = displayScore(enrichData.IMDbScore, 10, 1)
 			movie.RTScore = displayScore(enrichData.RTScore, 100, 0)
@@ -604,8 +609,6 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 				params.CriticScore = sum / float64(len(criticSignals))
 			}
 		}
-
-		movie.PlotSummary = plotForLoad(ctx, wikiClient.GetWikipediaPlot, movie.WikidataID)
 	}
 
 	movie.CinovaScore = scoring.ComputeFullScore(params, scoring.DefaultWeights())
@@ -616,18 +619,6 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 	}
 
 	return movie, nil
-}
-
-// plotForLoad asks Wikipedia for a plot once, and does not wait when it is refused. A load goes on
-// without an answer: the title keeps the plot that is stored, and the next load asks again.
-func plotForLoad(ctx context.Context, find findPlot, wikidataID string) string {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	plot, err := find(ctx, wikidataID)
-	if err != nil {
-		log.Warn().Err(err).Msg("no answer about the plot, the stored one stays")
-	}
-	return plot
 }
 
 // displayScore converts a Wikidata score (0–1, negative when absent) to its usual
@@ -643,7 +634,7 @@ func displayScore(score, scale float64, decimals int) *float64 {
 
 // fetchTVShow fetches full TMDB TV show details + providers + Wikidata enrichment,
 // then computes CinovaScore.
-func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikidata.Client, id int, country string) (*models.TVShow, error) {
+func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, id int, country string) (*models.TVShow, error) {
 	details, err := tmdbClient.GetTVShowDetails(ctx, id)
 	if err != nil {
 		return nil, err
@@ -659,15 +650,10 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikid
 		GraphPrestige: 0,
 	}
 
-	if show.WikidataID != "" {
-		enrichCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		enrichData, enrichErr := wikiClient.GetMovieEnrichment(enrichCtx, show.WikidataID)
-		cancel()
-		if enrichErr != nil {
-			log.Warn().Err(enrichErr).Int("tmdb_id", id).Msg("no critics from Wikidata, the score is without them until the next load")
-		}
-
-		if enrichErr == nil && enrichData != nil {
+	if show.WikidataID != "" && int(show.VoteCount) >= wiki.minVotes {
+		enrichData, complete, plot := wiki.about(ctx, id, show.WikidataID)
+		show.PlotSummary, show.KeepScore = plot, !complete
+		if enrichData != nil {
 			var criticSignals []float64
 			if enrichData.RTScore >= 0 {
 				criticSignals = append(criticSignals, enrichData.RTScore)
@@ -686,8 +672,6 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikid
 				params.CriticScore = sum / float64(len(criticSignals))
 			}
 		}
-
-		show.PlotSummary = plotForLoad(ctx, wikiClient.GetWikipediaPlot, show.WikidataID)
 	}
 
 	show.CinovaScore = scoring.ComputeFullScore(params, scoring.DefaultWeights())
