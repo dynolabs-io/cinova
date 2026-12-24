@@ -180,10 +180,8 @@ func (r *Repository) GetHomeSeeds(ctx context.Context, userID string, limit int)
 	return seeds, nil
 }
 
-// GetSimilarMovies returns films that share themes, moods and genres with a seed film.
-// Films the user already rated, saved or dismissed are left out.
-func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID, country string, limit int) ([]SimilarMovie, error) {
-	rows, _ := r.pool.Query(ctx, `
+// similarMovies has the parameters country, seed, owner and limit.
+const similarMovies = `
 		WITH same_genres AS (
 		    SELECT o.tmdb_id, count(*) AS n
 		    FROM title_genres s JOIN title_genres o USING (media_type, genre_id)
@@ -198,17 +196,18 @@ func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID,
 		    SELECT tmdb_id, COALESCE(g.n, 0) + COALESCE(k.n, 0) AS overlap
 		    FROM same_genres g FULL JOIN same_tags k USING (tmdb_id)
 		), ranked AS (
-		    SELECT t.media_type, t.tmdb_id, o.overlap * `+agedScore+` AS rank
+		    SELECT t.media_type, t.tmdb_id, o.overlap * ` + agedScore + ` AS rank
 		    FROM matches o JOIN titles t ON t.media_type = 'movie' AND t.tmdb_id = o.tmdb_id
 		    WHERE t.poster_path <> ''
+		    ORDER BY rank DESC, t.tmdb_id -- sorted here, or the conditions below are asked for every film
 		), page AS ( -- from the best rank down, so the conditions are asked only until the page is full
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY t.rank DESC, t.tmdb_id) AS place
 		    FROM ranked t
-		    WHERE `+available+`
+		    WHERE ` + available + `
 		      AND NOT EXISTS (SELECT 1 FROM user_titles u
 		                      WHERE u.owner_id = $3 AND u.media_type = t.media_type AND u.tmdb_id = t.tmdb_id)
 		    ORDER BY t.rank DESC, t.tmdb_id LIMIT $4
-		)`+pageColumns+`, COALESCE((
+		)` + pageColumns + `, COALESCE((
 			SELECT array_agg(n.name ORDER BY n.name)
 			FROM title_tags s JOIN title_tags o USING (media_type, tag_id) JOIN tags n ON n.id = tag_id
 			WHERE n.kind = 'theme' AND s.tmdb_id = $2 AND o.media_type = t.media_type AND o.tmdb_id = t.tmdb_id
@@ -216,7 +215,12 @@ func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID,
 			SELECT array_agg(n.name ORDER BY n.name)
 			FROM title_genres s JOIN title_genres o USING (media_type, genre_id) JOIN genres n ON n.id = genre_id
 			WHERE s.tmdb_id = $2 AND o.media_type = t.media_type AND o.tmdb_id = t.tmdb_id
-		), '{}')`+pageJoin, clean(country), seedID, userID, limit)
+		), '{}')` + pageJoin
+
+// GetSimilarMovies returns films that share themes, moods and genres with a seed film.
+// Films the user already rated, saved or dismissed are left out.
+func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID, country string, limit int) ([]SimilarMovie, error) {
+	rows, _ := r.pool.Query(ctx, similarMovies, clean(country), seedID, userID, limit)
 	movies, err := collect(rows, func(m *SimilarMovie) []any { return append(pageFields(&m.Movie), &m.Shared) })
 	if err != nil {
 		return nil, fmt.Errorf("GetSimilarMovies: %w", err)
