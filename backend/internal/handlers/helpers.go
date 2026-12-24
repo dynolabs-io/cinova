@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog/log"
 
@@ -50,6 +52,11 @@ func pageOf(r *http.Request) (page, size int) {
 		return min(v, most)
 	}
 	return number("page", 1, maxPage), number("limit", defaultPageSize, maxPageSize)
+}
+
+// storable tells whether PostgreSQL takes s as a text: it must be UTF-8 without a zero byte.
+func storable(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 
 // ownerGone answers 401 if the account or the session behind a request is gone: the app then

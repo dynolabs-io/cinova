@@ -309,6 +309,7 @@ func TestConversationID(t *testing.T) {
 		{"", "", "s1", "s1", true},
 		{"", "u1", "", "u1", true}, // signed-in users have no session ID
 		{long, "u1", "", long, false},
+		{"a\x00b", "u1", "", "a\x00b", false},
 	} {
 		if got, ok := conversationID(c.requested, c.user, c.session); got != c.want || ok != c.ok {
 			t.Errorf("conversationID(%q, %q, %q) = %q, %v", c.requested, c.user, c.session, got, ok)

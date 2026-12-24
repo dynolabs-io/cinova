@@ -571,6 +571,7 @@ func (s *Service) PersistMessages(ctx context.Context, owner models.ChatOwner, c
 	if _, err := s.pg.SaveChatMessage(ctx, owner, convID, "user", userMsg); err != nil {
 		log.Warn().Err(err).Ctx(ctx).Msg("chat: failed to save user message")
 	}
+	assistantMsg = strings.ReplaceAll(assistantMsg, "\x00", "") // PostgreSQL refuses it
 	if _, err := s.pg.SaveChatMessage(ctx, owner, convID, "assistant", assistantMsg); err != nil {
 		log.Warn().Err(err).Ctx(ctx).Msg("chat: failed to save assistant message")
 	}
