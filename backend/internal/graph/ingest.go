@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -638,7 +639,6 @@ func (r *Repository) SampleQuality(ctx context.Context, n int) (*QualityReport, 
 		all.check(!t.hasThemes, &rep.MissingThemes)
 		all.check(!t.hasMoods, &rep.MissingMoods)
 	}
-	all.checks = 8 * len(sample) // not 9, as it always was: the limit for an alarm fits to it
 	rep.PassRate = all.rate()
 	return rep, nil
 }
@@ -692,11 +692,18 @@ func (r *Repository) assessEnriched(ctx context.Context, mediaType string, n int
 		} else if t.editorial != "" {
 			content.check(words < 150, &rep.EditorialTooShort)
 		}
-		content.check(len(strings.Split(strings.TrimSpace(t.synopsis), ".")) < 3, &rep.SynopsisTooShort)
+		content.check(sentences(t.synopsis) < 3, &rep.SynopsisTooShort)
 	}
 	overall := passRate{phase1.checks + phase2.checks + content.checks, phase1.failures + phase2.failures + content.failures}
 	rep.PassRatePhase1, rep.PassRatePhase2, rep.PassRateContent, rep.PassRateOverall = phase1.rate(), phase2.rate(), content.rate(), overall.rate()
 	return rep, nil
+}
+
+var sentenceEnd = regexp.MustCompile(`[.!?…]["'”’)]*\s+`)
+
+// sentences counts the sentences of a text. An abbreviation such as "Dr. No" counts as an end too.
+func sentences(text string) int {
+	return len(sentenceEnd.Split(strings.TrimSpace(text), -1))
 }
 
 // GetMoviesWithoutVerticalTrailer returns the most popular films that have a trailer and for

@@ -934,9 +934,9 @@ func TestQualityReports(t *testing.T) {
 	rate := func(failures, checks float64) float64 { return 1 - failures/checks }
 	r, ctx := postgresWith(t, d), context.Background()
 	for n, expected := range map[int]QualityReport{
-		2: {Sampled: 2, MissingOverview: 1, ZeroCinovaScore: 1, MissingProviders: 1, MissingPlot: 1, MissingMoods: 1, PassRate: rate(5, 16)},
+		2: {Sampled: 2, MissingOverview: 1, ZeroCinovaScore: 1, MissingProviders: 1, MissingPlot: 1, MissingMoods: 1, PassRate: rate(5, 18)},
 		9: {Sampled: 3, MissingOverview: 2, ZeroCinovaScore: 2, MissingProviders: 2, MissingPlot: 1, MissingSynopsis: 1, MissingEditorial: 1,
-			MissingThemes: 1, MissingMoods: 2, PassRate: rate(12, 24)},
+			MissingThemes: 1, MissingMoods: 2, PassRate: rate(12, 27)},
 	} {
 		got, err := r.SampleQuality(ctx, n)
 		must(t, err)
@@ -952,6 +952,10 @@ func TestQualityReports(t *testing.T) {
 	films, err = r.AssessEnrichedMovies(ctx, 1)
 	must(t, err)
 	want(t, "one film", []int{films.TotalEnriched, films.Sampled}, []int{2, 1})
+	must(t, r.UpdateMovieEnrichmentText(ctx, 950, "One. Two.", longText))
+	films, err = r.AssessEnrichedMovies(ctx, 9)
+	must(t, err)
+	want(t, "synopses with fewer than three sentences", films.SynopsisTooShort, 2)
 	shows, err := r.AssessEnrichedTVShows(ctx, 9)
 	must(t, err)
 	want(t, "shows", *shows, AssessmentReport{TotalEnriched: 1, Sampled: 1, EditorialTooShort: 1, SynopsisTooShort: 1,
@@ -962,6 +966,19 @@ func TestQualityReports(t *testing.T) {
 	films, err = r.AssessEnrichedMovies(ctx, 9)
 	must(t, err)
 	want(t, "without titles", []any{*sample, *films}, []any{QualityReport{}, AssessmentReport{}})
+}
+
+func TestSentences(t *testing.T) {
+	for text, expected := range map[string]int{
+		"One":                               1,
+		"One. Two.":                         2,
+		"One. Two. Three":                   3,
+		"One! Two? Three… Four. ":           4,
+		"“No.” She leaves... and is back.":  3,
+		"It cost 3.5 million.\nHe paid it.": 2,
+	} {
+		want(t, text, sentences(text), expected)
+	}
 }
 
 // scores returns the score of each title by its media type and number.
