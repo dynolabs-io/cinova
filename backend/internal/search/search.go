@@ -174,8 +174,9 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 		"total":   len(results),
 	}
 
-	// Results of the title search are not kept: the model may answer a minute later
-	if understood {
+	// Results of the title search are not kept: the model may answer a minute later. Neither is an
+	// empty answer: the films may still be loading
+	if understood && len(results) > 0 {
 		if err := h.redis.CacheSearchResults(r.Context(), q, country, response); err != nil {
 			log.Warn().Err(err).Msg("failed to cache search results")
 		}

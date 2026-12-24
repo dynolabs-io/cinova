@@ -123,8 +123,9 @@ func (h *HomeHandler) GetHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// A feed with rows missing is not cached, so they are back as soon as the query works
-	if data, jsonErr := json.Marshal(feed); err == nil && jsonErr == nil {
+	// A feed with rows missing is not cached, so they are back as soon as the query works. Neither
+	// is one without any row: the films may still be loading
+	if data, jsonErr := json.Marshal(feed); err == nil && jsonErr == nil && len(feed.Rows) > 0 {
 		if err := h.cache.Set(r.Context(), cacheKey, string(data), homeCacheTTL); err != nil {
 			log.Warn().Err(err).Msg("failed to cache home feed")
 		}

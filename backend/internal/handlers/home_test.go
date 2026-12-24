@@ -32,6 +32,7 @@ type fakeHomeRepo struct {
 	awardsErr    error
 	personalErr  error // for seeds and dismissals
 	err          error // for every row
+	empty        bool  // no film is loaded yet
 }
 
 func film(id int64, synopsis string) models.Movie {
@@ -45,10 +46,16 @@ func (f *fakeHomeRepo) GetNewReleases(_ context.Context, _, since, until string,
 	if since != f.since || until != f.until {
 		return nil, errors.New("wrong release window " + since + " to " + until)
 	}
+	if f.empty {
+		return nil, nil
+	}
 	return []models.Movie{film(1, ""), film(2, "A heist goes wrong.")}, nil
 }
 
 func (f *fakeHomeRepo) GetAwardedMovies(context.Context, string, int) ([]graph.AwardedMovie, error) {
+	if f.empty {
+		return nil, nil
+	}
 	return []graph.AwardedMovie{{Movie: film(3, "x"), Awards: []string{"Palme d'Or", "César"}}}, f.awardsErr
 }
 
@@ -71,6 +78,9 @@ func (f *fakeHomeRepo) GetTopNames(_ context.Context, dimension, userID, _ strin
 func (f *fakeHomeRepo) GetDiscoverMosaic(_ context.Context, _ string, filter models.DiscoverFilter, _, _ int) ([]models.Movie, error) {
 	if filter.IsZero() {
 		return nil, errors.New("home rows must be filtered")
+	}
+	if f.empty {
+		return nil, nil
 	}
 	return []models.Movie{film(5, ""), film(6, "")}, f.err
 }
@@ -230,6 +240,11 @@ func TestHomeHandler(t *testing.T) {
 		t.Fatalf("all rows failed: %d, %d feeds cached", got, feeds())
 	}
 	repo.err, repo.awardsErr = nil, nil
+	repo.empty = true
+	if got := get("US"); got != http.StatusOK || feeds() != 0 {
+		t.Fatalf("no films yet: %d, %d feeds cached", got, feeds())
+	}
+	repo.empty = false
 	if got := get("US"); got != http.StatusOK || feeds() != 1 {
 		t.Fatalf("complete feed: %d, %d feeds cached", got, feeds())
 	}
