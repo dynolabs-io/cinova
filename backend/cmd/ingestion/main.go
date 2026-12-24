@@ -99,14 +99,7 @@ func main() {
 		if *mediaType == "tvshow" || *mediaType == "all" {
 			failed = append(failed, runFullTVIngestion(ctx, tmdbClient, wikiClient, repo, *country, *minVotes, *minPopularity, limiter, load("tv"), *restart))
 		}
-		// Before the position is forgotten: a run that repeats this step does not load everything again
-		failed = append(failed, repo.AddDirectorInfluence(ctx, scoring.DefaultWeights().Prestige))
-		if errors.Join(failed...) == nil {
-			failed = append(failed, repo.ForgetLoads(ctx, loads))
-		}
-		if err := repo.Vacuum(ctx); err != nil {
-			log.Warn().Err(err).Msg("no new statistics of the titles: searches can be slow until PostgreSQL makes them itself")
-		}
+		failed = append(failed, endLoad(ctx, repo, loads, errors.Join(failed...)))
 	case "delta":
 		if *mediaType == "movie" || *mediaType == "all" {
 			failed = append(failed, runDeltaIngestion(ctx, tmdbClient, repo, wikiClient, *country, limiter))

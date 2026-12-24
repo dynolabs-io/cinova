@@ -11,6 +11,7 @@ import (
 
 	"github.com/dynolabs-io/cinova/backend/internal/enrichment"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
+	"github.com/dynolabs-io/cinova/backend/internal/scoring"
 	"github.com/dynolabs-io/cinova/backend/internal/tmdb"
 )
 
@@ -68,6 +69,25 @@ func loadAll(ctx context.Context, pos loadPositions, load string, ids []int, res
 		}
 	}
 	return nil
+}
+
+type loadEnd interface {
+	AddDirectorInfluence(ctx context.Context, weight float64) error
+	ForgetLoads(ctx context.Context, loads []string) error
+	Vacuum(ctx context.Context) error
+}
+
+// endLoad does what a full load needs once at its end. The loads keep their positions when they
+// failed, or when a step here fails: a run that repeats it does not load everything again.
+func endLoad(ctx context.Context, repo loadEnd, loads []string, failed error) error {
+	err := repo.AddDirectorInfluence(ctx, scoring.DefaultWeights().Prestige)
+	if failed == nil && err == nil {
+		err = repo.ForgetLoads(ctx, loads)
+	}
+	if err := repo.Vacuum(ctx); err != nil {
+		log.Warn().Err(err).Msg("no new statistics of the titles: searches can be slow until PostgreSQL makes them itself")
+	}
+	return err
 }
 
 // enrichAll gives every title without a synopsis one try, most popular first. Titles that got
