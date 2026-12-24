@@ -83,10 +83,10 @@ func asJSON(t *testing.T, v any) string {
 }
 
 func TestWatchlist(t *testing.T) {
-	netflixTR, netflixBuy := inUS, inUS
-	netflixTR.Country, netflixBuy.Type = "TR", "buy"
+	netflixTR, netflixBuy, netflixAds := inUS, inUS, inUS
+	netflixTR.Country, netflixBuy.Type, netflixAds.Type = "TR", "buy", "ads"
 	film := fullMovie
-	film.Providers = []models.Provider{rentUS, inUS, netflixTR, netflixBuy, inTR}
+	film.Providers = []models.Provider{rentUS, netflixAds, inUS, netflixTR, netflixBuy, inTR}
 	saved := func(ownerType, owner, mediaType string, id int64) userAction {
 		return userAction{ownerType: ownerType, ownerID: owner, kind: "SAVED", mediaType: mediaType, tmdbID: id}
 	}
@@ -104,7 +104,7 @@ func TestWatchlist(t *testing.T) {
 	}
 	wantFilm := film
 	wantFilm.Keywords, wantFilm.Themes, wantFilm.Moods, wantFilm.Cast, wantFilm.Directors, wantFilm.Awards = nil, nil, nil, nil, nil, nil
-	wantFilm.Providers = []models.Provider{offer(inTR, "flatrate"), offer(inUS, "buy"), offer(inUS, "flatrate"), offer(rentUS, "rent")} // in all countries, once each
+	wantFilm.Providers = []models.Provider{offer(inTR, "flatrate"), offer(inUS, "flatrate"), offer(inUS, "ads"), offer(inUS, "buy"), offer(rentUS, "rent")} // in all countries, once each
 	wantBare := bareMovie
 	wantBare.VerticalTrailerYouTubeKey = ""
 	wantShow := models.Movie{

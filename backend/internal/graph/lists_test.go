@@ -335,6 +335,32 @@ func TestLists(t *testing.T) {
 	})
 }
 
+// A film that is in no subscription, but free or with ads, is one that people can see.
+func TestFilmsWithoutASubscription(t *testing.T) {
+	film := func(id int64, title string, score float64, offer models.Provider) models.Movie {
+		offer.Country = "US"
+		return models.Movie{TMDBID: id, Title: title, CinovaScore: score, PosterPath: "/poster.jpg", Providers: []models.Provider{offer}}
+	}
+	r, ctx := postgresWith(t, testData{movies: []models.Movie{
+		film(1, "Charade", 90, models.Provider{ProviderID: 73, ProviderName: "Tubi TV", Type: "ads"}),
+		film(2, "Nosferatu", 80, models.Provider{ProviderID: 191, ProviderName: "Kanopy", Type: "free"}),
+		film(3, "Heat", 70, netflix),
+	}}), context.Background()
+	got, err := r.GetTrending(ctx, "US", 9)
+	must(t, err)
+	want(t, "trending", titles(got), []string{"Charade", "Nosferatu", "Heat"})
+	want(t, "with the service", got[0].Providers, []models.Provider{{ProviderID: 73, ProviderName: "Tubi TV", Type: "ads"}})
+	got, err = r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{Provider: "Tubi TV"}, 9, 0)
+	must(t, err)
+	want(t, "Discover by service", titles(got), []string{"Charade"})
+	found, err := r.SearchTitles(ctx, SearchFilter{Providers: []string{"kanopy"}}, "US", 9)
+	must(t, err)
+	want(t, "search by service", namesOf(found), []string{"Nosferatu"})
+	names, err := r.GetTopNames(ctx, "provider", "", "US", 9)
+	must(t, err)
+	want(t, "subscriptions for Home", names, []string{"Netflix"})
+}
+
 // Films that are equal in everything a list sorts by.
 func TestTiesInLists(t *testing.T) {
 	d := testData{}

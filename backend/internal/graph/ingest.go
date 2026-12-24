@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -82,7 +83,8 @@ func (r *Repository) inTx(ctx context.Context, do func(tx pgx.Tx) error) error {
 
 // UpsertMovie stores a film as TMDB describes it now, all of it or nothing. What TMDB and
 // Wikidata leave out does not erase what is known: lists, critic scores, the plot and our own
-// texts. Its points for the influence of the directors stay too.
+// texts. Only offers do end: those in m.ProvidersCountry that are not in m.Providers are deleted.
+// Its points for the influence of the directors stay too.
 func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 	var b pgx.Batch
 	b.Queue(`
@@ -128,7 +130,7 @@ func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 	queueSearchText(&b, "movie", m.TMDBID, m.Title, m.Overview)
 	queueGenres(&b, "movie", m.TMDBID, m.Genres)
 	queuePeople(&b, "movie", m.TMDBID, m.Cast, m.Directors, nil)
-	queueProviders(&b, "movie", m.TMDBID, countries(m.Providers), m.Providers)
+	queueProviders(&b, "movie", m.TMDBID, m.ProvidersCountry, m.Providers)
 	if err := r.send(ctx, &b); err != nil {
 		return fmt.Errorf("UpsertMovie %d: %w", m.TMDBID, err)
 	}
@@ -171,7 +173,7 @@ func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 	queueSearchText(&b, "tv", s.TMDBID, s.Name, s.Overview)
 	queueGenres(&b, "tv", s.TMDBID, s.Genres)
 	queuePeople(&b, "tv", s.TMDBID, s.Cast, nil, s.Creators)
-	queueProviders(&b, "tv", s.TMDBID, countries(s.Providers), s.Providers)
+	queueProviders(&b, "tv", s.TMDBID, s.ProvidersCountry, s.Providers)
 	if err := r.send(ctx, &b); err != nil {
 		return fmt.Errorf("UpsertTVShow %d: %w", s.TMDBID, err)
 	}
@@ -284,8 +286,9 @@ func queuePeople(b *pgx.Batch, mediaType string, tmdbID int64, cast, directors, 
 		ORDER BY role, person_id, place DESC`, mediaType, tmdbID, roles, ids, characters, billing)
 }
 
-// queueProviders replaces the providers of a title in the given countries.
-func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, inCountries []string, offers []models.Provider) {
+// queueProviders replaces the providers of a title in the given country, also by none, and in every
+// country of the offers. No offer is without a country, so "" stands for no country.
+func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, country string, offers []models.Provider) {
 	ids, names, lower, keys := []int64{}, []string{}, []string{}, []string{}
 	logos, priorities, types := []string{}, []int{}, []string{}
 	for _, p := range offers {
@@ -304,7 +307,8 @@ func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, inCountries []
 		WHERE (p.name, p.name_lower, p.name_key, p.logo_path, p.display_priority) IS DISTINCT FROM
 		      (excluded.name, excluded.name_lower, excluded.name_key, excluded.logo_path, excluded.display_priority)`,
 		ids, names, lower, keys, logos, priorities)
-	b.Queue(`DELETE FROM title_providers WHERE media_type = $1 AND tmdb_id = $2 AND country = ANY($3)`, mediaType, tmdbID, inCountries)
+	b.Queue(`DELETE FROM title_providers WHERE media_type = $1 AND tmdb_id = $2 AND country = ANY($3)`,
+		mediaType, tmdbID, append(countries(offers), clean(country)))
 	b.Queue(`
 		INSERT INTO title_providers (media_type, tmdb_id, country, provider_id, type)
 		SELECT DISTINCT $1::text, $2::bigint, country, id, type
@@ -336,7 +340,7 @@ func (r *Repository) UpsertProvider(ctx context.Context, tmdbID int, mediaType s
 				offers[i].Country = country
 			}
 			var b pgx.Batch
-			queueProviders(&b, mediaType, int64(tmdbID), []string{clean(country)}, offers)
+			queueProviders(&b, mediaType, int64(tmdbID), country, offers)
 			return tx.SendBatch(ctx, &b).Close()
 		})
 	}
@@ -590,7 +594,7 @@ func (r *Repository) sampleTitles(ctx context.Context, rest string, args ...any)
 			WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND n.kind = '` + kind + `')`
 	}
 	rows, _ := r.pool.Query(ctx, `
-		SELECT t.title, t.overview, t.wikidata_id, t.plot_summary, t.cinova_synopsis, t.cinova_editorial, t.cinova_score,
+		SELECT t.title, t.overview, t.wikidata_id, `+plotOfTitle+`, t.cinova_synopsis, t.cinova_editorial, t.cinova_score,
 		       `+hasTag("theme")+`, `+hasTag("mood")+`,
 		       EXISTS (SELECT 1 FROM title_providers x
 		               WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND x.country = 'US')
@@ -638,7 +642,6 @@ func (r *Repository) SampleQuality(ctx context.Context, n int) (*QualityReport, 
 		all.check(!t.hasThemes, &rep.MissingThemes)
 		all.check(!t.hasMoods, &rep.MissingMoods)
 	}
-	all.checks = 8 * len(sample) // not 9, as it always was: the limit for an alarm fits to it
 	rep.PassRate = all.rate()
 	return rep, nil
 }
@@ -692,11 +695,18 @@ func (r *Repository) assessEnriched(ctx context.Context, mediaType string, n int
 		} else if t.editorial != "" {
 			content.check(words < 150, &rep.EditorialTooShort)
 		}
-		content.check(len(strings.Split(strings.TrimSpace(t.synopsis), ".")) < 3, &rep.SynopsisTooShort)
+		content.check(sentences(t.synopsis) < 3, &rep.SynopsisTooShort)
 	}
 	overall := passRate{phase1.checks + phase2.checks + content.checks, phase1.failures + phase2.failures + content.failures}
 	rep.PassRatePhase1, rep.PassRatePhase2, rep.PassRateContent, rep.PassRateOverall = phase1.rate(), phase2.rate(), content.rate(), overall.rate()
 	return rep, nil
+}
+
+var sentenceEnd = regexp.MustCompile(`[.!?…]["'”’)]*\s+`)
+
+// sentences counts the sentences of a text. An abbreviation such as "Dr. No" counts as an end too.
+func sentences(text string) int {
+	return len(sentenceEnd.Split(strings.TrimSpace(text), -1))
 }
 
 // GetMoviesWithoutVerticalTrailer returns the most popular films that have a trailer and for
@@ -721,18 +731,19 @@ func (r *Repository) SetVerticalTrailerKey(ctx context.Context, tmdbID int, vert
 	return nil
 }
 
-// GetMoviesWithoutPlot returns the most popular films that Wikidata knows and that have no plot.
-func (r *Repository) GetMoviesWithoutPlot(ctx context.Context, limit int) ([]models.Movie, error) {
+// GetMoviesWithoutPlot returns the most popular films that Wikidata knows and that have neither a
+// plot nor the mark NoPlot. It leaves out the films in except.
+func (r *Repository) GetMoviesWithoutPlot(ctx context.Context, except []int64, limit int) ([]models.Movie, error) {
 	movies, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t
-		WHERE t.media_type = 'movie' AND t.wikidata_id <> '' AND t.plot_summary = ''
-		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $1`, limit)
+		WHERE t.media_type = 'movie' AND t.wikidata_id <> '' AND t.plot_summary = '' AND t.tmdb_id <> ALL($1)
+		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $2`, orEmpty(except), limit)
 	if err != nil {
 		return nil, fmt.Errorf("GetMoviesWithoutPlot: %w", err)
 	}
 	return movies, nil
 }
 
-// UpdateMoviePlotSummary stores the plot of a film.
+// UpdateMoviePlotSummary stores the plot of a film, or NoPlot.
 func (r *Repository) UpdateMoviePlotSummary(ctx context.Context, tmdbID int64, plotSummary string) error {
 	err := r.exec(ctx, `UPDATE titles SET plot_summary = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
 		cleanValues(tmdbID, plotSummary)...)

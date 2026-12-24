@@ -226,7 +226,8 @@ func (r *Repository) GetSimilarMovies(ctx context.Context, seedID int64, userID,
 
 // GetTopNames returns the most common names on a taste dimension: "provider", "theme" or "mood".
 // With a user ID it counts the films that user liked or saved. Without one it counts all good
-// films that are available in the country.
+// films that are available in the country. A provider counts for what is in its subscription: nearly
+// every film is for rent somewhere, and a free service is no sign of what somebody uses.
 func (r *Repository) GetTopNames(ctx context.Context, dimension, userID, country string, limit int) ([]string, error) {
 	links, ok := map[string]string{
 		"provider": providersOfTitle + ` AND x.type = 'flatrate'`,
