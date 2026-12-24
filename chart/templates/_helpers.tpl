@@ -93,12 +93,11 @@ app.kubernetes.io/component: {{ .component }}
 
 {{- /*
 cinova.clients: what the API and each job need besides PostgreSQL, by name, as JSON: keys (of
-cinova.secrets, from outside) and hosts. The API runs without each of its keys, a job only without its
-extra ones. The API calls YouTube only with that key.
+cinova.secrets, from outside) and hosts. The API runs without its key, a job only without its extra
+ones. As this chart sets it up, the API calls no host outside the cluster.
 */ -}}
 {{- define "cinova.clients" -}}
-{{- $hosts := ternary .Values.api.hosts list .Values.credentials.youtube.enabled }}
-{{- $clients := dict "api" (dict "keys" (list "model-key" "youtube") "hosts" $hosts) }}
+{{- $clients := dict "api" (dict "keys" (list "model-key") "hosts" list) }}
 {{- range $name, $job := .Values.ingestion.jobs }}
 {{- $_ := set $clients $name (dict "keys" (concat ($job.keys | default list) ($job.extra | default list)) "hosts" ($job.hosts | default list)) }}
 {{- end }}

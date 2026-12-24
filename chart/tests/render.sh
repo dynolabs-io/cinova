@@ -106,12 +106,12 @@ same "the API admits the shared gateway and the function test on 8080, and no ot
   "api ingress:8080 function-test:8080"
 same "each client reaches its hosts, on 443" \
   "$(q on "$CNP | $COMPONENT + \":\" + ([.spec.egress[] | select(has(\"toFQDNs\")) | ([.toFQDNs[] | .matchName // .matchPattern] | join(\",\")) + \":\" + .toPorts[0].ports[0].port] | join(\";\"))")" \
-  "api:www.googleapis.com:443 delta:api.themoviedb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 enrich: full:api.themoviedb.org,files.tmdb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 function-test: notify:api.themoviedb.org,exp.host:443 vertical-trailers:www.googleapis.com:443"
+  "api: delta:api.themoviedb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 enrich: full:api.themoviedb.org,files.tmdb.org,query.wikidata.org,www.wikidata.org,*.wikipedia.org:443 function-test: notify:api.themoviedb.org,exp.host:443 vertical-trailers:www.googleapis.com:443"
 # 53 cluster DNS, 5432 PostgreSQL, 6379 the cache, 8080 the model gateway (for the function test the
 # API), 4317 the collector, 443 the hosts above
 same "each client reaches what it needs" \
   "$(q on "$CNP | $COMPONENT + \":\" + ([.spec.egress[].toPorts[0].ports[0].port] | join(\",\"))")" \
-  "api:53,5432,6379,8080,4317,443 delta:53,5432,4317,443 enrich:53,5432,6379,8080,4317 full:53,5432,4317,443 function-test:53,8080 notify:53,5432,4317,443 vertical-trailers:53,5432,4317,443"
+  "api:53,5432,6379,8080,4317 delta:53,5432,4317,443 enrich:53,5432,6379,8080,4317 full:53,5432,4317,443 function-test:53,8080 notify:53,5432,4317,443 vertical-trailers:53,5432,4317,443"
 same "no policy opens an address range or the world" "$(grep -c -E 'ipBlock|toCIDR|toEntities' "$TMP/on.yaml" || true)" 0
 
 echo "L  links"
@@ -159,7 +159,7 @@ same "the other classes: file, path, field" \
 # settings and mounts <render>: per client the secrets its settings name, and those it mounts
 settings() { q "$1" "select(.kind == \"ConfigMap\") | select(.data | has(\"AXON_URL\")) | $COMPONENT + \":\" + ([.data | to_entries | .[] | select(.key == \"*_FILE\") | .value | sub(\"^/var/run/secrets/openova/(.*)/value\$\", \"\${1}\")] | sort | join(\",\"))"; }
 mounts() { q "$1" "$CLIENTS | $COMPONENT + \":\" + ([$SPEC | .containers[0].volumeMounts[] | select(.mountPath == \"/var/run/secrets/openova/*\") | .mountPath | sub(\"^/var/run/secrets/openova/\", \"\")] | sort | join(\",\"))"; }
-WANT="api:jwt-secret,model-key,valkey-password,youtube delta:jwt-secret,tmdb enrich:jwt-secret,model-key,valkey-password full:jwt-secret,tmdb notify:expo,jwt-secret,tmdb vertical-trailers:jwt-secret,youtube"
+WANT="api:jwt-secret,model-key,valkey-password delta:jwt-secret,tmdb enrich:jwt-secret,model-key,valkey-password full:jwt-secret,tmdb notify:expo,jwt-secret,tmdb vertical-trailers:jwt-secret,youtube"
 same "each client names the secrets it uses" "$(settings on)" "$WANT"
 same "and mounts them" "$(mounts on)" "$WANT"
 same "and the database login" "$(n on "$CLIENTS | $SPEC | .containers[0].volumeMounts[] | select(.mountPath == \"/bindings/db\")")" 6
@@ -199,7 +199,7 @@ moves() {  # moves <the pods and secrets with another class> <helm flags>
   same "$* gives another class to: ${want:-none}" "$(comm -13 "$TMP/on.uses" "$TMP/moved.uses" | cut -d' ' -f1 | paste -sd' ')" "$want"
   same "  and each is there" "$(links moved faults)" ""
 }
-same "six clients and the cache mount 23 files or folders" "$(wc -l <"$TMP/on.uses")" 23
+same "six clients and the cache mount 22 files or folders" "$(wc -l <"$TMP/on.uses")" 22
 moves "" --set models.chat=other,cache.maxmemory=64mb
 moves "api:jwt-secret delta:jwt-secret enrich:jwt-secret full:jwt-secret notify:jwt-secret vertical-trailers:jwt-secret" --set generatedSecrets.jwt-secret.epoch=2
 moves "api:valkey-password enrich:valkey-password valkey:valkey-password" --set generatedSecrets.valkey-password.epoch=2
@@ -246,7 +246,6 @@ for name in DATABASE_BINDING_DIR REDIS_URL JWT_SECRET AXON_URL; do
 done
 same "no setting names one and no pod mounts one" "$(settings bare) $(mounts bare)" "$BARE $BARE"
 same "and whatever one object names in another is there" "$(links bare faults)" ""
-same "the API does not reach YouTube" "$(q bare "$CNP | select($COMPONENT == \"api\") | .spec.egress[] | select(has(\"toFQDNs\")) | .toFQDNs[].matchName")" ""
 same "the jobs that need one are suspended" "$(suspended bare)" "cinova-delta cinova-enrich cinova-full cinova-notify cinova-vertical-trailers"
 render nomodel --set modelKey.enabled=false
 same "without the model key: enrich" "$(suspended nomodel)" "cinova-enrich"

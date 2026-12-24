@@ -59,8 +59,6 @@ api:
   # The platform builds and signs both images of Cinova and writes tag and digest here. Without a tag a
   # bound release does not render.
   image: {repository: ghcr.io/openova-io/openova/cinova-api, tag: "", digest: ""}
-  # The hosts outside the cluster it calls on 443: YouTube, for the format of a trailer.
-  hosts: [www.googleapis.com]
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {cpu: 500m, memory: 512Mi}
