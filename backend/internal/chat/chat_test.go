@@ -122,7 +122,7 @@ func TestTheModelReadsWhereAFilmStreams(t *testing.T) {
 	offer := func(name, kind string) models.Provider { return models.Provider{ProviderName: name, Type: kind} }
 	films := []models.MovieSummary{
 		{TMDBID: 1, Title: "Charade", Providers: []models.Provider{offer("Tubi", "ads"), offer("Kanopy", "free"), offer("Apple", "rent"), offer("Apple", "buy")}},
-		{TMDBID: 2, Title: "Heat", Providers: []models.Provider{offer("Hulu", "ads"), offer("Hulu", "flatrate"), offer("Netflix", "flatrate"), offer("Roku", "ads"), offer("Roku", "free")}},
+		{TMDBID: 2, Title: "Heat", Providers: []models.Provider{offer("Hulu", "ads"), offer("Hulu", "flatrate"), offer("Netflix", "flatrate"), offer("Netflix", "ads"), offer("Roku", "ads"), offer("Roku", "free")}},
 		{TMDBID: 3, Title: "Ronin", Providers: []models.Provider{offer("Apple", "rent")}},
 	}
 	intent := says(`{"needs_clarification":false}`)

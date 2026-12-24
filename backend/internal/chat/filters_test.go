@@ -15,6 +15,7 @@ func TestFilters(t *testing.T) {
 		"nothing":                   {f{}, f{MinScore: 55}},
 		"genre in small letters":    {f{Genres: []string{"crime", " SCI-FI"}}, f{Genres: []string{"Crime", "Science Fiction"}, MinScore: 55}},
 		"genre in its own letters":  {f{Genres: []string{"Science Fiction"}}, f{Genres: []string{"Science Fiction"}, MinScore: 55}},
+		"genre the model has not":   {f{Genres: []string{"TV movie"}}, f{Genres: []string{"TV Movie"}, MinScore: 55}},
 		"no genre, but a theme":     {f{Genres: []string{"Noir"}, Themes: []string{"Revenge"}}, f{Themes: []string{"Revenge", "Noir"}, MinScore: 55}},
 		"a theme beside a genre":    {f{Genres: []string{"Noir", "crime"}}, f{Genres: []string{"Crime"}, MinScore: 55}},
 		"empty texts":               {f{Genres: []string{""}, Themes: []string{"", " "}, Moods: []string{""}, Providers: []string{""}}, f{MinScore: 55}},

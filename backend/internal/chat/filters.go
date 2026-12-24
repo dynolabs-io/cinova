@@ -9,7 +9,7 @@ import (
 
 // filmGenres has the names that TMDB gives the genres of films.
 var filmGenres = func() map[string]string {
-	m := map[string]string{"sci-fi": "Science Fiction"}
+	m := map[string]string{"sci-fi": "Science Fiction", "tv movie": "TV Movie"}
 	for _, g := range strings.Split(axon.Genres, ", ") {
 		m[strings.ToLower(g)] = g
 	}
