@@ -33,7 +33,32 @@ Until the move:
 
 ## Result
 
-RESULT-OF-THE-PROOF: numbers of the comparison, and the commit that holds its code.
+The comparison passed on 2026-12-24 with a generated catalogue of 30,006 titles in both databases. Its code is in commit `cdd404e`, not in the current tree.
+
+- Every answer had the same content, and the same order where Neo4j has one, except where PostgreSQL differs on purpose: it returns the creators and keywords of a show and the year of a person's film, which the Neo4j version left out, and it does not put films without a date first in Reels.
+- All 30,006 scores were equal.
+- Of every timed method, 100 of 100 calls were in time. The slowest ones and recommendations, in milliseconds:
+
+| Method | PostgreSQL, median / 95th | Neo4j, median / 95th |
+|---|---|---|
+| Similar films | 74.1 / 158.0 | 257.0 / 418.7 |
+| Chat candidates | 34.4 / 119.7 | 45.9 / 285.6 |
+| Top names (services, themes, moods) | 2.0 / 111.3 | 109.5 / 243.9 |
+| Search | 40.7 / 90.3 | 156.8 / 1131.2 |
+| Popular | 39.1 / 80.9 | 144.6 / 269.4 |
+| Discover without a filter | 43.8 / 70.3 | 249.1 / 323.2 |
+| Discover with a filter | 6.4 / 62.9 | 126.2 / 416.7 |
+| Awarded films | 35.2 / 48.3 | 50.5 / 94.7 |
+| Reels, the only one slower than before | 24.8 / 30.5 | 6.8 / 13.5 |
+| New releases | 6.1 / 15.8 | 58.7 / 114.2 |
+| Trending | 4.5 / 10.4 | 93.3 / 156.2 |
+| Recommendations | 4.4 / 9.3 | 1032.3 / 1584.1 |
+
+All others stayed under 7 ms at the 95th. PostgreSQL ran without `fsync`, so the times of writes do not hold the wait for the disk.
+
+The comparison was tried on 59 deliberate mistakes in the PostgreSQL version and noticed 57. It does not see that Neo4j loses the picture of a show's creator, nor a mark that no method shows.
+
+It does not cover real TMDB data, many people at once, or a database with half a processor and 512 MB. The data also avoids cases in which the two differ by design or Neo4j has no rule: equal ranks (PostgreSQL has a rule and a test of its own), other small letters for a capital İ and for Greek, unknown media types, awards and offers that the loaders never write, actions without an owner, dates after 2100, genres and people that a title loses, a person who comes again without a picture, renamed keywords, and methods that nothing calls.
 
 Neo4j, its settings and the nightly copy are removed from the code. Nothing was moved: an installation loads the films again ([RUNBOOKS.md](../RUNBOOKS.md#from-a-version-with-neo4j)).
 
