@@ -12,6 +12,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/enrichment"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/scoring"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 	"github.com/dynolabs-io/cinova/backend/internal/tmdb"
 )
 
@@ -114,6 +115,8 @@ func enrichAll(ctx context.Context, mediaType string, batch func(triedBefore tim
 				break
 			}
 			total += stored
+			telemetry.JobTitles("enrich-only", true, stored)
+			telemetry.JobTitles("enrich-only", false, taken-stored)
 			if stored > 0 {
 				failures = 0
 				log.Info().Str("media_type", mediaType).Int("enriched", total).

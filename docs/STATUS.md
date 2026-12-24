@@ -51,6 +51,7 @@
 | `internal/search` | Request → checked filter → fixed query | 🟢 |
 | `internal/store` | PG + Valkey | 🟢 |
 | `internal/streaming` | Watch providers + deep links | 🟡 (#46, #90, #91) |
+| `internal/telemetry` | JSON log, traces and metrics over OTLP | 🟡 (tested, never sent to the collector of a cluster) |
 | `internal/tmdb` | TMDB client | 🟢 |
 | `internal/wikidata` | Wikidata SPARQL | 🟢 |
 | `internal/workflow` | Workflow orchestration | 🟢 |

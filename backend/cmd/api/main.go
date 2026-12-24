@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
-	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/auth"
@@ -24,22 +23,17 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/langflow"
 	"github.com/dynolabs-io/cinova/backend/internal/search"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 	"github.com/dynolabs-io/cinova/backend/internal/workflow"
 )
 
 func main() {
+	defer telemetry.Start("cinova-api")()
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatal().Err(err).Msg("failed to load config")
 	}
-
-	// Configure zerolog
-	level, err := zerolog.ParseLevel(cfg.LogLevel)
-	if err != nil {
-		level = zerolog.InfoLevel
-	}
-	zerolog.SetGlobalLevel(level)
-	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339})
 
 	ctx := context.Background()
 
@@ -79,10 +73,10 @@ func main() {
 			log.Warn().Err(err).Msg("batch jobs cannot see that the model is in use")
 		}
 	})
-	searchHandler := search.NewHandler(repo, rdb, cfg, modelCalls)
+	searchHandler := search.NewHandler(repo, rdb, cfg, telemetry.ModelCalls("search", modelCalls))
 
 	// Chat service
-	chatSvc := chat.New(repo, pg, cfg, modelCalls)
+	chatSvc := chat.New(repo, pg, cfg, telemetry.ModelCalls("chat", modelCalls))
 
 	// Langflow client (optional — preferred runtime when LANGFLOW_URL + LANGFLOW_FLOW_ID are set)
 	var langflowClient *langflow.Client
@@ -117,7 +111,7 @@ func main() {
 	// Standard middleware
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
-	r.Use(zerologMiddleware)
+	r.Use(telemetry.Requests)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Timeout(90 * time.Second))
 
@@ -239,22 +233,4 @@ func main() {
 		log.Error().Err(err).Msg("graceful shutdown failed")
 	}
 	log.Info().Msg("server stopped")
-}
-
-// zerologMiddleware logs each request with zerolog.
-func zerologMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-		next.ServeHTTP(ww, r)
-		log.Info().
-			Str("method", r.Method).
-			Str("path", r.URL.Path).
-			Str("remote", r.RemoteAddr).
-			Str("request_id", middleware.GetReqID(r.Context())).
-			Int("status", ww.Status()).
-			Int("bytes", ww.BytesWritten()).
-			Dur("duration", time.Since(start)).
-			Msg("request")
-	})
 }

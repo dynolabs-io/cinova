@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 const (
@@ -41,7 +43,7 @@ func NewTransport(maxCalls int, limit time.Duration, before func(context.Context
 		slots:  make(chan struct{}, max(maxCalls, 1)),
 		limit:  limit,
 		before: before,
-		base:   http.DefaultTransport,
+		base:   telemetry.Outgoing{},
 		pause: func(attempt int) time.Duration {
 			limit := min(time.Second<<attempt, maxPause)
 			return limit/2 + rand.N(limit/2)
@@ -54,10 +56,8 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	failed := false
 	for attempt := 0; ; attempt++ {
 		t.before(ctx)
-		select {
-		case t.slots <- struct{}{}:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		if err := t.takeSlot(ctx); err != nil {
+			return nil, err
 		}
 		callCtx, cancel := context.WithTimeout(ctx, t.limit)
 		release := sync.OnceFunc(func() { cancel(); <-t.slots })
@@ -95,6 +95,17 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+}
+
+func (t *Transport) takeSlot(ctx context.Context) error {
+	start := time.Now()
+	defer func() { telemetry.ModelSlotWaited(ctx, time.Since(start)) }()
+	select {
+	case t.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

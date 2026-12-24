@@ -14,6 +14,7 @@ import (
 
 	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 // STTHandler handles speech-to-text transcription via Groq Whisper.
@@ -26,7 +27,7 @@ type STTHandler struct {
 func NewSTTHandler(cfg *config.Config) *STTHandler {
 	return &STTHandler{
 		cfg:    cfg,
-		client: &http.Client{Timeout: 30 * time.Second},
+		client: &http.Client{Timeout: 30 * time.Second, Transport: telemetry.Outgoing{}},
 	}
 }
 
@@ -61,7 +62,7 @@ func (h *STTHandler) Transcribe(w http.ResponseWriter, r *http.Request) {
 	// Forward to Groq Whisper
 	transcript, err := h.callGroqWhisper(audioBytes, header.Filename)
 	if err != nil {
-		log.Error().Err(err).Msg("stt: groq whisper failed")
+		log.Error().Err(err).Ctx(r.Context()).Msg("stt: groq whisper failed")
 		http.Error(w, `{"error":"transcription failed"}`, http.StatusInternalServerError)
 		return
 	}

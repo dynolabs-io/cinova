@@ -41,6 +41,18 @@ Tests that need a database or the cache are skipped unless they get one. **Use d
 TEST_DATABASE_URL=postgres://… TEST_REDIS_URL=redis://… go test -race ./...
 ```
 
+### Traces and metrics on your machine
+
+`LOG_FORMAT=text` makes the log readable for a person. To see traces and metrics, start a collector with Grafana behind it and give its address to the program:
+
+```bash
+docker run --rm -p 3000:3000 -p 4317:4317 grafana/otel-lgtm
+
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 OTEL_TRACES_SAMPLER=always_on OTEL_METRIC_EXPORT_INTERVAL=5000 go run ./cmd/api
+```
+
+Open Grafana on `http://localhost:3000`: the traces are in Tempo, the metrics in Prometheus.
+
 ### Mobile
 
 **Prerequisites:** Node.js 20+, Expo CLI.
@@ -122,6 +134,9 @@ All settings are environment variables (`backend/internal/config/config.go`). A 
 | `REDIS_URL`, `REDIS_PASSWORD_FILE` | Address of the cache, and the file with its password |
 | `AXON_CHAT_MODEL`, `AXON_SEARCH_MODEL`, `AXON_ENRICHMENT_MODEL` | Model names, as the gateway in `AXON_URL` knows them. `AXON_MODEL` was never used and is gone |
 | `AXON_MAX_CALLS` | How many model calls one process runs at once, 4 by default. The gateway is shared: with more than one API pod the limit counts per pod. The ingestion program always runs one |
+| `LOG_LEVEL`, `LOG_FORMAT` | `info` if not set; `text` for lines that a person can read, JSON if not set |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Address of the OpenTelemetry Collector for traces and metrics, `http://<service>:4317`. Only gRPC. Nothing is sent if not set |
+| `OTEL_*` | The other [standard variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), for example `OTEL_TRACES_SAMPLER` (one trace in four if not set), `OTEL_METRIC_EXPORT_INTERVAL` (a minute) and `OTEL_RESOURCE_ATTRIBUTES=service.version=<version>`, which wins over the version of the build |
 | `TEMPORAL_ADDRESS`, `TEMPORAL_NAMESPACE` | The namespace is `default` if not set |
 
 Files are read once, at the start. After a password changes, restart the service. The ingestion worker answers `/healthz` and `/readyz` on `PORT` (8080), like the API.
@@ -208,6 +223,15 @@ Do the equivalent edit on the ingestion CronJob manifests if the bad SHA also af
 The Kubernetes CronJob manifests for each mode live in `openova-private/clusters/contabo-mkt/apps/cinova/cronjobs/`.
 
 A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer.
+
+The numbers of a job stop with its end, and a run that cannot start (no database, a missing setting) sends none. So an alarm has to look back. In PromQL, a nightly load that did not succeed for a day and a half, or not at all in the last seven days:
+
+```
+time() - max(last_over_time(cinova_job_last_success_timestamp_seconds{mode="delta"}[7d])) > 36 * 3600
+  or absent_over_time(cinova_job_last_success_timestamp_seconds{mode="delta"}[7d])
+```
+
+`cinova_job_titles_total` begins anew with each run: use `max_over_time`, not `increase`.
 
 ### An empty database
 
