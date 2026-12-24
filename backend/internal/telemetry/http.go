@@ -51,6 +51,9 @@ func Requests(next http.Handler) http.Handler {
 			if rc := chi.RouteContext(ctx); rc != nil {
 				route = cmp.Or(rc.RoutePattern(), route)
 			}
+			if status >= http.StatusInternalServerError && errors.Is(ctx.Err(), context.Canceled) {
+				status = 499 // the person left, and what failed because of that is no failure of ours
+			}
 
 			span.SetName(method + " " + route)
 			span.SetAttributes(semconv.HTTPRequestMethodKey.String(method), semconv.HTTPRoute(route), semconv.HTTPResponseStatusCode(status))
@@ -132,15 +135,16 @@ func (m modelCalls) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	resp, err := m.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
-		end(reason(err), err)
+		end(reason(ctx, err), err)
 		return nil, err
 	}
-	resp.Body = &modelAnswer{ReadCloser: resp.Body, outcome: strconv.Itoa(resp.StatusCode), end: end}
+	resp.Body = &modelAnswer{ReadCloser: resp.Body, ctx: ctx, outcome: strconv.Itoa(resp.StatusCode), end: end}
 	return resp, nil
 }
 
 type modelAnswer struct {
 	io.ReadCloser
+	ctx     context.Context
 	outcome string
 	err     error
 	once    sync.Once
@@ -150,7 +154,7 @@ type modelAnswer struct {
 func (a *modelAnswer) Read(p []byte) (int, error) {
 	n, err := a.ReadCloser.Read(p)
 	if err != nil && err != io.EOF {
-		a.outcome, a.err = reason(err), err
+		a.outcome, a.err = reason(a.ctx, err), err
 	}
 	return n, err
 }
@@ -160,10 +164,22 @@ func (a *modelAnswer) Close() error {
 	return a.ReadCloser.Close()
 }
 
-// reason puts the failure of a call into one of three words.
-func reason(err error) string {
+// ModelBrokeOff counts a call as broken although its status was 200, because a stream tells its
+// failures inside. answer is the body of the response.
+func ModelBrokeOff(answer io.Reader, err error) {
+	if a, ok := answer.(*modelAnswer); ok && a.err == nil {
+		a.outcome, a.err = "broken", err
+	}
+}
+
+// reason puts the failure of a call into one of three words. The error alone does not tell a
+// timeout: when the limit of an http.Client ends, it can also be "request canceled".
+func reason(ctx context.Context, err error) string {
 	var late net.Error
+	deadline, limited := ctx.Deadline()
 	switch {
+	case limited && !time.Now().Before(deadline):
+		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "cancelled"
 	case errors.As(err, &late) && late.Timeout():

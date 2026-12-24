@@ -27,6 +27,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/langfuse"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
+	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
 )
 
 const (
@@ -275,7 +276,7 @@ func (s *Service) Chat(
 	// ── Pass 1: extract intent ─────────────────────────────────────────────
 	intent, _, err := s.extractIntent(ctx, history, newMessage)
 	if err != nil {
-		log.Warn().Err(err).Msg("chat: intent extraction failed, using defaults")
+		log.Warn().Err(err).Ctx(ctx).Msg("chat: intent extraction failed, using defaults")
 		intent = &intentResult{MinScore: defaultMinScore}
 	}
 
@@ -315,7 +316,7 @@ func (s *Service) Chat(
 	// ── Pass 2: write recommendations ─────────────────────────────────────
 	recOut, err := s.writeRecommendations(ctx, history, newMessage, userCtx, candidates, country, filters.Providers, providerDropped)
 	if err != nil {
-		log.Error().Err(err).Msg("chat: recommendation generation failed")
+		log.Error().Err(err).Ctx(ctx).Msg("chat: recommendation generation failed")
 		// Graceful fallback: return candidate titles without AI commentary
 		recOut = s.buildFallbackResponse(candidates)
 	}
@@ -568,10 +569,10 @@ func DisplayReply(stored string) string {
 // Errors are logged but not returned — persistence failure should not block the user.
 func (s *Service) PersistMessages(ctx context.Context, owner models.ChatOwner, convID, userMsg, assistantMsg string) {
 	if _, err := s.pg.SaveChatMessage(ctx, owner, convID, "user", userMsg); err != nil {
-		log.Warn().Err(err).Msg("chat: failed to save user message")
+		log.Warn().Err(err).Ctx(ctx).Msg("chat: failed to save user message")
 	}
 	if _, err := s.pg.SaveChatMessage(ctx, owner, convID, "assistant", assistantMsg); err != nil {
-		log.Warn().Err(err).Msg("chat: failed to save assistant message")
+		log.Warn().Err(err).Ctx(ctx).Msg("chat: failed to save assistant message")
 	}
 }
 
@@ -617,7 +618,7 @@ func (s *Service) StreamChat(
 	trace.IntentEnd = time.Now()
 	trace.IntentInput = intentMessages // full messages array — visible in Langfuse
 	if err != nil {
-		log.Warn().Err(err).Msg("chat stream: intent extraction failed, using defaults")
+		log.Warn().Err(err).Ctx(ctx).Msg("chat stream: intent extraction failed, using defaults")
 		intent = &intentResult{MinScore: defaultMinScore}
 		trace.IntentOutput = map[string]string{"error": err.Error()}
 	} else {
@@ -698,7 +699,7 @@ func (s *Service) StreamChat(
 	trace.RecommendStart = recommendStart
 	trace.RecommendEnd = time.Now()
 	if err != nil {
-		log.Error().Err(err).Msg("chat stream: axon error, sending fallback")
+		log.Error().Err(err).Ctx(ctx).Msg("chat stream: axon error, sending fallback")
 		trace.Error = err.Error()
 		s.tracer.Send(trace)
 		text := s.buildFallbackResponse(candidates).Reply
@@ -716,7 +717,7 @@ func (s *Service) StreamChat(
 	// Parse recommendations JSON
 	var recs []recEntry
 	if err := json.Unmarshal([]byte(recJSONStr), &recs); err != nil {
-		log.Warn().Err(err).Int("bytes", len(recJSONStr)).Msg("chat stream: parse recs failed, sending candidates as-is")
+		log.Warn().Err(err).Ctx(ctx).Int("bytes", len(recJSONStr)).Msg("chat stream: parse recs failed, sending candidates as-is")
 	}
 
 	// Map recs to enriched candidates
@@ -968,10 +969,11 @@ func (s *Service) streamAxonToSSE(
 	}
 	if finish != "stop" && finish != "length" || strings.TrimSpace(full) == "" {
 		err := fmt.Errorf("axon stream broke off: finish reason %q, %s", finish, failure)
+		telemetry.ModelBrokeOff(resp.Body, err)
 		if !foundSep {
 			return strings.TrimSpace(full[:sentBytes]), "", err
 		}
-		log.Warn().Err(err).Msg("chat stream: the introduction is whole, the recommendations are not")
+		log.Warn().Err(err).Ctx(ctx).Msg("chat stream: the introduction is whole, the recommendations are not")
 	}
 
 	if !foundSep {
@@ -1039,13 +1041,13 @@ func (s *Service) fetchCandidates(ctx context.Context, filters graph.ChatFilters
 	var err error
 	candidates, err = s.repo.GetChatCandidates(ctx, filters, country)
 	if err != nil {
-		log.Error().Err(err).Msg("chat: candidate query failed")
+		log.Error().Err(err).Ctx(ctx).Msg("chat: candidate query failed")
 		candidates = []models.MovieSummary{}
 	}
 
 	// Tier 2: keep provider, relax content filters
 	if len(candidates) < 3 && len(filters.Providers) > 0 {
-		log.Info().Int("n", len(candidates)).Msg("chat: relaxing content filters, keeping provider")
+		log.Info().Ctx(ctx).Int("n", len(candidates)).Msg("chat: relaxing content filters, keeping provider")
 		providerOnly := graph.ChatFilters{
 			Providers: filters.Providers,
 			MinScore:  defaultMinScore,
@@ -1059,7 +1061,7 @@ func (s *Service) fetchCandidates(ctx context.Context, filters graph.ChatFilters
 	// and we already have at least one matching candidate; the AI handles the thin set gracefully.
 	hasPersonFilter := len(filters.Directors) > 0 || len(filters.Actors) > 0
 	if len(candidates) < 3 && !(hasPersonFilter && len(candidates) > 0) {
-		log.Info().Int("n", len(candidates)).Msg("chat: dropping all filters")
+		log.Info().Ctx(ctx).Int("n", len(candidates)).Msg("chat: dropping all filters")
 		bare := graph.ChatFilters{MinScore: defaultMinScore}
 		if more, err2 := s.repo.GetChatCandidates(ctx, bare, country); err2 == nil && len(more) > len(candidates) {
 			if len(filters.Providers) > 0 {

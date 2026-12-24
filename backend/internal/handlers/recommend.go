@@ -88,5 +88,6 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	w.Header().Set("X-Cache", "MISS")
 	writeJSON(w, http.StatusOK, response)
 }

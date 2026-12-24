@@ -57,7 +57,7 @@ func endQuery(ctx context.Context, err error) {
 func Pool(pool *pgxpool.Pool) {
 	open, _ := meter.Int64ObservableUpDownCounter("db.client.connection.count", metric.WithDescription("Connections to PostgreSQL, by state"))
 	most, _ := meter.Int64ObservableUpDownCounter("db.client.connection.max", metric.WithDescription("How many connections the pool can open"))
-	waits, _ := meter.Int64ObservableCounter("cinova.db.pool.waits", metric.WithDescription("How often a query found no free connection"))
+	waits, _ := meter.Int64ObservableCounter("cinova.db.pool.waits", metric.WithDescription("How often a query waited until a connection was free or a new one was open. Those that gave up are not in it"))
 	state := func(s string) metric.MeasurementOption {
 		return metric.WithAttributes(attribute.String("db.client.connection.state", s))
 	}
