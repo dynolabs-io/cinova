@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS titles (
     vote_count          BIGINT           NOT NULL DEFAULT 0,
     popularity          DOUBLE PRECISION NOT NULL DEFAULT 0,
     keywords            JSONB NOT NULL DEFAULT '[]',  -- [{id, name}], only shown, never searched
-    plot_summary        TEXT NOT NULL DEFAULT '',
+    plot_summary        TEXT NOT NULL DEFAULT '',     -- '__no_plot__': a film for which Wikipedia has none
     cinova_synopsis     TEXT NOT NULL DEFAULT '',
     cinova_editorial    TEXT NOT NULL DEFAULT '',
     enrich_tried_at     TIMESTAMPTZ,                  -- NULL: never tried

@@ -878,10 +878,23 @@ func TestTrailersAndPlotsByHand(t *testing.T) {
 	check("no plot", r.GetMoviesWithoutPlot, 9, 2, 1)
 	check("no plot, limit", r.GetMoviesWithoutPlot, 1, 2)
 	must(t, r.UpdateMoviePlotSummary(ctx, 2, "Plot"))
-	must(t, r.UpdateMoviePlotSummary(ctx, 1, "__no_plot__"))
-	check("all have a plot", r.GetMoviesWithoutPlot, 9)
-	films[0].PlotSummary, films[1].PlotSummary, films[3].VerticalTrailerYouTubeKey = "__no_plot__", "Plot", "vertical"
+	must(t, r.UpdateMoviePlotSummary(ctx, 1, NoPlot))
+	check("all have a plot or a mark", r.GetMoviesWithoutPlot, 9)
+	must(t, r.UpsertMovie(ctx, &films[0]))
+	check("loaded again, still without a plot", r.GetMoviesWithoutPlot, 9)
+	films[1].PlotSummary, films[3].VerticalTrailerYouTubeKey = "Plot", "vertical"
+	wantStored(t, "nobody sees the mark", r, films, []models.TVShow{show})
+	films[0].PlotSummary = "Written since"
+	must(t, r.UpsertMovie(ctx, &films[0]))
 	wantStored(t, "at the end", r, films, []models.TVShow{show})
+}
+
+func TestTheMarkIsNoPlotForThePrompt(t *testing.T) {
+	r, ctx := postgresWith(t, testData{movies: []models.Movie{{TMDBID: 1, Title: "Heat", Overview: "Thieves", PlotSummary: NoPlot}}}), context.Background()
+	films, err := r.GetMoviesWithoutSynopsis(ctx, time.Time{}, 5)
+	must(t, err)
+	want(t, "films", ids(films), []int64{1})
+	want(t, "plot", films[0].PlotSummary, "")
 }
 
 func TestPositionOfALoad(t *testing.T) {
@@ -914,7 +927,7 @@ func TestQualityReports(t *testing.T) {
 	longText := strings.Repeat("word ", 260)
 	d := testData{
 		movies: []models.Movie{fullMovie, bareMovie,
-			{TMDBID: 950, Title: "Ali", WikidataID: "Q2", CinovaSynopsis: "One. Two. Three.", CinovaEditorial: longText,
+			{TMDBID: 950, Title: "Ali", WikidataID: "Q2", PlotSummary: NoPlot, CinovaSynopsis: "One. Two. Three.", CinovaEditorial: longText,
 				Themes: []models.Theme{{Name: "Heist", Score: 0.9}}, Providers: []models.Provider{inTR}}},
 		shows: []models.TVShow{fullShow, bareShow},
 	}

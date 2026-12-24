@@ -590,7 +590,7 @@ func (r *Repository) sampleTitles(ctx context.Context, rest string, args ...any)
 			WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND n.kind = '` + kind + `')`
 	}
 	rows, _ := r.pool.Query(ctx, `
-		SELECT t.title, t.overview, t.wikidata_id, t.plot_summary, t.cinova_synopsis, t.cinova_editorial, t.cinova_score,
+		SELECT t.title, t.overview, t.wikidata_id, `+plotOfTitle+`, t.cinova_synopsis, t.cinova_editorial, t.cinova_score,
 		       `+hasTag("theme")+`, `+hasTag("mood")+`,
 		       EXISTS (SELECT 1 FROM title_providers x
 		               WHERE x.media_type = t.media_type AND x.tmdb_id = t.tmdb_id AND x.country = 'US')
@@ -721,7 +721,8 @@ func (r *Repository) SetVerticalTrailerKey(ctx context.Context, tmdbID int, vert
 	return nil
 }
 
-// GetMoviesWithoutPlot returns the most popular films that Wikidata knows and that have no plot.
+// GetMoviesWithoutPlot returns the most popular films that Wikidata knows and that have neither a
+// plot nor the mark NoPlot.
 func (r *Repository) GetMoviesWithoutPlot(ctx context.Context, limit int) ([]models.Movie, error) {
 	movies, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t
 		WHERE t.media_type = 'movie' AND t.wikidata_id <> '' AND t.plot_summary = ''
@@ -732,7 +733,7 @@ func (r *Repository) GetMoviesWithoutPlot(ctx context.Context, limit int) ([]mod
 	return movies, nil
 }
 
-// UpdateMoviePlotSummary stores the plot of a film.
+// UpdateMoviePlotSummary stores the plot of a film, or NoPlot.
 func (r *Repository) UpdateMoviePlotSummary(ctx context.Context, tmdbID int64, plotSummary string) error {
 	err := r.exec(ctx, `UPDATE titles SET plot_summary = $2 WHERE media_type = 'movie' AND tmdb_id = $1`,
 		cleanValues(tmdbID, plotSummary)...)
