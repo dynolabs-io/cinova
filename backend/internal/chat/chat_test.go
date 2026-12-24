@@ -105,6 +105,47 @@ func stream(t *testing.T, s *Service, message string) (text, films string) {
 	return text, films
 }
 
+// requests keeps what the model is asked.
+type requests struct {
+	http.RoundTripper
+	bodies []string
+}
+
+func (r *requests) RoundTrip(req *http.Request) (*http.Response, error) {
+	copied, _ := req.GetBody()
+	body, _ := io.ReadAll(copied)
+	r.bodies = append(r.bodies, string(body))
+	return r.RoundTripper.RoundTrip(req)
+}
+
+func TestTheModelReadsWhereAFilmStreams(t *testing.T) {
+	offer := func(name, kind string) models.Provider { return models.Provider{ProviderName: name, Type: kind} }
+	films := []models.MovieSummary{
+		{TMDBID: 1, Title: "Charade", Providers: []models.Provider{offer("Tubi", "ads"), offer("Kanopy", "free"), offer("Apple", "rent"), offer("Apple", "buy")}},
+		{TMDBID: 2, Title: "Heat", Providers: []models.Provider{offer("Hulu", "ads"), offer("Hulu", "flatrate"), offer("Netflix", "flatrate"), offer("Roku", "ads"), offer("Roku", "free")}},
+		{TMDBID: 3, Title: "Ronin", Providers: []models.Provider{offer("Apple", "rent")}},
+	}
+	intent := says(`{"needs_clarification":false}`)
+	for name, answer := range map[string]string{"chat": says(`{"reply":"Hi"}`), "stream": streamed("Hi|||[]") + ended("stop")} {
+		s := model(t, intent, answer)
+		asked := &requests{RoundTripper: s.client.Transport}
+		s.repo, s.client.Transport = &fakeTitles{films: films}, asked
+		if name == "stream" {
+			stream(t, s, "something on Tubi")
+		} else if _, err := s.Chat(context.Background(), "", "phone", "conv", "US", nil, "something on Tubi"); err != nil {
+			t.Error(err)
+		}
+		if len(asked.bodies) != 2 {
+			t.Fatalf("%s: %d requests", name, len(asked.bodies))
+		}
+		for _, part := range []string{"Streaming:Tubi (free with ads)/Kanopy (free) |", "Streaming:Hulu/Netflix/Roku (free) |", "Streaming: |"} {
+			if !strings.Contains(asked.bodies[1], part) {
+				t.Errorf("%s: the model does not read %q: %s", name, part, asked.bodies[1])
+			}
+		}
+	}
+}
+
 // Without one film the answer says so, and the model, which would recommend some, is not asked.
 func TestNoFilmIsFound(t *testing.T) {
 	intent := says(`{"needs_clarification":false,"genres":["Crime"]}`)

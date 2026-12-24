@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -195,7 +196,7 @@ RULES FOR PART 1 (intro text before |||):
 RULES FOR PART 2 (JSON array after |||):
 - Select 3-5 films from the candidates that BEST match the request
 - Each reason must connect THIS film to THIS user's request specifically
-- Reference streaming availability when known ("Streaming on Netflix")
+- Reference streaming availability when known ("Streaming on Netflix", "Free on Tubi")
 - Be opinionated: explain WHY to watch THIS film RIGHT NOW
 - Do NOT reveal major spoilers, twist endings, or who dies
 - NEVER add any text after the closing ] of the JSON array`
@@ -217,7 +218,7 @@ Return ONLY valid JSON — no markdown:
 Rules:
 - Your reply MUST acknowledge what the user specifically asked for
 - Each reason must connect THIS film to THIS user's request — be a knowledgeable friend recommending something you love
-- Reference streaming availability in reasons when known ("Streaming on Netflix")
+- Reference streaming availability in reasons when known ("Streaming on Netflix", "Free on Tubi")
 - If user named a director/actor, explain what makes their specific work distinctive
 - If user expressed emotion, acknowledge it briefly in the reply before recommending
 - Reference user's saved/rated titles only when highly relevant
@@ -408,14 +409,6 @@ func (s *Service) writeRecommendations(
 		for _, g := range c.Genres {
 			genres = append(genres, g.Name)
 		}
-		providers := make([]string, 0, len(c.Providers))
-		seen := map[string]bool{}
-		for _, p := range c.Providers {
-			if p.Type == "flatrate" && !seen[p.ProviderName] {
-				providers = append(providers, p.ProviderName)
-				seen[p.ProviderName] = true
-			}
-		}
 		// Use a short teaser (first 2 sentences) to keep prompt tokens low.
 		// The full synopsis is returned to the client separately.
 		synopsis := c.CinovaSynopsis
@@ -428,7 +421,7 @@ func (s *Service) writeRecommendations(
 		line := fmt.Sprintf("- [%d] %s (%s) Score:%.0f Genres:%s Streaming:%s | %s",
 			c.TMDBID, c.Title, c.ReleaseYear, c.CinovaScore,
 			strings.Join(genres, "/"),
-			strings.Join(providers, "/"),
+			streamsOn(c.Providers),
 			synopsis,
 		)
 		candidateSB.WriteString(line + "\n")
@@ -464,6 +457,31 @@ func (s *Service) writeRecommendations(
 		return nil, fmt.Errorf("parse recommendations of %d bytes: %w", len(raw), err)
 	}
 	return &out, nil
+}
+
+// streamsOn names the services for the model that have a film without a price for it, and says which
+// are free. One that has the film in several ways is named once, by the first of kinds.
+func streamsOn(offers []models.Provider) string {
+	kinds := []string{"flatrate", "free", "ads"}
+	notes := []string{"", " (free)", " (free with ads)"}
+	var names []string
+	kindOf := map[string]int{}
+	for _, p := range offers {
+		kind := slices.Index(kinds, p.Type)
+		if kind < 0 {
+			continue // for rent or for sale
+		}
+		if known, ok := kindOf[p.ProviderName]; !ok {
+			names = append(names, p.ProviderName)
+		} else {
+			kind = min(kind, known)
+		}
+		kindOf[p.ProviderName] = kind
+	}
+	for i, name := range names {
+		names[i] = name + notes[kindOf[name]]
+	}
+	return strings.Join(names, "/")
 }
 
 // callAxon sends a chat completions request and returns the text content.
@@ -771,14 +789,6 @@ func (s *Service) buildStreamMessages(
 		for _, g := range c.Genres {
 			genres = append(genres, g.Name)
 		}
-		providers := make([]string, 0)
-		seen := map[string]bool{}
-		for _, p := range c.Providers {
-			if p.Type == "flatrate" && !seen[p.ProviderName] {
-				providers = append(providers, p.ProviderName)
-				seen[p.ProviderName] = true
-			}
-		}
 		synopsis := c.CinovaSynopsis
 		if synopsis == "" {
 			synopsis = c.Overview
@@ -789,7 +799,7 @@ func (s *Service) buildStreamMessages(
 		line := fmt.Sprintf("- [%d] %s (%s) Score:%.0f Genres:%s Streaming:%s | %s",
 			c.TMDBID, c.Title, c.ReleaseYear, c.CinovaScore,
 			strings.Join(genres, "/"),
-			strings.Join(providers, "/"),
+			streamsOn(c.Providers),
 			synopsis,
 		)
 		sb.WriteString(line + "\n")
