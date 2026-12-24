@@ -20,10 +20,11 @@ Checked against the code, not against labels.
 | [#120](https://github.com/dynolabs-io/cinova/pull/120) | A TV show opens as a show, not as the film with its number | Merged 2026-12-23. Images built. Tested on the build host and in a browser build of the app. Not walked on a phone |
 | [#121](https://github.com/dynolabs-io/cinova/pull/121) | One script builds the iPhone app on any Mac, without a secret; a new check runs it | Merged 2026-12-24. Proven on an Intel Mac at GitHub: the unsigned archive with the app in it, from a clean checkout. Not tried: the simulator option, a Mac with an Apple chip |
 | [#123](https://github.com/dynolabs-io/cinova/pull/123) | Cinova runs on PostgreSQL and Valkey alone, without Neo4j ([ADR 0002](../adr/0002-graph-moves-to-postgresql.md)) | Compared with Neo4j on a generated catalogue of 30,006 titles: every answer and score equal. Reviewed by an independent reader, repaired, merged 2026-12-24 |
+| [#124](https://github.com/dynolabs-io/cinova/pull/124) | Repairs that came up around #123: the whole watchlist in the app, checked filters in the chat, no typed text in the log, offers that ended leave the catalogue, free and ad-paid services count, a plot recovery that survives an outage | Tested with real databases on the build host, reviewed by an independent reader, repaired. Real answers of TMDB are not tried yet |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
-**The back-end runs again, on a test environment** (2026-12-24, the images of #120, chart `bp-cinova` 0.1.0-poc.2, published from the branch `ops/chart`). API, PostgreSQL, Neo4j and the cache are up, and an anonymous sign-in from the internet is stored. It has no films: that needs the TMDB key. Model calls, YouTube and push are off.
+**The back-end runs on a test environment** (since 2026-12-24 the images of #123, chart `bp-cinova` 0.1.0-poc.3, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. An anonymous sign-in, home, search and chat answer from the internet. It has no films: that needs the TMDB key. Model calls, YouTube and push are off.
 
 What is not proven: nothing has run on a phone or with production data.
 
