@@ -13,8 +13,12 @@ import type { Href } from 'expo-router';
 import { useAppStore } from '../store/useAppStore';
 import { registerPushToken, deletePushToken } from './api';
 
+// An app signed with a free Apple account may not have push (scripts/ios-build.sh)
+export const BUILT_WITH_PUSH = process.env.EXPO_PUBLIC_PUSH !== 'off';
+
 // Simulators and browsers cannot get a push token
-const SUPPORTED = (Platform.OS === 'ios' || Platform.OS === 'android') && Device.isDevice;
+const SUPPORTED =
+  BUILT_WITH_PUSH && (Platform.OS === 'ios' || Platform.OS === 'android') && Device.isDevice;
 
 // The server names this channel in every message. Android drops messages for unknown channels.
 const ANDROID_CHANNEL = 'cinova';

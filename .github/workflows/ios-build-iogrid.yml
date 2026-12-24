@@ -1,12 +1,26 @@
 name: ios-build-iogrid
 
-# Builds the iPhone app on a Mac of ioGrid instead of one of GitHub. Signs nothing:
+# Proves that the app still builds for iPhone, on a Mac of ioGrid. Signs nothing:
 # ios.yml makes the releases, and no Apple key goes into an order.
 #
-# By hand, and never for a pull request: its code could read the key. The line "if" below
+# After a merge that touches the native side of the app, and by hand; ci.yml bundles the
+# rest of the app. Never for a pull request: its code could read the key. The line "if" below
 # keeps away a start from an old branch by mistake. It does not protect the key from people
 # who may write to this repository: they can change it in a branch.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/app.json'
+      - 'mobile/app.config.ts'
+      - 'mobile/babel.config.js'
+      - 'mobile/metro.config.js'
+      - 'mobile/plugins/**'
+      - 'mobile/assets/**'
+      - 'mobile/scripts/ios-*.sh'
+      - '.github/workflows/ios-build-iogrid.yml'
   workflow_dispatch:
     inputs:
       simulator:
@@ -16,9 +30,10 @@ on:
 permissions:
   contents: read
 
-# ioGrid has one Mac: a new start replaces the same build that still waits or runs.
+# ioGrid has one Mac: a new start by hand replaces the one by hand that still waits or
+# runs, and a merge the one of the merge before it.
 concurrency:
-  group: ios-build-iogrid-${{ inputs.simulator && 'simulator' || 'archive' }}
+  group: ios-build-iogrid-${{ github.ref }}-${{ github.event_name }}-${{ inputs.simulator && 'simulator' || 'archive' }}
   cancel-in-progress: true
 
 jobs:

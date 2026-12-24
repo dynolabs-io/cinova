@@ -4,8 +4,9 @@
 #   ios-build.sh               mobile/build/App.xcarchive, not signed, and App.entitlements beside it
 #   ios-build.sh --simulator   mobile/build/App.app, a Release build for the simulator of this Mac
 #
-# Optional environment: IOS_BUILD_NUMBER (1 if not set) and EXPO_PUBLIC_API_URL
-# (constants/api.ts has the default). See docs/RUNBOOKS.md.
+# Optional environment: IOS_BUILD_NUMBER (1 if not set), EXPO_PUBLIC_API_URL
+# (constants/api.ts has the default) and INSTALL_WAY=own-account, for an app that
+# somebody signs with a free Apple account: without push. See docs/RUNBOOKS.md.
 set -euo pipefail
 
 BUNDLE_ID=io.dynolabs.cinova
@@ -14,6 +15,12 @@ NODE=22.24.0
 case "$*" in
   '' | --simulator) ;;
   *) echo "usage: ios-build.sh [--simulator]" >&2; exit 2 ;;
+esac
+
+case "${INSTALL_WAY:-}" in
+  '') export EXPO_PUBLIC_PUSH=on ;;
+  own-account) export EXPO_PUBLIC_PUSH=off ;;
+  *) echo "ios-build: INSTALL_WAY is own-account or not set, not $INSTALL_WAY" >&2; exit 2 ;;
 esac
 
 cd "$(dirname "$0")/.."
@@ -79,9 +86,12 @@ else
   xcodebuild archive "${xcode[@]}" -destination "generic/platform=iOS" \
     -archivePath "$result" CODE_SIGNING_ALLOWED=NO
   # Whoever signs the app needs these. Expo writes "development" for push, and
-  # TestFlight and the App Store take only "production".
+  # TestFlight and the App Store take only "production". Apple gives a free
+  # account no push at all.
   cp "ios/$SCHEME/$SCHEME.entitlements" build/App.entitlements
-  /usr/libexec/PlistBuddy -c "Set :aps-environment production" build/App.entitlements
+  push="Set :aps-environment production"
+  if [ "$EXPO_PUBLIC_PUSH" = off ]; then push="Delete :aps-environment"; fi
+  /usr/libexec/PlistBuddy -c "$push" build/App.entitlements
   plutil -p build/App.entitlements
 fi
 

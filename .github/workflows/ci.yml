@@ -32,6 +32,9 @@ jobs:
       - run: npm ci || npm install --legacy-peer-deps
       - run: npx tsc --noEmit
       - run: npm run lint
+      # A missing file or package passes both checks above and breaks the iPhone build
+      - name: Bundle the app as a release does
+        run: npx expo export --platform ios --output-dir "$RUNNER_TEMP/bundle"
       - name: Test the iOS signing check
         working-directory: mobile/scripts
         run: |

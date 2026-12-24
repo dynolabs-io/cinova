@@ -82,10 +82,10 @@ These GitHub Actions workflows live in `.github/workflows/`:
 |---|---|---|
 | `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR |
-| `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the tests of the iOS signing check on ubuntu-latest |
-| `ios-build.yml` | PR touching the packages, the app config, the assets or the iOS scripts, or manual dispatch | Proves on an Intel Mac of GitHub that the app still builds for iPhone, without any secret: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
-| `ios-build-iogrid.yml` | manual dispatch, only from `main` | The same script on a Mac of [ioGrid](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md), with the archive or the simulator app as the result. No Apple key goes there. One Mac takes one build at a time: a run that ends with 125 after 90 minutes found no free Mac, and the app is not at fault. A new start replaces the same build that still waits or runs. The simulator app from there needs a Mac with an Apple chip |
-| `ios.yml` | push to `main` touching `mobile/**` or `.maestro/**`, or manual dispatch | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
+| `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the bundle of a release (`expo export`) + the tests of the iOS signing check on ubuntu-latest |
+| `ios-build.yml` | manual dispatch | Builds the app on an Intel Mac of GitHub, without any secret, to check a branch before its merge, or when ioGrid has no Mac: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
+| `ios-build-iogrid.yml` | push to `main` touching the packages, the app config, the assets or the iOS scripts, or manual dispatch from `main` | Proves that the app still builds for iPhone. The same script on a Mac of [ioGrid](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md), with the archive or the simulator app as the result. No Apple key goes there. One Mac takes one build at a time: a run that ends with 125 after 90 minutes found no free Mac, and the app is not at fault. A new start by hand replaces the same build by hand that still waits or runs, and a merge the one of the merge before it. The simulator app from there needs a Mac with an Apple chip |
+| `ios.yml` | manual dispatch. It stops in its first step until the secrets hold a valid certificate | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
 
 Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`), `eas-build.yml` (EAS no longer in the build path — `ios.yml` builds natively on macOS runners; EAS retained only as a manual local fallback via `eas build` for developer-machine builds).
@@ -148,11 +148,12 @@ mobile/scripts/ios-build.sh --simulator   # build/App.app, a Release build for t
 | Variable | Meaning |
 |---|---|
 | `IOS_BUILD_NUMBER` | The `CFBundleVersion`, 1 if not set. TestFlight takes each number only once |
-| `EXPO_PUBLIC_API_URL` | Address of the back-end, without a slash at the end. The default is in `mobile/constants/api.ts`. Everybody can read it in the app |
+| `EXPO_PUBLIC_API_URL` | Address of the back-end, without a slash at the end. The default is in `mobile/constants/api.ts`. Everybody can read it in the app, and a public log shows it |
+| `INSTALL_WAY` | `own-account` for an app that somebody signs with a free Apple account. Apple gives those no push notifications: `App.entitlements` has no `aps-environment`, and the app neither offers notifications nor shows their settings. Whoever signs it also needs a bundle ID of their own: Apple keeps `io.dynolabs.cinova` for our team |
 
 - Exit code 0 means that the result is there and holds `io.dynolabs.cinova`. Each run builds everything again and replaces `mobile/ios` and `mobile/build`.
 - The Mac needs Xcode with the SDK and the platform of iOS 26 or newer, and a checkout path without a space. If Node 22 is missing, the script downloads it for that one build. If CocoaPods is missing, it installs it with Homebrew. It never asks for a password.
-- The archive is not signed, so it has no entitlements. Whoever signs it has to add those of `App.entitlements`, or push notifications do not work.
+- The archive is not signed, so it has no entitlements. Whoever signs it has to add those of `App.entitlements`, or push notifications do not work. With `own-account` that file lists none.
 - Expo writes two commands into `mobile/package.json` during the build. Do not commit them.
 
 `ios.yml` makes its project with the same steps, `mobile/scripts/ios-prepare.sh`.
@@ -169,7 +170,7 @@ If the step says that Apple wants an agreement accepted, no secret is wrong. The
 
 ### iOS TestFlight build flow
 
-Single workflow `ios.yml` triggers on every push to `main` touching `mobile/**` or `.maestro/**`. End-to-end on a `macos-latest` GitHub-hosted runner (~25–45 min wall time):
+Single workflow `ios.yml`, started by hand. End-to-end on a `macos-latest` GitHub-hosted runner (~25–45 min wall time):
 
 1. **Prebuild** — `mobile/scripts/ios-prepare.sh` generates the native Xcode project under `mobile/ios/` with `npx expo prebuild`.
 2. **CFBundleVersion** — the same script gets `IOS_BUILD_NUMBER=${{ github.run_number }}` so each upload is unique (altool silently dedupes otherwise).

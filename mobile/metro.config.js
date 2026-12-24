@@ -8,8 +8,8 @@ const config = getDefaultConfig(__dirname);
 // condition (→ CJS index.js) instead of falling through to 'import' (→ ESM).
 config.resolver.unstable_conditionNames = ['react-native', 'require', 'default'];
 
-// The compiled code holds this address, but Metro's cache does not know that:
+// The compiled code holds these values, but Metro's cache does not know that:
 // without this line, a build with another address gets the old one.
-config.cacheVersion += process.env.EXPO_PUBLIC_API_URL ?? '';
+config.cacheVersion += [process.env.EXPO_PUBLIC_API_URL, process.env.EXPO_PUBLIC_PUSH].join();
 
 module.exports = config;

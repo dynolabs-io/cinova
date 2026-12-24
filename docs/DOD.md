@@ -20,8 +20,8 @@ A change is done when **all five gates** pass. "PR merged + tests green" is **no
 
 - Required workflows are green on the PR's HEAD SHA:
   - `backend-ci.yml` (if backend touched) — `go vet` and the tests.
-  - `ci.yml` (if mobile touched) — `tsc`, lint and the tests.
-- After the merge `backend.yml` builds both images, and `ios.yml` builds the app for TestFlight.
+  - `ci.yml` (if mobile touched) — `tsc`, lint, the bundle and the tests.
+- After the merge `backend.yml` builds both images. If the packages, the app config, the assets or the iOS scripts changed, `ios-build-iogrid.yml` builds the iPhone app: the work is done when that run, or the one of a later merge, is green too. Exit code 125 means that no Mac was free: start it again. `ios.yml` builds the app for TestFlight, started by hand.
 - **No admin-merge through red CI.** "Pre-existing failure" is not a bypass — fix the check first.
 - **No `--no-verify`, `--no-gpg-sign`, or hook-skip flags.**
 
