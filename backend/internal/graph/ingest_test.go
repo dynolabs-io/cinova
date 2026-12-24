@@ -653,7 +653,7 @@ func TestEveryJobWaitsForTheDatabase(t *testing.T) {
 		{"GetMoviesWithoutSynopsis", func() error { _, err := r.GetMoviesWithoutSynopsis(ctx, now, 5); return err }},
 		{"GetTVShowsWithoutSynopsis", func() error { _, err := r.GetTVShowsWithoutSynopsis(ctx, now, 5); return err }},
 		{"GetMoviesWithoutVerticalTrailer", func() error { _, err := r.GetMoviesWithoutVerticalTrailer(ctx, 5); return err }},
-		{"GetMoviesWithoutPlot", func() error { _, err := r.GetMoviesWithoutPlot(ctx, 5); return err }},
+		{"GetMoviesWithoutPlot", func() error { _, err := r.GetMoviesWithoutPlot(ctx, nil, 5); return err }},
 		{"LoadPosition", func() error { _, _, err := r.LoadPosition(ctx, "movie", now); return err }},
 	}
 	away.begin()
@@ -875,13 +875,19 @@ func TestTrailersAndPlotsByHand(t *testing.T) {
 	must(t, r.SetVerticalTrailerKey(ctx, 77, "vertical"))
 	check("after the search", r.GetMoviesWithoutVerticalTrailer, 9, 1)
 
-	check("no plot", r.GetMoviesWithoutPlot, 9, 2, 1)
-	check("no plot, limit", r.GetMoviesWithoutPlot, 1, 2)
+	noPlot := func(except ...int64) func(context.Context, int) ([]models.Movie, error) {
+		return func(ctx context.Context, limit int) ([]models.Movie, error) {
+			return r.GetMoviesWithoutPlot(ctx, except, limit)
+		}
+	}
+	check("no plot", noPlot(), 9, 2, 1)
+	check("no plot, limit", noPlot(), 1, 2)
+	check("no plot, the first one failed", noPlot(2), 1, 1)
 	must(t, r.UpdateMoviePlotSummary(ctx, 2, "Plot"))
 	must(t, r.UpdateMoviePlotSummary(ctx, 1, NoPlot))
-	check("all have a plot or a mark", r.GetMoviesWithoutPlot, 9)
+	check("all have a plot or a mark", noPlot(), 9)
 	must(t, r.UpsertMovie(ctx, &films[0]))
-	check("loaded again, still without a plot", r.GetMoviesWithoutPlot, 9)
+	check("loaded again, still without a plot", noPlot(), 9)
 	films[1].PlotSummary, films[3].VerticalTrailerYouTubeKey = "Plot", "vertical"
 	wantStored(t, "nobody sees the mark", r, films, []models.TVShow{show})
 	films[0].PlotSummary = "Written since"

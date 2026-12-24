@@ -6,6 +6,8 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,53 +17,69 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/wikidata"
 )
 
-// plots holds films by their Wikidata ID, the most popular first.
+// plots has a letter for each film, the most popular first: p when Wikipedia has a plot, - when it
+// has none, and x when nobody answers.
 type plots struct {
-	open   []string
-	stored map[string]string
+	films  string
+	asked  int
+	stored map[int64]string
 }
 
-func (s *plots) GetMoviesWithoutPlot(_ context.Context, limit int) ([]models.Movie, error) {
+func (s *plots) GetMoviesWithoutPlot(_ context.Context, except []int64, limit int) ([]models.Movie, error) {
 	var out []models.Movie
-	for i, id := range s.open {
-		if s.stored[id] == "" && len(out) < limit {
-			out = append(out, models.Movie{TMDBID: int64(i), WikidataID: id})
+	for i := range int64(len(s.films)) {
+		if s.stored[i] == "" && !slices.Contains(except, i) && len(out) < limit {
+			out = append(out, models.Movie{TMDBID: i, WikidataID: strconv.FormatInt(i, 10)})
 		}
 	}
 	return out, nil
 }
 
-func (s *plots) UpdateMoviePlotSummary(_ context.Context, i int64, plot string) error {
-	s.stored[s.open[i]] = plot
+func (s *plots) UpdateMoviePlotSummary(_ context.Context, id int64, plot string) error {
+	s.stored[id] = plot
 	return nil
 }
 
-func TestAnOutageOfWikipediaLeavesTheFilmsOpen(t *testing.T) {
-	const none = graph.NoPlot
+func (s *plots) find(_ context.Context, wikidataID string) (string, error) {
+	s.asked++
+	i, _ := strconv.Atoi(wikidataID)
+	switch s.films[i] {
+	case 'x':
+		return "", context.DeadlineExceeded
+	case '-':
+		return "", nil
+	}
+	return "Plot", nil
+}
+
+func TestFilmsWithoutAnAnswerStayOpen(t *testing.T) {
+	many, nine := strings.Repeat("p", 60), strings.Repeat("x", 9)
 	for name, c := range map[string]struct {
-		open   []string
-		stored map[string]string
-		fails  bool
+		films string
+		asked int // how many of them, each one once
+		fails bool
 	}{
-		"all looked for":        {[]string{"found", "none"}, map[string]string{"found": "Plot", "none": none}, false},
-		"slow for a moment":     {[]string{"slow 1", "slow 2", "found", "none"}, map[string]string{"slow 1": "Plot", "slow 2": "Plot", "found": "Plot", "none": none}, false},
-		"slow now and then":     {[]string{"slow 1", "slow 2", "none", "slow 3", "found"}, map[string]string{"slow 1": "Plot", "slow 2": "Plot", "slow 3": "Plot", "found": "Plot", "none": none}, false},
-		"one without an answer": {[]string{"down", "found", "none"}, map[string]string{"found": "Plot", "none": none}, true},
-		"Wikipedia is down":     {[]string{"down", "down", "down", "found"}, map[string]string{}, true},
+		"all looked for":             {"p-", 2, false},
+		"some never get an answer":   {many + "x" + many + "x" + many + "x" + many, 243, false},
+		"nine one after another":     {nine + "p" + nine + "-" + nine, 29, false},
+		"Wikipedia goes down":        {"p" + nine + "x" + many, 11, true},
+		"down, and only a few films": {"xxx", 3, true},
 	} {
-		s, asked := &plots{open: c.open, stored: map[string]string{}}, map[string]int{}
-		err := runPlotRecovery(context.Background(), s, func(_ context.Context, id string) (string, error) {
-			asked[id]++
-			switch {
-			case id == "down", strings.HasPrefix(id, "slow") && asked[id] == 1:
-				return "", context.DeadlineExceeded
-			case id == "none":
-				return "", nil
+		s, expected := &plots{films: c.films, stored: map[int64]string{}}, map[int64]string{}
+		for i, film := range c.films[:c.asked] {
+			switch film {
+			case 'p':
+				expected[int64(i)] = "Plot"
+			case '-':
+				expected[int64(i)] = graph.NoPlot
 			}
-			return "Plot", nil
-		})
-		if errors.Is(err, context.DeadlineExceeded) != c.fails || (err != nil) != c.fails || !maps.Equal(s.stored, c.stored) {
-			t.Errorf("%s: stored %v, error %v", name, s.stored, err)
+		}
+		err := runPlotRecovery(context.Background(), s, s.find)
+		if errors.Is(err, context.DeadlineExceeded) != c.fails || (err != nil) != c.fails {
+			t.Errorf("%s: error %v", name, err)
+		}
+		if s.asked != c.asked || !maps.Equal(s.stored, expected) {
+			t.Errorf("%s: asked %d times, want %d, stored %v", name, s.asked, c.asked, s.stored)
 		}
 	}
 }

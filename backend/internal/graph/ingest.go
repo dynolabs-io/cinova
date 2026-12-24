@@ -729,11 +729,11 @@ func (r *Repository) SetVerticalTrailerKey(ctx context.Context, tmdbID int, vert
 }
 
 // GetMoviesWithoutPlot returns the most popular films that Wikidata knows and that have neither a
-// plot nor the mark NoPlot.
-func (r *Repository) GetMoviesWithoutPlot(ctx context.Context, limit int) ([]models.Movie, error) {
+// plot nor the mark NoPlot. It leaves out the films in except.
+func (r *Repository) GetMoviesWithoutPlot(ctx context.Context, except []int64, limit int) ([]models.Movie, error) {
 	movies, err := readTitles(ctx, r, movieFields, `SELECT `+movieColumns+` FROM titles t
-		WHERE t.media_type = 'movie' AND t.wikidata_id <> '' AND t.plot_summary = ''
-		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $1`, limit)
+		WHERE t.media_type = 'movie' AND t.wikidata_id <> '' AND t.plot_summary = '' AND t.tmdb_id <> ALL($1)
+		ORDER BY t.popularity DESC, t.tmdb_id LIMIT $2`, orEmpty(except), limit)
 	if err != nil {
 		return nil, fmt.Errorf("GetMoviesWithoutPlot: %w", err)
 	}

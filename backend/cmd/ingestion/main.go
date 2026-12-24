@@ -765,7 +765,7 @@ func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo 
 }
 
 type plotStore interface {
-	GetMoviesWithoutPlot(ctx context.Context, limit int) ([]models.Movie, error)
+	GetMoviesWithoutPlot(ctx context.Context, except []int64, limit int) ([]models.Movie, error)
 	UpdateMoviePlotSummary(ctx context.Context, tmdbID int64, plotSummary string) error
 }
 
@@ -773,19 +773,23 @@ type plotStore interface {
 type findPlot func(ctx context.Context, wikidataID string) (string, error)
 
 // runPlotRecovery asks Wikipedia for the plots of the films that have none, the most popular first,
-// until every film was looked for. A film for which nobody answered stays open. The third failure
-// one after another ends the run.
+// until every film was looked for. The tenth failure one after another ends the run.
+//
+// A film for which nobody answered stays open for the next run. The run does not fail because of
+// it: one film that never gets an answer would make every run fail, and nobody would look at them
+// any more. It fails when no film got an answer, because that looks the same as an outage.
 func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot) error {
 	const batchSize = 50
-	var found, notFound, failed int
+	var found, notFound, inARow int
+	var open []int64
+	var lastErr error
 	for {
-		movies, err := repo.GetMoviesWithoutPlot(ctx, batchSize)
+		movies, err := repo.GetMoviesWithoutPlot(ctx, open, batchSize)
 		if err != nil {
 			return err
 		}
 		if len(movies) == 0 {
-			log.Info().Int("found", found).Int("not_found", notFound).Msg("plots: every film was looked for")
-			return nil
+			break
 		}
 
 		for _, m := range movies {
@@ -793,13 +797,14 @@ func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot) error {
 			plot, err := find(plotCtx, m.WikidataID)
 			cancel()
 			if err != nil {
-				if failed++; failed == 3 {
-					return fmt.Errorf("plots: three searches failed one after another, the last one with: %w", err)
+				if inARow++; inARow == 10 {
+					return fmt.Errorf("plots: ten searches failed one after another, the last one with: %w", err)
 				}
 				log.Error().Err(err).Str("title", m.Title).Msg("search for a plot failed")
+				open, lastErr = append(open, m.TMDBID), err
 				continue
 			}
-			failed = 0
+			inARow = 0
 			if plot == "" {
 				notFound++
 				plot = graph.NoPlot
@@ -810,8 +815,13 @@ func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot) error {
 				return fmt.Errorf("store the plot of %q: %w", m.Title, err)
 			}
 		}
-		log.Info().Int("found", found).Int("not_found", notFound).Msg("plots: progress")
+		log.Info().Int("found", found).Int("not_found", notFound).Int("open", len(open)).Msg("plots: progress")
 	}
+	if found+notFound == 0 && lastErr != nil {
+		return fmt.Errorf("plots: no film got an answer, the last search failed with: %w", lastErr)
+	}
+	log.Info().Int("found", found).Int("not_found", notFound).Int("open", len(open)).Msg("plots: every film was looked for")
+	return nil
 }
 
 // runAssessment is an independent quality assessor for fully-enriched titles.
