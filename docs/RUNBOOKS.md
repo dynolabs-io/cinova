@@ -196,7 +196,7 @@ EXPO_PUBLIC_API_URL=https://your-server.example EXPO_PUBLIC_PUSH=off ./gradlew a
 The result is `mobile/android/app/build/outputs/apk/release/app-release.apk`, for phones with a 64-bit ARM processor.
 
 - **Name your own server**, without a slash at the end. The default address is the old installation, which is switched off. It has to be `https`: Android refuses plain `http` in a release build.
-- **For another address start again at `expo prebuild`.** Gradle does not see that the address changed, and the app would keep the old one without a word.
+- **For another address or another `EXPO_PUBLIC_PUSH` start again at `expo prebuild`.** Gradle does not see that they changed, and the app would keep the old ones without a word.
 - `EXPO_PUBLIC_PUSH=off` hides the notifications. On Android they need a Firebase project, and there is none yet.
 - The app is signed with the public debug key of React Native: good for a trial, not for a store. Google Play wants an app bundle (`./gradlew bundleRelease`) signed with a key of our own (#111). Whether the Expo account holds one from earlier builds has not been looked up.
 - Expo writes two commands into `mobile/package.json` during the build. Do not commit them.
