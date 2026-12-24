@@ -1,12 +1,26 @@
 name: ios-build-iogrid
 
-# Builds the iPhone app on a Mac of ioGrid instead of one of GitHub. Signs nothing:
+# Proves that the app still builds for iPhone, on a Mac of ioGrid. Signs nothing:
 # ios.yml makes the releases, and no Apple key goes into an order.
 #
-# By hand, and never for a pull request: its code could read the key. The line "if" below
+# After a merge that can break the build, and by hand. Never for a pull request: its
+# code could read the key. The line "if" below
 # keeps away a start from an old branch by mistake. It does not protect the key from people
 # who may write to this repository: they can change it in a branch.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/app.json'
+      - 'mobile/app.config.ts'
+      - 'mobile/babel.config.js'
+      - 'mobile/metro.config.js'
+      - 'mobile/plugins/**'
+      - 'mobile/assets/**'
+      - 'mobile/scripts/ios-*.sh'
+      - '.github/workflows/ios-build-iogrid.yml'
   workflow_dispatch:
     inputs:
       simulator:

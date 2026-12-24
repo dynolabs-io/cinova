@@ -5,7 +5,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppState, Platform, StyleSheet, Switch, Text, View } from 'react-native';
-import { hasPushPermission, requestPushPermission } from '../../services/notifications';
+import { BUILT_WITH_PUSH, hasPushPermission, requestPushPermission } from '../../services/notifications';
 import { useAppStore } from '../../store/useAppStore';
 import { Colors, Radius, Spacing, Typography } from '../../constants/theme';
 import type { NotificationSettings as Settings } from '../../types';
@@ -51,7 +51,7 @@ export default function NotificationSettings() {
     setAllowed(true);
   };
 
-  if (Platform.OS === 'web') return null;
+  if (Platform.OS === 'web' || !BUILT_WITH_PUSH) return null;
 
   return (
     <View style={styles.section}>

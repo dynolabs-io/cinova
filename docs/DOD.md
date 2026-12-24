@@ -21,7 +21,7 @@ A change is done when **all five gates** pass. "PR merged + tests green" is **no
 - Required workflows are green on the PR's HEAD SHA:
   - `backend-ci.yml` (if backend touched) — `go vet` and the tests.
   - `ci.yml` (if mobile touched) — `tsc`, lint and the tests.
-- After the merge `backend.yml` builds both images, and `ios.yml` builds the app for TestFlight.
+- After the merge `backend.yml` builds both images. `ios.yml` builds the app for TestFlight, started by hand.
 - **No admin-merge through red CI.** "Pre-existing failure" is not a bypass — fix the check first.
 - **No `--no-verify`, `--no-gpg-sign`, or hook-skip flags.**
 

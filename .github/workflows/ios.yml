@@ -1,12 +1,8 @@
 name: iOS TestFlight
 
+# By hand only. The certificate in the secrets is not valid any more, so each run
+# stops in its first step. ios-build.yml proves that the app builds.
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'mobile/**'
-      - '.maestro/**'
-      - '.github/workflows/ios.yml'
   workflow_dispatch:
 
 jobs:
