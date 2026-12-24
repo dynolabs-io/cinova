@@ -2,7 +2,7 @@
 
 > **WHAT**: Threat model, secrets policy, and identity model for Cinova.
 > **AUTHORITY**: 📐 Canon. Privacy policy (user-facing, store-required) lives at `mobile/store-assets/privacy-policy.md` and is the source served to Apple/Google reviewers — keep this doc and that document consistent.
-> **POINTER**: Going back to an older version is in [RUNBOOKS.md](RUNBOOKS.md), replacing a secret in the README of the chart `bp-cinova`. Engineering rule "secrets are not committable" in [PRINCIPLES.md](PRINCIPLES.md).
+> **POINTER**: Going back to an older version is in [RUNBOOKS.md](RUNBOOKS.md), replacing a secret in the README of the chart `bp-cinova` (in the repository of the platform, once the chart is merged there). Engineering rule "secrets are not committable" in [PRINCIPLES.md](PRINCIPLES.md).
 
 ## Identity model
 
@@ -41,7 +41,7 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 
 | Secret | Where it lives | Rotation |
 |---|---|---|
-| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the platform, in the part of the Organization that all its applications can read (`tmdb-api-key`, `youtube-api-key`). An administrator puts them there | At the provider, on suspected compromise and every 12 months. |
+| `TMDB_API_KEY`, `YOUTUBE_API_KEY` | Secret store of the platform, in the part of the Organization that all its applications can read (`tmdb-api-key`, `youtube-api-key`). An administrator puts them there | At the provider, on suspected compromise and every 12 months; then restart the API. |
 | `JWT_SECRET`, password of Valkey | Made by the installation in the secret store, never seen by a person | On incident, by raising `epoch` in the chart. A new `JWT_SECRET` ends every sign-in, because the refresh tokens are signed with it too: people with an account sign in again, the others get their session back by the ID of their device. |
 | Access to PostgreSQL | Given by the platform with the binding of the database | None by itself today. |
 | `AXON_API_KEY` | Key of the model gateway for Cinova, in the same part of the secret store. An administrator of the platform issues it | A new key at the gateway; then restart the API. |

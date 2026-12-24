@@ -12,7 +12,7 @@
 | iOS pipeline (`ios.yml`) | 🟡 Built, needs a release run | macOS-native build → archive → IPA → altool → TestFlight → assign to Founders, all driven from `git push origin main`. Bundle ID, push capability and profile are made through the API. The certificate comes from the secrets since December 2026, not proven by a release yet. The last run that succeeded was number 21, on 2026-05-23. The two runs on 2026-06-02 failed. |
 | iOS app — CI sim launch + tab bar | 🟢 VERIFIED-PARTIAL | Screenshot at `docs/walks/2026-05-21-cinova-build14-launch.png` proves app launches without native crash + tab bar renders. iPhone-device install confirmation in #106. |
 | Ingestion (TMDB delta) | 🟡 Shipped as a daily CronJob of the chart. Waits for the TMDB key on the test environment. |
-| Ingestion (TMDB bulk) | 🟡 Shipped as a weekly CronJob of the chart; the first load is started by hand. Waits for the TMDB key. |
+| Ingestion (TMDB bulk) | 🟡 Shipped as a weekly CronJob of the chart; the first load can be started by hand. Waits for the TMDB key. |
 | Ingestion (Wikidata influence graph) | 🟢 Shipped — director influences + TV award/critic data. |
 | Catalogue in PostgreSQL | 🟡 2026-12-24: the code runs on PostgreSQL and Valkey alone ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)). Not yet loaded with the real catalogue in an installation. |
 | Ingestion (Axon enrichment) | 🟢 Shipped — nightly theme/mood extraction via Axon. |

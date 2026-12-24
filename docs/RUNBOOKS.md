@@ -99,7 +99,7 @@ Push to backend/**
 
 Images published: `ghcr.io/dynolabs-io/cinova/api:<sha>` and `ghcr.io/dynolabs-io/cinova/ingestion:<sha>`.
 
-Nothing is installed by itself ([ADR 0005](adr/0005-installed-by-the-platform.md)): the test environment sets `repository`, `tag` and `digest` of both images in its values (`api.image`, `ingestion.image`), so that it runs the images of this repository. In a release the platform builds and signs the images itself from a commit of this repository, and a new version comes with a new version of the chart. The log of each build prints the digest (`pushing manifest for …@sha256:…`).
+Nothing is installed by itself ([ADR 0005](adr/0005-installed-by-the-platform.md)): the test environment sets `repository`, `tag` and `digest` of both images in its values (`api.image`, `ingestion.image`), and `imagesFrom: ghcr.io`, so that it runs the images of this repository. In a release the platform builds and signs the images itself from a commit of this repository, and a new version comes with a new version of the chart. The log of each build prints the digest (`pushing manifest for …@sha256:…`).
 
 Required repo secrets:
 
@@ -183,7 +183,7 @@ Android EAS builds remain manual (`eas build --platform android`); the existing 
 
 ## Go back to an older version
 
-Put the tag and the digest of the older images back into the values of the test environment, for both images; in a release, install the earlier version of the chart (its README says how). Look first at what changed in the tables in between (`backend/internal/store/postgres.go`, `backend/internal/graph`): the older program must work with them. Between #123 and #126 nothing changed. No version before #123 can come back: it needs Neo4j, and its copies of the ratings are dropped (see [below](#from-a-version-with-neo4j)).
+Put the tag and the digest of the older images back into the values of the test environment, for both images; in a release, install the earlier version of the chart (its README, in the repository of the platform once the chart is merged there, says how). Look first at what changed in the tables in between (`backend/internal/store`): the older program must work with them. Between #123 and #126 nothing changed. No version before #123 can come back: it needs Neo4j, and its copies of the ratings are dropped (see [below](#from-a-version-with-neo4j)).
 
 ## Ingestion operations
 

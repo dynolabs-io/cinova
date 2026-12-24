@@ -16,7 +16,7 @@ Every product with a server part is now installed from the catalog of OpenOva.
 
 - This repository tests the backend and publishes its two images. It installs nothing.
 - The chart `bp-cinova` installs them. It is a Blueprint of the platform and belongs into the platform's repository. It is handed over and not merged there yet. Until its first release, test versions come from the branch `ops/chart` of this repository, which is never merged.
-- In a release the platform builds and signs both images itself from a commit of this repository, and the chart holds their tag **and digest**. A new version of Cinova is a new version of the chart. The test environment sets repository, tag and digest to the images that this repository publishes.
+- In a release the platform builds and signs both images itself from a commit of this repository, and the chart holds their tag **and digest**. A new version of Cinova is a new version of the chart. The test environment sets repository, tag and digest, and `imagesFrom: ghcr.io`, to run the images that this repository publishes.
 - PostgreSQL, secrets and the models come from the platform: a binding, its secret store, its model gateway.
 
 ## Consequences
