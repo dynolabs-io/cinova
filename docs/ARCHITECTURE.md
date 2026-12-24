@@ -235,7 +235,6 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `DELETE` | `/api/v1/me` | Delete the account and all its data |
 | `POST` | `/api/v1/me/save` | Save to watchlist |
 | `POST` | `/api/v1/me/dismiss` | Dismiss from recommendations |
-| `PATCH` | `/api/v1/me/country` | Update country preference |
 | `POST` | `/api/v1/me/push-token` | Register a device for push notifications, or update its region and settings |
 | `DELETE` | `/api/v1/me/push-token` | Remove a device, sent before signing out |
 | `GET` | `/api/v1/me/chat/sessions` | The caller's past AI conversations |

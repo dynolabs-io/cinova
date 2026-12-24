@@ -10,8 +10,8 @@ Cinova has two identity tiers; both are JWT-backed.
 
 | Tier | Created when | Persistence | What they can do |
 |---|---|---|---|
-| **Anonymous session** | App first launch (mobile auto-issues `POST /api/v1/auth/anonymous`) | Local device storage; server-side `users` row with `email = NULL` | Save, rate, dismiss content. Recommendations personalise to their interaction history. |
-| **Registered user** | `POST /api/v1/auth/signup` with email + password (migrates the anonymous session in-place) | Same `users` row, now with `email` set | Everything above + cross-device sync via login. |
+| **Anonymous session** | App first launch (mobile auto-issues `POST /api/v1/auth/anonymous`) | Local device storage; server-side a row in `anonymous_sessions` | Save, rate, dismiss content. Recommendations personalise to their interaction history. |
+| **Registered user** | `POST /api/v1/auth/signup` with email + password | A new row in `users`. The sessions of the device are merged into it | Everything above + cross-device sync via login. |
 
 Tokens:
 
@@ -27,9 +27,9 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | Data | Sensitivity | Storage | Notes |
 |---|---|---|---|
 | Email + password hash | High | PostgreSQL `users` table | Passwords stored as bcrypt hash; never logged. |
-| Watchlist, ratings, dismissals | Medium | PostgreSQL | Tied to `user_id`. |
-| Anonymous session UUID | Low | Device local + PG `users.id` | Random UUIDv4. |
-| Country preference | Low | PostgreSQL `users.country` | ISO 3166-1 alpha-2. |
+| Watchlist, ratings, dismissals | Medium | PostgreSQL `user_titles` | Tied to the account, or to the anonymous session. |
+| Anonymous session UUID | Low | Device local + PostgreSQL `anonymous_sessions` | Random UUIDv4. |
+| Country preference | Low | Device local; PostgreSQL `push_devices` if notifications are on | ISO 3166-1 alpha-2. The app sends it with each request that needs it. |
 | Push token | Medium | PostgreSQL `push_devices` | One per device, removed on logout. Sent to the Expo push service with the movie title. |
 | Search history | Low | Valkey (1h TTL) + Langfuse traces | Used to improve NL search quality. |
 | AI chat history | Medium | PostgreSQL (chat sessions table) + Langfuse traces | Linked to `user_id`. Deleting an account does **not** reach Langfuse, Temporal (its history holds the chat request until its retention ends) or Langflow: leave `LANGFUSE_URL`, `TEMPORAL_ADDRESS` and `LANGFLOW_URL` empty wherever real people use the app. |
@@ -45,7 +45,7 @@ Chat messages are always read with their owner (`user_id`, or the session for an
 | `JWT_SECRET` | `openova-private` Sealed Secret → K8s Secret `cinova-jwt` | Rotate on incident; rotation invalidates all in-flight access tokens (acceptable — clients hold refresh tokens). |
 | Postgres credentials | `openova-private` Sealed Secret → K8s Secret `cinova-postgres` | Rotate every 6 months. |
 | Valkey password | `openova-private` Sealed Secret → K8s Secret `cinova-valkey` | Rotate every 6 months. |
-| `AXON_TOKEN` | `openova-private` Sealed Secret → K8s Secret `cinova-axon` | Tied to Axon gateway's token lifecycle; rotate on rotation of Axon. |
+| `AXON_API_KEY` | `openova-private` Sealed Secret → K8s Secret `cinova-axon` | Tied to Axon gateway's token lifecycle; rotate on rotation of Axon. |
 | `OPENOVA_PRIVATE_PAT` | GitHub repo secret on `dynolabs-io/cinova` | Rotate every 90 days; tied to the cinova-bot machine user. |
 | `EXPO_ACCESS_TOKEN` | Optional, not set. Needed by the ingestion image only if "enhanced push security" is switched on in the Expo account | With `EXPO_TOKEN`. |
 | `EXPO_TOKEN` | GitHub repo secret + EAS dashboard | Rotate every 90 days. |
