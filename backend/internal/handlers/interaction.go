@@ -211,21 +211,13 @@ func (h *InteractionHandler) GetWatchlist(w http.ResponseWriter, r *http.Request
 	}
 
 	// Apply pagination in-memory (GetWatchlist returns all, ordered by saved_at DESC)
-	start := (page - 1) * limit
-	if start >= len(movies) {
-		movies = nil
-	} else {
-		end := start + limit
-		if end > len(movies) {
-			end = len(movies)
-		}
-		movies = movies[start:end]
-	}
+	total := len(movies)
+	start := min((page-1)*limit, total)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"results": movies,
+		"results": movies[start:min(start+limit, total)],
 		"page":    page,
 		"limit":   limit,
-		"total":   len(movies),
+		"total":   total,
 	})
 }

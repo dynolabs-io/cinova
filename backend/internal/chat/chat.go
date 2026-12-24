@@ -236,10 +236,15 @@ type titleSource interface {
 	GetUserChatContext(ctx context.Context, ownerID string) (*graph.UserChatContext, error)
 }
 
+// messageStore keeps the conversations.
+type messageStore interface {
+	SaveChatMessage(ctx context.Context, owner models.ChatOwner, convID, role, content string) (int64, error)
+}
+
 // Service is the AI film concierge chat service.
 type Service struct {
 	repo     titleSource
-	pg       *store.PostgresStore
+	pg       messageStore
 	cfg      *config.Config
 	client   *http.Client
 	tracer   *langfuse.Client
@@ -275,7 +280,7 @@ func (s *Service) Chat(
 	// If Claude wants to ask a clarifying question, still fetch popular candidates
 	// so the user sees movie cards alongside the question (never a blank response).
 	if intent.NeedsClarification && intent.ClarifyingQuestion != "" {
-		popular, _ := s.repo.GetChatCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
+		popular, _ := s.fetchCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
 		s.PersistMessages(ctx, models.ChatOwner{UserID: userID, SessionID: sessionID}, convID, newMessage, intent.ClarifyingQuestion)
 		return &models.ChatResponse{
 			Reply:       intent.ClarifyingQuestion,
@@ -609,7 +614,7 @@ func (s *Service) StreamChat(
 
 	// Clarification path — stream the question then send popular suggestions
 	if intent.NeedsClarification && intent.ClarifyingQuestion != "" {
-		popular, _ := s.repo.GetChatCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
+		popular, _ := s.fetchCandidates(ctx, graph.ChatFilters{MinScore: defaultMinScore}, country)
 		sendSSE(map[string]string{"type": "delta", "text": intent.ClarifyingQuestion})
 		sendSSE(map[string]interface{}{"type": "suggestions", "items": popular, "conv_id": convID})
 		sendSSE(map[string]string{"type": "done"})

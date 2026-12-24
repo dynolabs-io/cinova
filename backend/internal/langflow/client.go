@@ -126,6 +126,9 @@ func (c *Client) Run(ctx context.Context, input PipelineInput) (*PipelineOutput,
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		return nil, fmt.Errorf("langflow: parse component output: %w (raw: %.200s)", err, text)
 	}
+	if out.Suggestions == nil { // the component may leave the list out, and the app gets it as it is
+		out.Suggestions = []models.MovieSummary{}
+	}
 	return &out, nil
 }
 

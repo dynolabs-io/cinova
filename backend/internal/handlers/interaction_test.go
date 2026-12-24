@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -48,6 +49,53 @@ func TestWithoutAnOwnerAnActionIsUnauthorized(t *testing.T) {
 			if rec.Code != want {
 				t.Errorf("%s after %q: status %d, want %d", name, err, rec.Code, want)
 			}
+		}
+	}
+}
+
+// saved is a repository with so many titles on every watchlist.
+type saved struct {
+	titleActions
+	titles int
+}
+
+func (s saved) GetWatchlist(context.Context, string) ([]models.Movie, error) {
+	movies := []models.Movie{}
+	for id := range s.titles {
+		movies = append(movies, film(int64(id+1), ""))
+	}
+	return movies, nil
+}
+
+func TestWatchlistPages(t *testing.T) {
+	for _, tc := range []struct {
+		titles             int
+		query              string
+		first, last, total int
+	}{
+		{0, "", 0, 0, 0},
+		{3, "", 1, 3, 3},
+		{45, "", 1, 20, 45},
+		{45, "page=3", 41, 45, 45},
+		{45, "page=2&limit=40", 41, 45, 45},
+		{40, "page=3", 0, 0, 40},
+		{45, "page=9223372036854775807&limit=9223372036854775807", 0, 0, 45},
+	} {
+		rec := httptest.NewRecorder()
+		(&InteractionHandler{repo: saved{titles: tc.titles}}).GetWatchlist(rec, httptest.NewRequest("GET", "/?"+tc.query, nil))
+		var body struct {
+			Results []models.Movie
+			Total   int
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Results == nil {
+			t.Fatalf("%d titles, %q: %v, %s", tc.titles, tc.query, err, rec.Body) // null is no list
+		}
+		first, last := 0, 0
+		if n := len(body.Results); n > 0 {
+			first, last = int(body.Results[0].TMDBID), int(body.Results[n-1].TMDBID)
+		}
+		if first != tc.first || last != tc.last || body.Total != tc.total {
+			t.Errorf("%d titles, %q: %d to %d of %d", tc.titles, tc.query, first, last, body.Total)
 		}
 	}
 }

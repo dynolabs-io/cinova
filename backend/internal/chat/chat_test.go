@@ -13,6 +13,7 @@ import (
 
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
+	"github.com/dynolabs-io/cinova/backend/internal/langfuse"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
@@ -28,10 +29,70 @@ func TestDisplayReply(t *testing.T) {
 	}
 }
 
-func model(t *testing.T, answer string) *Service {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }))
+// model is the chat with a model that gives these answers in turn, and then none.
+func model(t *testing.T, answers ...string) *Service {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if len(answers) == 0 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		_, _ = io.WriteString(w, answers[0])
+		answers = answers[1:]
+	}))
 	t.Cleanup(srv.Close)
-	return &Service{cfg: &config.Config{AxonURL: srv.URL}, client: srv.Client()}
+	return &Service{cfg: &config.Config{AxonURL: srv.URL}, client: srv.Client(), pg: &fakeMessages{}, tracer: langfuse.NewClient("", "", "")}
+}
+
+// says is an answer of the model that is not streamed.
+func says(content string) string {
+	b, _ := json.Marshal(content)
+	return `{"choices":[{"message":{"content":` + string(b) + `}}]}`
+}
+
+type fakeMessages struct{ kept []string }
+
+func (f *fakeMessages) SaveChatMessage(_ context.Context, _ models.ChatOwner, _, _, content string) (int64, error) {
+	f.kept = append(f.kept, content)
+	return int64(len(f.kept)), nil
+}
+
+// stream sends one message and returns what the app gets: the text, and the films as JSON.
+func stream(t *testing.T, s *Service, message string) (text, films string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	if err := s.StreamChat(context.Background(), "", "phone", "conv", "US", nil, message, w, w); err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		Type, Text string
+		Items      json.RawMessage
+	}
+	for _, line := range strings.Split(w.Body.String(), "\n") {
+		if data, ok := strings.CutPrefix(line, "data: "); ok {
+			event.Type, event.Text, event.Items = "", "", nil
+			if err := json.Unmarshal([]byte(data), &event); err != nil {
+				t.Fatal(err)
+			}
+			switch event.Type {
+			case "delta":
+				text += event.Text
+			case "suggestions":
+				films = string(event.Items)
+			}
+		}
+	}
+	if event.Type != "done" {
+		t.Errorf("the last event is %q", event.Type)
+	}
+	return text, films
+}
+
+func TestAQuestionBackWithoutFilms(t *testing.T) {
+	s := model(t, says(`{"needs_clarification":true,"clarifying_question":"Something funny?"}`))
+	s.repo = &fakeTitles{err: errors.New("the database is away")}
+	if text, films := stream(t, s, "something"); text != "Something funny?" || films != "[]" { // null is no list
+		t.Errorf("%q with the films %s", text, films)
+	}
 }
 
 func TestOnlyAWholeStreamIsAnAnswer(t *testing.T) {
@@ -74,7 +135,8 @@ func TestOnlyAWholeStreamIsAnAnswer(t *testing.T) {
 }
 
 func TestSchemasAreJSON(t *testing.T) {
-	s := model(t, `{"choices":[{"message":{"content":"{\"needs_clarification\":false,\"reply\":\"Hi\"}"}}]}`)
+	answer := says(`{"needs_clarification":false,"reply":"Hi"}`)
+	s := model(t, answer, answer)
 	if _, _, err := s.extractIntent(context.Background(), nil, "a heist film"); err != nil {
 		t.Error(err)
 	}
@@ -84,10 +146,16 @@ func TestSchemasAreJSON(t *testing.T) {
 }
 
 type fakeTitles struct {
-	titleSource
-	err   error
-	asked string
-	limit time.Duration
+	err     error
+	asked   string
+	limit   time.Duration
+	films   []models.MovieSummary
+	filters []graph.ChatFilters // of the films that were asked for
+}
+
+func (f *fakeTitles) GetChatCandidates(_ context.Context, filters graph.ChatFilters, _ string) ([]models.MovieSummary, error) {
+	f.filters = append(f.filters, filters)
+	return f.films, f.err
 }
 
 func (f *fakeTitles) GetUserChatContext(ctx context.Context, ownerID string) (*graph.UserChatContext, error) {
