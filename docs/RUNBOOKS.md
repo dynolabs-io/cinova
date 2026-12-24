@@ -224,10 +224,11 @@ The Kubernetes CronJob manifests for each mode live in `openova-private/clusters
 
 A run that fails ends with exit code 1. With exit code 3 a repeat at once does not help: the model did not answer.
 
-The numbers of a job stop with its end, and a run that cannot start (no database, a missing setting) sends none. So an alarm has to look back. In PromQL, a nightly load that did not succeed for a day and a half:
+The numbers of a job stop with its end, and a run that cannot start (no database, a missing setting) sends none. So an alarm has to look back. In PromQL, a nightly load that did not succeed for a day and a half, or not at all in the last seven days:
 
 ```
 time() - max(last_over_time(cinova_job_last_success_timestamp_seconds{mode="delta"}[7d])) > 36 * 3600
+  or absent_over_time(cinova_job_last_success_timestamp_seconds{mode="delta"}[7d])
 ```
 
 `cinova_job_titles_total` begins anew with each run: use `max_over_time`, not `increase`.
