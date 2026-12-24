@@ -258,6 +258,17 @@ func TestListsAreReplaced(t *testing.T) {
 	wantStored(t, "lists", r, []models.Movie{film}, []models.TVShow{show})
 }
 
+func TestOffersThatEnded(t *testing.T) {
+	film, show := fullMovie, fullShow
+	r, ctx := postgresWith(t, testData{movies: []models.Movie{film}, shows: []models.TVShow{show}}), context.Background()
+	film.Providers, film.ProvidersCountry = nil, "US"
+	show.Providers, show.ProvidersCountry = nil, "US"
+	must(t, r.UpsertMovie(ctx, &film))
+	must(t, r.UpsertTVShow(ctx, &show))
+	film.Providers = []models.Provider{inTR} // nobody asked about the other country
+	wantStored(t, "no offers left", r, []models.Movie{film}, []models.TVShow{show})
+}
+
 // storeAll writes titles with all methods that write something of a title.
 func storeAll(t *testing.T, r *Repository, d testData) {
 	t.Helper()

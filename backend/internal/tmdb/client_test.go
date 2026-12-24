@@ -50,7 +50,10 @@ func TestOffersOfATitle(t *testing.T) {
 		"GB":{"ads":[{"provider_id":300,"provider_name":"Pluto TV"}]}}`
 	all := []string{"8 Netflix flatrate", "191 Kanopy free", "73 Tubi TV ads", "2 Apple TV rent", "2 Apple TV buy"}
 	ctx, c := context.Background(), NewClient("key")
-	loaded := func(offers []models.Provider) []string {
+	loaded := func(offers []models.Provider, told bool) []string {
+		if !told {
+			return nil
+		}
 		out := []string{}
 		for _, p := range offers {
 			out = append(out, fmt.Sprint(p.ProviderID, " ", p.ProviderName, " ", p.Type))
@@ -77,8 +80,8 @@ func TestOffersOfATitle(t *testing.T) {
 		}
 	}
 	tubi := models.Provider{ProviderID: 73, ProviderName: "Tubi TV", LogoPath: "/t.jpg", DisplayPriority: 9, Type: "ads", Country: "US"}
-	if got := film.ProvidersForCountry("US")[2]; got != tubi {
-		t.Errorf("got %+v, want %+v", got, tubi)
+	if got, _ := film.ProvidersForCountry("US"); got[2] != tubi {
+		t.Errorf("got %+v, want %+v", got[2], tubi)
 	}
 
 	// The notification run asks for them alone and stores them too
@@ -93,6 +96,38 @@ func TestOffersOfATitle(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, all) || len(byCountry) != 2 {
 		t.Errorf("alone: %q, want %q", got, all)
+	}
+}
+
+// "TMDB knows of no offers" and "TMDB told nothing about offers" are two answers.
+func TestAnswersWithoutOffers(t *testing.T) {
+	ctx, c := context.Background(), NewClient("key")
+	for answer, want := range map[string]bool{
+		`{"id":949}`:                                    false,
+		`{"id":949,"watch/providers":{}}`:               false,
+		`{"id":949,"watch/providers":{"results":null}}`: false,
+		`{"id":949,"watch/providers":{"results":{}}}`:   true,
+	} {
+		c.httpClient.Transport = fileTransport(answer)
+		film, err := c.GetMovieDetails(ctx, 949)
+		if err != nil {
+			t.Fatal(err)
+		}
+		show, err := c.GetTVShowDetails(ctx, 949)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, ofFilm := film.ProvidersForCountry("US")
+		_, ofShow := show.ProvidersForCountry("US")
+		if ofFilm != want || ofShow != want {
+			t.Errorf("%s: told for a film %t, for a show %t, want %t", answer, ofFilm, ofShow, want)
+		}
+	}
+	for answer, want := range map[string]bool{`{"id":949}`: false, `{"id":949,"results":{}}`: true} {
+		c.httpClient.Transport = fileTransport(answer)
+		if offers, err := c.GetWatchProviders(ctx, 949, "movie"); (err == nil) != want || len(offers) != 0 {
+			t.Errorf("%s alone: %v, %v", answer, offers, err)
+		}
 	}
 }
 

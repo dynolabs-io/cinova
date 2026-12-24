@@ -91,6 +91,30 @@ type transport func(*http.Request) (*http.Response, error)
 
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestALoadKnowsWhenNothingIsOffered(t *testing.T) {
+	for offers, want := range map[string]struct {
+		country string
+		offers  int
+	}{
+		``:                                  {"", 0},
+		`,"watch/providers":{"results":{}}`: {"US", 0},
+		`,"watch/providers":{"results":{"US":{"ads":[{"provider_id":73}]}}}`: {"US", 1},
+	} {
+		replaceNetwork(t, func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":949` + offers + `}`)), Request: r}, nil
+		})
+		ctx, films, wiki := context.Background(), tmdb.NewClient("key"), wikidata.NewClient()
+		film, err := fetchMovie(ctx, films, wiki, 949, "US")
+		if err != nil || film.ProvidersCountry != want.country || len(film.Providers) != want.offers {
+			t.Errorf("film with %q: %+v, %v", offers, film, err)
+		}
+		show, err := fetchTVShow(ctx, films, wiki, 949, "US")
+		if err != nil || show.ProvidersCountry != want.country || len(show.Providers) != want.offers {
+			t.Errorf("show with %q: %+v, %v", offers, show, err)
+		}
+	}
+}
+
 func replaceNetwork(t *testing.T, by transport) {
 	before := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = before })

@@ -226,6 +226,40 @@ func TestNowStreamingAlert(t *testing.T) {
 	}
 }
 
+func TestOneServiceOverSomeWeeks(t *testing.T) {
+	s := newStore(phone("us", "ann", "US"))
+	g := &fakeGraph{saved: map[string][]models.SavedMovie{"ann": {heat(today.Add(-10 * day))}}}
+	p := &fakeTMDB{}
+	send := &fakeSender{}
+	if err := run(t, today, s, g, p, send); err == nil || len(s.checks) != 0 {
+		t.Fatalf("a check without an answer: %v, recorded %v", err, s.checks)
+	}
+	for _, c := range []struct {
+		day    int
+		offer  string
+		alerts int // so far
+	}{
+		{1, "free", 0},
+		{2, "flatrate", 1},
+		{3, "flatrate", 1},
+		{4, "", 1},
+		{14, "", 1},
+		{16, "flatrate", 1}, // was away for 13 days
+		{17, "", 1},
+		{29, "", 1},
+		{31, "flatrate", 2}, // was away for 15 days
+	} {
+		p.offers = map[int]map[string][]tmdb.TMDBProvider{949: {}}
+		if c.offer != "" {
+			p.offers[949]["US"] = []tmdb.TMDBProvider{{ProviderID: 8, ProviderName: "Netflix", Type: c.offer}}
+		}
+		mustRun(t, today.Add(time.Duration(c.day)*day), s, g, p, send)
+		if len(s.alerts) != c.alerts {
+			t.Fatalf("day %d: %d alerts, want %d", c.day, len(s.alerts), c.alerts)
+		}
+	}
+}
+
 func TestNoAlertsAfterALongPause(t *testing.T) {
 	s := newStore(phone("us", "ann", "US"))
 	g := &fakeGraph{saved: map[string][]models.SavedMovie{"ann": {heat(today.Add(-10 * day))}}}

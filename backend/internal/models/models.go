@@ -102,6 +102,10 @@ type Movie struct {
 	CinovaSynopsis            string     `json:"cinova_synopsis,omitempty"`
 	CinovaEditorial           string     `json:"cinova_editorial,omitempty"`
 	VerticalTrailerYouTubeKey string     `json:"vertical_trailer_youtube_key,omitempty"`
+
+	// ProvidersCountry is the country for which a load has read all offers into Providers, also when
+	// there are none. It is empty when TMDB told nothing about offers.
+	ProvidersCountry string `json:"-"`
 }
 
 // TVShow is a TV series with everything that belongs to it.
@@ -136,6 +140,8 @@ type TVShow struct {
 	PlotSummary      string     `json:"plot_summary,omitempty"`
 	CinovaSynopsis   string     `json:"cinova_synopsis,omitempty"`
 	CinovaEditorial  string     `json:"cinova_editorial,omitempty"`
+
+	ProvidersCountry string `json:"-"` // as in Movie
 }
 
 // Person represents an actor, director, or other crew member.

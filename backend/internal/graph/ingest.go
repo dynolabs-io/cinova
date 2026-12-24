@@ -83,7 +83,8 @@ func (r *Repository) inTx(ctx context.Context, do func(tx pgx.Tx) error) error {
 
 // UpsertMovie stores a film as TMDB describes it now, all of it or nothing. What TMDB and
 // Wikidata leave out does not erase what is known: lists, critic scores, the plot and our own
-// texts. Its points for the influence of the directors stay too.
+// texts. Only offers do end: those in m.ProvidersCountry that are not in m.Providers are deleted.
+// Its points for the influence of the directors stay too.
 func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 	var b pgx.Batch
 	b.Queue(`
@@ -129,7 +130,7 @@ func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 	queueSearchText(&b, "movie", m.TMDBID, m.Title, m.Overview)
 	queueGenres(&b, "movie", m.TMDBID, m.Genres)
 	queuePeople(&b, "movie", m.TMDBID, m.Cast, m.Directors, nil)
-	queueProviders(&b, "movie", m.TMDBID, countries(m.Providers), m.Providers)
+	queueProviders(&b, "movie", m.TMDBID, m.ProvidersCountry, m.Providers)
 	if err := r.send(ctx, &b); err != nil {
 		return fmt.Errorf("UpsertMovie %d: %w", m.TMDBID, err)
 	}
@@ -172,7 +173,7 @@ func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 	queueSearchText(&b, "tv", s.TMDBID, s.Name, s.Overview)
 	queueGenres(&b, "tv", s.TMDBID, s.Genres)
 	queuePeople(&b, "tv", s.TMDBID, s.Cast, nil, s.Creators)
-	queueProviders(&b, "tv", s.TMDBID, countries(s.Providers), s.Providers)
+	queueProviders(&b, "tv", s.TMDBID, s.ProvidersCountry, s.Providers)
 	if err := r.send(ctx, &b); err != nil {
 		return fmt.Errorf("UpsertTVShow %d: %w", s.TMDBID, err)
 	}
@@ -285,8 +286,9 @@ func queuePeople(b *pgx.Batch, mediaType string, tmdbID int64, cast, directors, 
 		ORDER BY role, person_id, place DESC`, mediaType, tmdbID, roles, ids, characters, billing)
 }
 
-// queueProviders replaces the providers of a title in the given countries.
-func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, inCountries []string, offers []models.Provider) {
+// queueProviders replaces the providers of a title in the given country, also by none, and in every
+// country of the offers. No offer is without a country, so "" stands for no country.
+func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, country string, offers []models.Provider) {
 	ids, names, lower, keys := []int64{}, []string{}, []string{}, []string{}
 	logos, priorities, types := []string{}, []int{}, []string{}
 	for _, p := range offers {
@@ -305,7 +307,8 @@ func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, inCountries []
 		WHERE (p.name, p.name_lower, p.name_key, p.logo_path, p.display_priority) IS DISTINCT FROM
 		      (excluded.name, excluded.name_lower, excluded.name_key, excluded.logo_path, excluded.display_priority)`,
 		ids, names, lower, keys, logos, priorities)
-	b.Queue(`DELETE FROM title_providers WHERE media_type = $1 AND tmdb_id = $2 AND country = ANY($3)`, mediaType, tmdbID, inCountries)
+	b.Queue(`DELETE FROM title_providers WHERE media_type = $1 AND tmdb_id = $2 AND country = ANY($3)`,
+		mediaType, tmdbID, append(countries(offers), clean(country)))
 	b.Queue(`
 		INSERT INTO title_providers (media_type, tmdb_id, country, provider_id, type)
 		SELECT DISTINCT $1::text, $2::bigint, country, id, type
@@ -337,7 +340,7 @@ func (r *Repository) UpsertProvider(ctx context.Context, tmdbID int, mediaType s
 				offers[i].Country = country
 			}
 			var b pgx.Batch
-			queueProviders(&b, mediaType, int64(tmdbID), []string{clean(country)}, offers)
+			queueProviders(&b, mediaType, int64(tmdbID), country, offers)
 			return tx.SendBatch(ctx, &b).Close()
 		})
 	}

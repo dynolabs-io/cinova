@@ -191,13 +191,10 @@ func (t *TMDBMovie) ToModel() *models.Movie {
 	return m
 }
 
-// ProvidersForCountry extracts streaming providers for a country from the
-// append_to_response=watch/providers data embedded in this movie response.
-func (t *TMDBMovie) ProvidersForCountry(country string) []models.Provider {
-	if t.WatchProviders == nil {
-		return nil
-	}
-	return extractProviders(t.WatchProviders.Results, country)
+// ProvidersForCountry returns the offers in a country, from the watch/providers that came with this
+// film. told is false when the answer has no such part: that is not the same as no offers.
+func (t *TMDBMovie) ProvidersForCountry(country string) (offers []models.Provider, told bool) {
+	return extractProviders(t.WatchProviders, country)
 }
 
 // TMDBShow is the full TV show details response from TMDB.
@@ -309,25 +306,23 @@ func (t *TMDBShow) ToModel() *models.TVShow {
 	return show
 }
 
-// ProvidersForCountry extracts streaming providers for a country from the
-// append_to_response=watch/providers data embedded in this show response.
-func (t *TMDBShow) ProvidersForCountry(country string) []models.Provider {
-	if t.WatchProviders == nil {
-		return nil
-	}
-	return extractProviders(t.WatchProviders.Results, country)
+// ProvidersForCountry is the same for a show.
+func (t *TMDBShow) ProvidersForCountry(country string) (offers []models.Provider, told bool) {
+	return extractProviders(t.WatchProviders, country)
 }
 
-// extractProviders returns the offers of one country as []models.Provider.
-func extractProviders(results map[string]tmdbCountryProviders, country string) []models.Provider {
+func extractProviders(root *tmdbWatchRoot, country string) ([]models.Provider, bool) {
+	if root == nil || root.Results == nil {
+		return nil, false
+	}
 	var out []models.Provider
-	for _, p := range results[country].offers() {
+	for _, p := range root.Results[country].offers() {
 		out = append(out, models.Provider{
 			ProviderID: int64(p.ProviderID), ProviderName: p.ProviderName, LogoPath: p.LogoPath,
 			DisplayPriority: p.DisplayPriority, Type: p.Type, Country: country,
 		})
 	}
-	return out
+	return out, true
 }
 
 // TMDBProvider represents a single streaming provider in TMDB's watch/providers response.
@@ -569,6 +564,9 @@ func (c *Client) GetWatchProviders(ctx context.Context, id int, mediaType string
 	var root tmdbWatchRoot
 	if err := c.get(ctx, url, &root); err != nil {
 		return nil, fmt.Errorf("GetWatchProviders(%s/%d): %w", mediaType, id, err)
+	}
+	if root.Results == nil { // after a first check without services, all of them would be news
+		return nil, fmt.Errorf("GetWatchProviders(%s/%d): the answer tells nothing about offers", mediaType, id)
 	}
 
 	result := make(map[string][]TMDBProvider, len(root.Results))

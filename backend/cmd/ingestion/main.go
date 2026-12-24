@@ -606,7 +606,9 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 	movie.CinovaScore = scoring.ComputeFullScore(params, scoring.DefaultWeights())
 
 	// Extract watch providers from already-fetched details — no extra API call needed.
-	movie.Providers = details.ProvidersForCountry(country)
+	if offers, told := details.ProvidersForCountry(country); told {
+		movie.Providers, movie.ProvidersCountry = offers, country
+	}
 
 	return movie, nil
 }
@@ -686,7 +688,9 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikid
 	show.CinovaScore = scoring.ComputeFullScore(params, scoring.DefaultWeights())
 
 	// Extract watch providers from already-fetched details — no extra API call.
-	show.Providers = details.ProvidersForCountry(country)
+	if offers, told := details.ProvidersForCountry(country); told {
+		show.Providers, show.ProvidersCountry = offers, country
+	}
 
 	return show, nil
 }
