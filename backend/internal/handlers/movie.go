@@ -45,11 +45,11 @@ func (h *MovieHandler) GetMovie(w http.ResponseWriter, r *http.Request) {
 
 	movie, err := h.repo.GetMovie(r.Context(), id)
 	if err != nil {
-		log.Error().Err(err).Ctx(r.Context()).Int("id", id).Msg("GetMovie")
 		if isNotFound(err) {
 			writeError(w, "not_found", fmt.Sprintf("movie %d not found", id), http.StatusNotFound)
 			return
 		}
+		log.Error().Err(err).Ctx(r.Context()).Int("id", id).Msg("GetMovie")
 		writeError(w, "internal_error", "failed to fetch movie", http.StatusInternalServerError)
 		return
 	}
@@ -79,11 +79,11 @@ func (h *MovieHandler) GetTV(w http.ResponseWriter, r *http.Request) {
 
 	show, err := h.repo.GetTVShow(r.Context(), id)
 	if err != nil {
-		log.Error().Err(err).Ctx(r.Context()).Int("id", id).Msg("GetTV")
 		if isNotFound(err) {
 			writeError(w, "not_found", fmt.Sprintf("tv show %d not found", id), http.StatusNotFound)
 			return
 		}
+		log.Error().Err(err).Ctx(r.Context()).Int("id", id).Msg("GetTV")
 		writeError(w, "internal_error", "failed to fetch tv show", http.StatusInternalServerError)
 		return
 	}
