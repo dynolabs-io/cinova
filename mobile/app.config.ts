@@ -59,6 +59,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'VIBRATE',
       'POST_NOTIFICATIONS',
     ],
+    // Expo's template and expo-secure-store ask for these, and Cinova uses none of them
+    blockedPermissions: [
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.USE_BIOMETRIC',
+      'android.permission.USE_FINGERPRINT',
+    ],
   },
   owner: 'emrahbaysal',
   extra: {

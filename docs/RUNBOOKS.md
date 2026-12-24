@@ -182,7 +182,17 @@ Single workflow `ios.yml`, started by hand. End-to-end on a `macos-latest` GitHu
 8. **Upload** — `xcrun altool --upload-app` to App Store Connect.
 9. **Beta group assignment** — POST `/v1/betaGroups/{Founders}/relationships/builds` to make the build visible to internal testers (default is `hasAccessToAllBuilds=False`).
 
-Android EAS builds remain manual (`eas build --platform android`); the existing `mobile/eas.json` is retained for that purpose only.
+### Build the Android app
+
+With Java 17, Node 22 or newer and the Android SDK (platform 36, build tools 36.0.0, NDK 27.1.12297006), in `mobile/`:
+
+```bash
+npm install --legacy-peer-deps
+CI=1 npx expo prebuild --platform android --no-install --clean
+cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+The app is `app/build/outputs/apk/release/app-release.apk`, for phones with a 64-bit ARM processor. It is signed with the public debug key of React Native, so it is good for a trial and for nothing else: a store build needs a key of our own, and there is none yet. Push notifications on Android also need a Firebase project, and there is none either. `EXPO_PUBLIC_API_URL` works as for the [iPhone](#build-the-iphone-app-without-signing).
 
 ## Go back to an older version
 
