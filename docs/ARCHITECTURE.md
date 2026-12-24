@@ -58,7 +58,6 @@ cinova/
 │   │   ├── wikidata/               # Wikidata SPARQL client
 │   │   ├── workflow/               # Workflow orchestration
 │   │   └── youtube/                # YouTube vertical-trailer ingestion
-│   ├── migrations/                 # SQL migrations (NNN_*.sql)
 │   ├── Dockerfile                  # API server image
 │   ├── Dockerfile.ingestion        # Ingestion pipeline image
 │   └── go.mod
@@ -252,7 +251,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 `ingestion --mode=notify` runs once a day at 17:00 UTC. In the existing installation Temporal starts it (`cinova-notify-daily`, with its own task queue, because a full ingestion occupies the other one for up to two days).
 
 1. For every movie on the watchlist of someone with alerts on, it asks TMDB which services offer it and compares that with the last check (`streaming_checks`). The first check of a movie only records what is there.
-2. A new subscription service becomes one alert per device in `push_alerts`. The catalogue is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.
+2. A new subscription service becomes one alert per device in `push_alerts`. An offer that is free, with ads, for rent or for sale does not. The catalogue is updated first, so the movie page already shows the service. A service that was missing for less than 14 days, or another plan of a known one ("Netflix Standard with Ads"), is not new. If the last check is 14 days old or more, the run only records what is there.
 3. Devices that opted in get one recommendation a week.
 4. Alerts go out through the Expo push service, at most three per device for streaming, or one summary when there are more. After 15 minutes the run reads the delivery receipts and removes devices that are gone. Alerts that were not sent or not delivered are retried for three days, so an alert can arrive twice in rare cases. Alerts that wait for one person are dropped when someone else signs in on the phone.
 
@@ -268,4 +267,4 @@ The app asks for permission after the first saved movie, never at launch.
 | Trending feed | 15m | Valkey |
 | Home, and the names of its editorial rows per country | 15m | Valkey |
 | Movie/TV detail | request-scope | none (PostgreSQL queries) |
-| Provider data | Refreshed when a title is loaded (changed ones daily), and daily for films on a watchlist | PostgreSQL |
+| Provider data | Replaced for one country when a title is loaded (trending ones daily): an offer that ended goes then, unless TMDB names no offer in any country, which it also does by mistake. The notification run replaces it only for a film with a new subscription service | PostgreSQL |

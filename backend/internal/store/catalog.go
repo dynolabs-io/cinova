@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS titles (
     vote_count          BIGINT           NOT NULL DEFAULT 0,
     popularity          DOUBLE PRECISION NOT NULL DEFAULT 0,
     keywords            JSONB NOT NULL DEFAULT '[]',  -- [{id, name}], only shown, never searched
-    plot_summary        TEXT NOT NULL DEFAULT '',
+    plot_summary        TEXT NOT NULL DEFAULT '',     -- '__no_plot__': a film for which Wikipedia has none
     cinova_synopsis     TEXT NOT NULL DEFAULT '',
     cinova_editorial    TEXT NOT NULL DEFAULT '',
     enrich_tried_at     TIMESTAMPTZ,                  -- NULL: never tried
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS title_providers (
     tmdb_id     BIGINT NOT NULL,
     country     TEXT   NOT NULL,
     provider_id BIGINT NOT NULL REFERENCES providers(provider_id),
-    type        TEXT   NOT NULL,                      -- flatrate, rent, buy
+    type        TEXT   NOT NULL,                      -- flatrate (a subscription), free, ads, rent, buy
     PRIMARY KEY (media_type, tmdb_id, country, provider_id, type),
     FOREIGN KEY (media_type, tmdb_id) REFERENCES titles ON DELETE CASCADE
 );

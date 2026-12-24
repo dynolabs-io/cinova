@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
 
@@ -335,6 +337,32 @@ func TestLists(t *testing.T) {
 	})
 }
 
+// A film that is in no subscription, but free or with ads, is one that people can see.
+func TestFilmsWithoutASubscription(t *testing.T) {
+	film := func(id int64, title string, score float64, offer models.Provider) models.Movie {
+		offer.Country = "US"
+		return models.Movie{TMDBID: id, Title: title, CinovaScore: score, PosterPath: "/poster.jpg", Providers: []models.Provider{offer}}
+	}
+	r, ctx := postgresWith(t, testData{movies: []models.Movie{
+		film(1, "Charade", 90, models.Provider{ProviderID: 73, ProviderName: "Tubi TV", Type: "ads"}),
+		film(2, "Nosferatu", 80, models.Provider{ProviderID: 191, ProviderName: "Kanopy", Type: "free"}),
+		film(3, "Heat", 70, netflix),
+	}}), context.Background()
+	got, err := r.GetTrending(ctx, "US", 9)
+	must(t, err)
+	want(t, "trending", titles(got), []string{"Charade", "Nosferatu", "Heat"})
+	want(t, "with the service", got[0].Providers, []models.Provider{{ProviderID: 73, ProviderName: "Tubi TV", Type: "ads"}})
+	got, err = r.GetDiscoverMosaic(ctx, "US", models.DiscoverFilter{Provider: "Tubi TV"}, 9, 0)
+	must(t, err)
+	want(t, "Discover by service", titles(got), []string{"Charade"})
+	found, err := r.SearchTitles(ctx, SearchFilter{Providers: []string{"kanopy"}}, "US", 9)
+	must(t, err)
+	want(t, "search by service", namesOf(found), []string{"Nosferatu"})
+	names, err := r.GetTopNames(ctx, "provider", "", "US", 9)
+	must(t, err)
+	want(t, "subscriptions for Home", names, []string{"Netflix"})
+}
+
 // Films that are equal in everything a list sorts by.
 func TestTiesInLists(t *testing.T) {
 	d := testData{}
@@ -442,6 +470,41 @@ func TestSimilarMoviesWhenFewAreLeft(t *testing.T) {
 			names = append(names, m.Title)
 		}
 		want(t, tc.what, names, tc.want)
+	}
+}
+
+// Where a film streams is asked for the best films only, not for all that share something: that was
+// more than half the cost of the query.
+func TestSimilarMoviesAskForFewOffers(t *testing.T) {
+	d := testData{}
+	for id := int64(1); id <= 2000; id++ {
+		d.movies = append(d.movies, models.Movie{TMDBID: id, Title: fmt.Sprint(id), ReleaseDate: "2020-05-05", CinovaScore: float64(id) / 100,
+			PosterPath: "/poster.jpg", Genres: []models.Genre{crime}, Providers: []models.Provider{inUS, inTR}})
+	}
+	r, ctx := postgresWith(t, d), context.Background()
+	_, err := r.pool.Exec(ctx, `ANALYZE`)
+	must(t, err)
+
+	type node struct {
+		Alias string
+		Rows  int    `json:"Actual Rows"`
+		Loops int    `json:"Actual Loops"`
+		Plans []node `json:"Plans"`
+	}
+	var plan []struct{ Plan node }
+	must(t, r.pool.QueryRow(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+similarMovies, pgx.QueryExecModeSimpleProtocol, "US", 1, "nobody", 20).Scan(&plan))
+	var offers func(node) int
+	offers = func(n node) (read int) {
+		if n.Alias == "a" { // of the condition available
+			read = n.Rows * n.Loops
+		}
+		for _, below := range n.Plans {
+			read += offers(below)
+		}
+		return read
+	}
+	if read := offers(plan[0].Plan); read < 20 || read > 100 {
+		t.Errorf("%d offers were read for a list of 20 films", read)
 	}
 }
 

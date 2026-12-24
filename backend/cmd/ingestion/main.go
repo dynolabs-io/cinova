@@ -35,7 +35,7 @@ const (
 	logEvery       = 1000 // progress log interval
 	qualityEvery   = 100  // run quality check every N items
 	qualitySample  = 10   // number of records to sample per check
-	qualityMinPass = 0.70 // minimum pass rate — below this logs ERROR
+	qualityMinPass = 0.73 // minimum pass rate — below this logs ERROR: 24 of 90 checks may fail, as 24 of 80 before the plot was one
 )
 
 func main() {
@@ -116,7 +116,7 @@ func main() {
 			failed = append(failed, runEnrichOnlyTV(ctx, enrichClient, repo))
 		}
 	case "plot-recovery":
-		runPlotRecovery(ctx, wikiClient, repo)
+		failed = append(failed, runPlotRecovery(ctx, repo, wikiClient.GetWikipediaPlot, time.Minute))
 	case "assess":
 		runAssessment(ctx, repo)
 	case "vertical-trailers":
@@ -600,28 +600,29 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikida
 			}
 		}
 
-		// Wikipedia plot — retry once on timeout
-		var plot string
-		for attempt := 0; attempt < 2; attempt++ {
-			plotCtx, plotCancel := context.WithTimeout(ctx, 30*time.Second)
-			var plotErr error
-			plot, plotErr = wikiClient.GetWikipediaPlot(plotCtx, movie.WikidataID)
-			plotCancel()
-			if plotErr == nil {
-				break
-			}
-		}
-		if plot != "" {
-			movie.PlotSummary = plot
-		}
+		movie.PlotSummary = plotForLoad(ctx, wikiClient.GetWikipediaPlot, movie.WikidataID)
 	}
 
 	movie.CinovaScore = scoring.ComputeFullScore(params, scoring.DefaultWeights())
 
 	// Extract watch providers from already-fetched details — no extra API call needed.
-	movie.Providers = details.ProvidersForCountry(country)
+	if offers, told := details.ProvidersForCountry(country); told {
+		movie.Providers, movie.ProvidersCountry = offers, country
+	}
 
 	return movie, nil
+}
+
+// plotForLoad asks Wikipedia for a plot once, and does not wait when it is refused. A load goes on
+// without an answer: the title keeps the plot that is stored, and the next load asks again.
+func plotForLoad(ctx context.Context, find findPlot, wikidataID string) string {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	plot, err := find(ctx, wikidataID)
+	if err != nil {
+		log.Warn().Err(err).Msg("no answer about the plot, the stored one stays")
+	}
+	return plot
 }
 
 // displayScore converts a Wikidata score (0–1, negative when absent) to its usual
@@ -681,26 +682,15 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wikiClient *wikid
 			}
 		}
 
-		// Wikipedia plot — retry once on timeout
-		var tvPlot string
-		var tvPlotErr error
-		for attempt := 0; attempt < 2; attempt++ {
-			plotCtx, plotCancel := context.WithTimeout(ctx, 30*time.Second)
-			tvPlot, tvPlotErr = wikiClient.GetWikipediaPlot(plotCtx, show.WikidataID)
-			plotCancel()
-			if tvPlotErr == nil {
-				break
-			}
-		}
-		if tvPlot != "" {
-			show.PlotSummary = tvPlot
-		}
+		show.PlotSummary = plotForLoad(ctx, wikiClient.GetWikipediaPlot, show.WikidataID)
 	}
 
 	show.CinovaScore = scoring.ComputeFullScore(params, scoring.DefaultWeights())
 
 	// Extract watch providers from already-fetched details — no extra API call.
-	show.Providers = details.ProvidersForCountry(country)
+	if offers, told := details.ProvidersForCountry(country); told {
+		show.Providers, show.ProvidersCountry = offers, country
+	}
 
 	return show, nil
 }
@@ -778,64 +768,83 @@ func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo 
 	return forgetTries(ctx, repo, "tv", unanswered, err)
 }
 
-// runPlotRecovery fetches Wikipedia plot summaries for films that have a
-// wikidata_id but no plot_summary. Processes in popularity order.
-func runPlotRecovery(ctx context.Context, wikiClient *wikidata.Client, repo *graph.Repository) {
+type plotStore interface {
+	GetMoviesWithoutPlot(ctx context.Context, except []int64, limit int) ([]models.Movie, error)
+	UpdateMoviePlotSummary(ctx context.Context, tmdbID int64, plotSummary string) error
+}
+
+// findPlot returns the plot of a title by its Wikidata ID, or "" when Wikipedia has none.
+type findPlot func(ctx context.Context, wikidataID string) (string, error)
+
+// runPlotRecovery asks Wikipedia for the plots of the films that have none, the most popular first,
+// until every film was looked for. The tenth failure one after another ends the run.
+//
+// A film for which nobody answered stays open for the next run. The run does not fail because of
+// it: one film that never gets an answer would make every run fail, and nobody would look at them
+// any more. It fails when no film got an answer, because that looks the same as an outage.
+func runPlotRecovery(ctx context.Context, repo plotStore, find findPlot, longestWait time.Duration) error {
 	const batchSize = 50
-	log.Info().Msg("starting plot-recovery pass")
-
-	var (
-		total       int
-		skipped     int
-		start       = time.Now()
-	)
-
+	var found, notFound, inARow int
+	var open []int64
+	var lastErr error
 	for {
-		movies, err := repo.GetMoviesWithoutPlot(ctx, batchSize)
+		movies, err := repo.GetMoviesWithoutPlot(ctx, open, batchSize)
 		if err != nil {
-			log.Error().Err(err).Msg("GetMoviesWithoutPlot failed")
-			return
+			return err
 		}
 		if len(movies) == 0 {
 			break
 		}
 
 		for _, m := range movies {
-			if m.WikidataID == "" {
-				skipped++
+			plot, err := findPatiently(ctx, find, m.WikidataID, longestWait)
+			if err != nil {
+				if inARow++; inARow == 10 {
+					return fmt.Errorf("plots: ten searches failed one after another, the last one with: %w", err)
+				}
+				log.Error().Err(err).Str("title", m.Title).Msg("search for a plot failed")
+				open, lastErr = append(open, m.TMDBID), err
 				continue
 			}
-
-			plotCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			plot, plotErr := wikiClient.GetWikipediaPlot(plotCtx, m.WikidataID)
-			cancel()
-
-			if plotErr != nil || plot == "" {
-				// Mark as attempted with a sentinel so we don't retry forever
-				_ = repo.UpdateMoviePlotSummary(ctx, m.TMDBID, "__no_plot__")
-				skipped++
-				log.Debug().Int64("tmdb_id", m.TMDBID).Str("wikidata_id", m.WikidataID).Err(plotErr).Msg("no plot found")
-				continue
+			inARow = 0
+			if plot == "" {
+				notFound++
+				plot = graph.NoPlot
+			} else {
+				found++
 			}
-
 			if err := repo.UpdateMoviePlotSummary(ctx, m.TMDBID, plot); err != nil {
-				log.Warn().Err(err).Int64("tmdb_id", m.TMDBID).Msg("UpdateMoviePlotSummary failed")
-				continue
+				return fmt.Errorf("store the plot of %q: %w", m.Title, err)
 			}
-			total++
-			log.Debug().Int64("tmdb_id", m.TMDBID).Str("title", m.Title).Int("chars", len(plot)).Msg("plot saved")
 		}
+		log.Info().Int("found", found).Int("not_found", notFound).Int("open", len(open)).Msg("plots: progress")
+	}
+	if found+notFound == 0 && lastErr != nil {
+		return fmt.Errorf("plots: no film got an answer, the last search failed with: %w", lastErr)
+	}
+	log.Info().Int("found", found).Int("not_found", notFound).Int("open", len(open)).Msg("plots: every film was looked for")
+	return nil
+}
 
-		log.Info().Int("saved", total).Int("skipped", skipped).Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("plot-recovery progress")
-
+// findPatiently asks for a plot in a job that has time. When Wikidata or Wikipedia got too many
+// questions, it waits as long as they say, but never longer than longestWait, and asks for the same
+// film again. It gives up when they refuse five times.
+func findPatiently(ctx context.Context, find findPlot, wikidataID string, longestWait time.Duration) (string, error) {
+	for try := 1; ; try++ {
+		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		plot, err := find(askCtx, wikidataID)
+		cancel()
+		var busy *wikidata.BusyError
+		if try == 5 || !errors.As(err, &busy) {
+			return plot, err
+		}
+		log.Info().Err(err).Msg("plots: waiting")
 		select {
 		case <-ctx.Done():
-			return
-		default:
+			return "", ctx.Err()
+		case <-time.After(min(busy.After, longestWait)):
 		}
 	}
-
-	log.Info().Int("total", total).Int("skipped", skipped).Str("elapsed", time.Since(start).Round(time.Second).String()).Msg("plot-recovery complete")
 }
 
 // runAssessment is an independent quality assessor for fully-enriched titles.

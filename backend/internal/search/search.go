@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -145,15 +144,19 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	filter, explanation, err := h.translateQuery(r.Context(), q, country)
 	understood := err == nil
 	if !understood {
-		log.Error().Err(err).Str("query", q).Msg("axon translation failed, searching titles")
+		log.Error().Err(err).Int("query_len", len(q)).Msg("axon translation failed, searching titles")
 		filter = graph.SearchFilter{Title: q}
 	} else {
-		log.Info().Str("query", q).Interface("filter", filter).Msg("search filter")
+		// Not the texts: they are what the person typed
+		log.Info().Int("query_len", len(q)).Str("media_type", filter.MediaType).Bool("title", filter.Title != "").
+			Int("genres", len(filter.Genres)).Int("topics", len(filter.Topics)).
+			Int("people", len(filter.People)).Int("providers", len(filter.Providers)).
+			Bool("years", filter.MinYear+filter.MaxYear > 0).Msg("search filter")
 	}
 
 	results, err := h.titles.SearchTitles(r.Context(), filter, country, defaultLimit)
 	if err != nil {
-		log.Error().Err(err).Str("query", q).Msg("search query failed")
+		log.Error().Err(err).Int("query_len", len(q)).Msg("search query failed")
 		writeError(w, "internal_error", "search failed", http.StatusInternalServerError)
 		return
 	}
@@ -248,8 +251,7 @@ func (h *Handler) askModel(ctx context.Context, userContent string) (string, err
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("axon returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return "", axon.StatusError(resp)
 	}
 
 	var chatResp chatResponse

@@ -12,6 +12,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 
+	"github.com/dynolabs-io/cinova/backend/internal/axon"
 	"github.com/dynolabs-io/cinova/backend/internal/config"
 )
 
@@ -118,7 +119,11 @@ func (h *STTHandler) callGroqWhisper(audioBytes []byte, filename string) (string
 
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("groq returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		var body struct {
+			Error axon.Failure `json:"error"` // it has the form of the gateway's
+		}
+		_ = json.Unmarshal(respBytes, &body) // the status says enough without it
+		return "", fmt.Errorf("groq returned %d, %s", resp.StatusCode, body.Error)
 	}
 
 	var result struct {

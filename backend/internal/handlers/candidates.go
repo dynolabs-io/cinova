@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -8,12 +9,18 @@ import (
 
 	"github.com/dynolabs-io/cinova/backend/internal/chat"
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
+	"github.com/dynolabs-io/cinova/backend/internal/models"
 )
+
+// candidateSource is the part of the chat that finds films.
+type candidateSource interface {
+	FetchCandidates(ctx context.Context, filters graph.ChatFilters, country string) ([]models.MovieSummary, bool)
+}
 
 // CandidatesHandler exposes the candidate lookup to internal callers (e.g. Langflow).
 // This endpoint is NOT exposed via the public ingress — it is internal-only.
 type CandidatesHandler struct {
-	svc *chat.Service
+	svc candidateSource
 }
 
 // NewCandidatesHandler creates a CandidatesHandler.
@@ -62,16 +69,7 @@ func (h *CandidatesHandler) GetCandidates(w http.ResponseWriter, r *http.Request
 		country = "US"
 	}
 
-	minScore := req.Intent.MinScore
-	if minScore <= 0 {
-		minScore = 40.0
-	}
-	// No score floor when filtering by specific person or language.
-	if len(req.Intent.Directors) > 0 || len(req.Intent.Actors) > 0 || req.Intent.Language != "" {
-		minScore = 0
-	}
-
-	filters := graph.ChatFilters{
+	filters := chat.Filters(graph.ChatFilters{
 		Genres:     req.Intent.Genres,
 		Themes:     req.Intent.Themes,
 		Moods:      req.Intent.Moods,
@@ -82,8 +80,8 @@ func (h *CandidatesHandler) GetCandidates(w http.ResponseWriter, r *http.Request
 		MaxRuntime: req.Intent.MaxRuntime,
 		MinYear:    req.Intent.MinYear,
 		MaxYear:    req.Intent.MaxYear,
-		MinScore:   minScore,
-	}
+		MinScore:   req.Intent.MinScore,
+	}, 40)
 
 	candidates, providerDropped := h.svc.FetchCandidates(r.Context(), filters, country)
 
