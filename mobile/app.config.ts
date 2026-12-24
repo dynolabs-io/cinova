@@ -59,6 +59,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'VIBRATE',
       'POST_NOTIFICATIONS',
     ],
+    // Expo's template and libraries (expo-file-system, expo-image, expo-secure-store) ask for
+    // these, and Cinova uses none of them. The secure store needs the last two as soon as
+    // somebody sets its option requireAuthentication.
+    blockedPermissions: [
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.USE_BIOMETRIC',
+      'android.permission.USE_FINGERPRINT',
+    ],
   },
   owner: 'emrahbaysal',
   extra: {

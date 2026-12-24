@@ -13,7 +13,8 @@ import type { Href } from 'expo-router';
 import { useAppStore } from '../store/useAppStore';
 import { registerPushToken, deletePushToken } from './api';
 
-// An app signed with a free Apple account may not have push (scripts/ios-build.sh)
+// An app signed with a free Apple account may not have push (scripts/ios-build.sh), and
+// Android has none without a Firebase project (docs/RUNBOOKS.md)
 export const BUILT_WITH_PUSH = process.env.EXPO_PUBLIC_PUSH !== 'off';
 
 // Simulators and browsers cannot get a push token

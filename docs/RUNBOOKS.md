@@ -182,7 +182,26 @@ Single workflow `ios.yml`, started by hand. End-to-end on a `macos-latest` GitHu
 8. **Upload** — `xcrun altool --upload-app` to App Store Connect.
 9. **Beta group assignment** — POST `/v1/betaGroups/{Founders}/relationships/builds` to make the build visible to internal testers (default is `hasAccessToAllBuilds=False`).
 
-Android EAS builds remain manual (`eas build --platform android`); the existing `mobile/eas.json` is retained for that purpose only.
+### Build the Android app
+
+With Java 17, Node 22 or newer and the Android SDK (platform 36, build tools 35.0.0 and 36.0.0, NDK 27.1.12297006, CMake 3.22.1), in `mobile/`:
+
+```bash
+npm install --legacy-peer-deps
+CI=1 npx expo prebuild --platform android --no-install --clean
+cd android
+EXPO_PUBLIC_API_URL=https://your-server.example EXPO_PUBLIC_PUSH=off ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+The result is `mobile/android/app/build/outputs/apk/release/app-release.apk`, for phones with a 64-bit ARM processor.
+
+- **Name your own server**, without a slash at the end. The default address is the old installation, which is switched off. It has to be `https`: Android refuses plain `http` in a release build.
+- **For another address or another `EXPO_PUBLIC_PUSH` start again at `expo prebuild`.** Gradle does not see that they changed, and the app would keep the old ones without a word.
+- `EXPO_PUBLIC_PUSH=off` hides the notifications. On Android they need a Firebase project, and there is none yet.
+- The app is signed with the public debug key of React Native: good for a trial, not for a store. Google Play wants an app bundle (`./gradlew bundleRelease`) signed with a key of our own (#111). Whether the Expo account holds one from earlier builds has not been looked up.
+- Expo writes two commands into `mobile/package.json` during the build. Do not commit them.
+
+`mobile/eas.json` is for Expo's build service. No workflow uses it any more.
 
 ## Go back to an older version
 
