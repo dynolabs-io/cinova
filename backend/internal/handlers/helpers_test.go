@@ -84,6 +84,14 @@ func TestNoListIsLongerThanAHundred(t *testing.T) {
 		}
 	}
 
+	far := "/?page=9223372036854775807&limit=30000&country=" + country
+	must(t, redis.Set(ctx, mosaicCacheKey(country, maxPage, 50, models.DiscoverFilter{}), "fifty films", time.Minute))
+	mosaic := httptest.NewRecorder()
+	movies.GetDiscoverMosaic(mosaic, httptest.NewRequest("GET", far, nil))
+	if mosaic.Body.String() != "fifty films" {
+		t.Errorf("discover: %s", mosaic.Body)
+	}
+
 	films := &limits{}
 	req := httptest.NewRequest("GET", "/?limit=30000&country="+country, nil)
 	rec := httptest.NewRecorder()

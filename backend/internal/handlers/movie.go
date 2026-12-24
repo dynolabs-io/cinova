@@ -314,18 +314,8 @@ func (h *MovieHandler) GetDiscoverMosaic(w http.ResponseWriter, r *http.Request)
 	if country == "" {
 		country = "US"
 	}
-	page := 1
-	limit := 20
-	if v := r.URL.Query().Get("page"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			page = n
-		}
-	}
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 50 {
-			limit = n
-		}
-	}
+	page, limit := pageOf(r)
+	limit = min(limit, 50)
 	offset := (page - 1) * limit
 
 	filter := discoverFilterFromQuery(r.URL.Query())
