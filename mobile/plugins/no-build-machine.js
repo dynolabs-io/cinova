@@ -1,7 +1,8 @@
-// Nothing of the machine that builds goes out with an Android package:
+// No address and no folder of the machine that builds goes out with an Android release:
 // - its network address. React Native writes it into every package, a release too, and in 0.81 no
 //   setting stops it. A value of the build type wins over its value.
-// - its folders. The C++ compiler writes them into the libraries that the app compiles itself.
+// - its folders. The C++ compiler writes them into the libraries that the app compiles itself. A package
+//   with its own C++ build does not get these flags; none of them held a folder in a release.
 // Not written into android/ by hand, because prebuild makes that folder anew.
 const { withAppBuildGradle } = require('expo/config-plugins');
 
