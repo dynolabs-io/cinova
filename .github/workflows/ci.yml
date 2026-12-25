@@ -29,7 +29,7 @@ jobs:
           node-version: '22'
           cache: 'npm'
           cache-dependency-path: mobile/package-lock.json
-      - run: npm ci || npm install --legacy-peer-deps
+      - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run lint
       # A missing file or package passes both checks above and breaks the iPhone build

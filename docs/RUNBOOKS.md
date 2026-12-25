@@ -60,7 +60,7 @@ Open Grafana on `http://localhost:3000`: the traces are in Tempo, the metrics in
 ```bash
 cd mobile
 
-npm install
+npm ci
 
 # Start Expo development server
 npx expo start
@@ -203,10 +203,10 @@ Single workflow `ios.yml`, started by hand. End-to-end on a `macos-latest` GitHu
 
 ### Build the Android app
 
-With Java 17, Node 22 or newer and the Android SDK (platform 36, build tools 35.0.0 and 36.0.0, NDK 27.1.12297006, CMake 3.22.1), in `mobile/`:
+With Java 17, Node 22 or newer and the Android SDK (platform 36, build tools 35.0.0 and 36.0.0, NDK 27.1.12297006, CMake 3.22.1), from a checkout path without a space, in `mobile/`:
 
 ```bash
-npm install --legacy-peer-deps
+npm ci
 CI=1 npx expo prebuild --platform android --no-install --clean
 cd android
 EXPO_PUBLIC_API_URL=https://your-server.example EXPO_PUBLIC_PUSH=off ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
@@ -217,7 +217,8 @@ The result is `mobile/android/app/build/outputs/apk/release/app-release.apk`, fo
 - **Name your own server**, without a slash at the end. The default address is the old installation, which is switched off. It has to be `https`: Android refuses plain `http` in a release build.
 - **For another address or another `EXPO_PUBLIC_PUSH` start again at `expo prebuild`.** Gradle does not see that they changed, and the app would keep the old ones without a word.
 - `EXPO_PUBLIC_PUSH=off` hides the notifications. On Android they need a Firebase project, and there is none yet.
-- React Native writes the network address of the building machine into the package. [`plugins/no-build-address.js`](../mobile/plugins/no-build-address.js) sets `localhost` in its place, for every build type. After an update of React Native look into the finished package again: in `mobile/android`, `"$ANDROID_HOME/build-tools/36.0.0/aapt2" dump resources app/build/outputs/apk/release/app-release.apk | grep -A1 react_native_dev_server_ip` has to say `localhost`. With a debug build on a phone without a cable, type the address of your machine into the developer menu.
+- **No address and no folder of the building machine goes out with a release package.** React Native writes its network address into it and the compiler its folders; [`plugins/no-build-machine.js`](../mobile/plugins/no-build-machine.js) takes both out. After an update of React Native look into the finished package again, on the machine that built it, in `mobile/android`: `"$ANDROID_HOME/build-tools/36.0.0/aapt2" dump resources app/build/outputs/apk/release/app-release.apk | grep -A1 react_native_dev_server_ip` has to say `localhost`, and `unzip -p app/build/outputs/apk/release/app-release.apk | grep -acF -e "$HOME" -e "${PWD%/android}"` has to say 0, without an error of `unzip`.
+- With a debug build on a phone without a cable, type the address of your machine into the developer menu.
 - The app is signed with the public debug key of React Native: good for a trial, not for a store. Google Play wants an app bundle (`./gradlew bundleRelease`) signed with a key of our own (#111). Whether the Expo account holds one from earlier builds has not been looked up.
 - Expo writes two commands into `mobile/package.json` during the build. Do not commit them.
 

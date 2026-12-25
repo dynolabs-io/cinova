@@ -23,7 +23,7 @@ go run ./cmd/ingestion --mode=delta --country=US
 
 # Mobile (Node 20+)
 cd mobile
-npm install
+npm ci
 npx expo start
 ```
 

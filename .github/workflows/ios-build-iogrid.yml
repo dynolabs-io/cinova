@@ -13,6 +13,7 @@ on:
     paths:
       - 'mobile/package.json'
       - 'mobile/package-lock.json'
+      - 'mobile/.npmrc'
       - 'mobile/app.json'
       - 'mobile/app.config.ts'
       - 'mobile/babel.config.js'

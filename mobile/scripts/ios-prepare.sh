@@ -4,7 +4,7 @@
 # the scheme of the app. IOS_BUILD_NUMBER becomes the CFBundleVersion (app.config.ts).
 set -euo pipefail
 
-npm install --legacy-peer-deps
+npm ci
 # With CI, Expo asks nothing, also when the checkout has changes.
 CI=1 npx expo prebuild --platform ios --no-install --clean
 
