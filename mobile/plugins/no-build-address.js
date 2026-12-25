@@ -1,0 +1,18 @@
+// React Native writes the network address of the machine that builds into every Android package, a
+// release too, and in 0.81 no setting stops it. A value of the build type wins over its value.
+// Every build type, and not in android/, because prebuild writes that folder anew.
+const { withAppBuildGradle } = require('expo/config-plugins');
+
+const MARK = '// no address of the building machine in the package';
+
+module.exports = (config) =>
+  withAppBuildGradle(config, (mod) => {
+    if (mod.modResults.language !== 'groovy') throw new Error('android/app/build.gradle is not Groovy');
+    if (!mod.modResults.contents.includes(MARK)) {
+      mod.modResults.contents += `
+${MARK}
+android { buildTypes.configureEach { resValue "string", "react_native_dev_server_ip", "localhost" } }
+`;
+    }
+    return mod;
+  });
