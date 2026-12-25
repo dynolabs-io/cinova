@@ -3,7 +3,7 @@
 > **WHAT**: Live snapshot of open work bucketed by area + status. Cron-refreshable; current snapshot is hand-rolled until that automation lands.
 > **AUTHORITY**: 🟢 LIVE STATE. Refresh when issue board state materially changes (≥ 5 issue label changes) OR on any session-ending commit.
 > **POINTER**: Per-surface verification state in [TRUST.md](TRUST.md). What's shipped vs design in [../STATUS.md](../STATUS.md).
-> **AS-OF**: 2026-12-24. The section directly below is current. Everything after it is history.
+> **AS-OF**: 2026-12-25. The section directly below is current. Everything after it is history.
 
 ## 2026-12-24 — Current state (34 open issues)
 
@@ -38,7 +38,7 @@ Checked against the code, not against labels.
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
-**The back-end runs on a test environment** (since 2026-12-24, now the images of #129, chart `bp-cinova` 0.1.0-poc.4, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. Walked from the internet on 2026-12-24 with an invented account, 36 checks as expected: sign-up, sign-in, renewal, sign-out, deletion of the account, lists, home, search and chat, and what must be closed is closed. It has no films: that needs the TMDB key. Model calls, YouTube and push are off.
+**The back-end runs on a test environment** (since 2026-12-24, since 2026-12-25 the images of #139, chart `bp-cinova` 0.1.0-poc.5, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. Walked from the internet on 2026-12-25 with an invented account, 36 checks as expected: sign-up, sign-in, renewal, sign-out, deletion of the account, lists, home, search and chat, and what must be closed is closed. The limits of #133 and #135 and the refusals of #139 were tried there too. It has no films: that needs the TMDB key. Model calls are on, but the model does not answer yet, so search and chat fall back. YouTube and push are off.
 
 What is not proven: nothing has run on a phone or with production data.
 
