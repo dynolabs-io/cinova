@@ -15,6 +15,7 @@ turns on. OpenBao is no destination of these pods: the driver on the node reads 
 */ -}}
 {{- if .Values.networkPolicy.enabled }}
 {{- $clients := include "cinova.clients" . | fromJson }}
+{{- if .Values.demoTitles.enabled }}{{ $_ := set $clients "demo-titles" (dict "keys" list "hosts" list) }}{{ end }}
 {{- if .Capabilities.APIVersions.Has "cilium.io/v2" }}
 {{- range $client, $needs := merge (dict "function-test" dict) $clients }}
 ---

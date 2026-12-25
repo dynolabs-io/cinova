@@ -134,3 +134,12 @@ functionTest:
   resources:
     requests: {cpu: 20m, memory: 32Mi}
     limits: {cpu: 200m, memory: 64Mi}
+
+# A few well-known films and series, written once into an empty catalogue: for a server without a key of
+# TMDB that somebody wants to try. Never where real users are.
+demoTitles:
+  enabled: false
+  image: proxy-dockerhub/library/postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 250m, memory: 128Mi}
