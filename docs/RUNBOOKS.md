@@ -80,7 +80,7 @@ These workflows live in `.github/workflows/`. GitHub runs them, except the three
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `backend-ci.yml` | own runner: PR touching `backend/**`. GitHub: before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
+| `backend-ci.yml` | own runner: PR touching `backend/**` or `backend-ci.yml`. GitHub: before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR |
 | `ci.yml` | own runner: PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the bundle of a release (`expo export`) + the tests of the iOS signing check |
 | `key-check.yml` | own runner: each PR | Looks for keys and passwords in the new commits. `bash scripts/key-check.sh` in a full clone reads the whole history of all branches |
@@ -96,14 +96,15 @@ Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`),
 Since 2026-12-25 our own runner plays `backend-ci.yml`, `ci.yml` and `key-check.yml` for a pull request, with [act](https://github.com/nektos/act). At GitHub these three are switched off.
 
 - **Start:** by hand, for the number of a pull request; who runs the platform starts it. A new commit needs a new round.
-- **Which branches:** `feat/`, `fix/`, `chore/`, `docs/` and `ci/` of this repository. Never a pull request from a copy: read it and push it as a branch of ours.
+- **Which branches:** `feat/`, `fix/`, `chore/`, `docs/` and `ci/` of this repository, with `main` as the target and no draft. Never a pull request from a copy: read it and push it as a branch of ours.
 - **Result:** the status `own-ci` on the commit, and one `own-ci/<job>` for each job:
 
   ```bash
   gh api repos/dynolabs-io/cinova/commits/<sha>/status --jq '.statuses[] | [.context, .state] | @tsv'
   ```
 
-- **After a merge nothing plays them on `main`.** So merge only a commit that holds the current `main` and has a green round.
+- **Log of a red job:** a file from who runs the platform. It is not public: paste nothing of it into a pull request or an issue.
+- **After a merge nothing plays `ci.yml` and `key-check.yml` on `main`**, and `backend-ci.yml` only comes with the image build. So merge only a commit that holds the current `main` and has a green round.
 - **`backend.yml` still runs at GitHub** and calls `backend-ci.yml`. GitHub should run a called workflow that is switched off; the next image build proves it or not. If it does not: `gh workflow enable backend-ci.yml`.
 - **What a workflow has to keep to there**, also `backend.yml`: Ubuntu, `timeout-minutes` in each job (one that calls another workflow cannot have it), a name that no other check has, and for a job that calls a workflow the name of the job there. No `schedule`, no `queue` in `concurrency`, and in a check no secret and no `docker`.
 - **Way back:** stop the rounds there, then `gh workflow enable <file>` for the three.
