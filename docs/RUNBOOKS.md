@@ -76,22 +76,37 @@ npx expo run:android
 
 > Source: previously the "CI/CD Pipeline" section of `README.md` (merged here on 2026-05-21); rewired on 2026-05-21 to retire EAS/Expo-Go and adopt the vcard-sibling macOS-native TestFlight pipeline (issue #100).
 
-These GitHub Actions workflows live in `.github/workflows/`:
+These workflows live in `.github/workflows/`. GitHub runs them, except the three [checks of a pull request](#checks-of-a-pull-request):
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `backend-ci.yml` | PR touching `backend/**`, and before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
+| `backend-ci.yml` | own runner: PR touching `backend/**`. GitHub: before each `backend.yml` | `go vet` and `go test -race` with real Postgres and Valkey |
 | `backend.yml` | push to `main` under `backend/**` | Runs the tests, builds `api` + `ingestion` images, pushes to GHCR |
-| `ci.yml` | push to `main` or PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the bundle of a release (`expo export`) + the tests of the iOS signing check on ubuntu-latest |
-| `key-check.yml` | each PR, push to `main`, by hand | Looks for keys and passwords in the new commits; by hand in the whole history of all branches |
+| `ci.yml` | own runner: PR touching `mobile/**`, `ci.yml` or `ios.yml` | Runs `tsc --noEmit` + `npm run lint` + the bundle of a release (`expo export`) + the tests of the iOS signing check |
+| `key-check.yml` | own runner: each PR | Looks for keys and passwords in the new commits. `bash scripts/key-check.sh` in a full clone reads the whole history of all branches |
 | `ios-build.yml` | manual dispatch | Builds the app on an Intel Mac of GitHub, without any secret, to check a branch before its merge, or when ioGrid has no Mac: runs [`ios-build.sh`](#build-the-iphone-app-without-signing) |
 | `ios-build-iogrid.yml` | push to `main` touching the packages, the app config, the assets or the iOS scripts, or manual dispatch from `main` | Proves that the app still builds for iPhone. The same script on a Mac of [ioGrid](https://github.com/iogrid/iogrid/blob/main/docs/how-to/submit-ios-build.md), with the archive or the simulator app as the result. No Apple key goes there. One Mac takes one build at a time: a run that ends with 125 after 90 minutes found no free Mac, and the app is not at fault. A new start by hand replaces the same build by hand that still waits or runs, and a merge the one of the merge before it. The simulator app from there needs a Mac with an Apple chip |
 | `ios.yml` | manual dispatch. It stops in its first step until the secrets hold a valid certificate | macos-latest: check and import the shared certificate → `npx expo prebuild` → Podfile patch → CocoaPods → fastlane sigh → sim build → Maestro E2E gate → archive (manual signing) → IPA → altool upload to TestFlight → assign to "Founders" beta group |
 | `asc-assign-build.yml` | manual dispatch | Re-assigns a specific CFBundleVersion to "Founders" beta group (rescue path when the in-line assignment was skipped) |
 
-The three checks of a pull request (`backend-ci.yml`, `ci.yml`, `key-check.yml`) and `backend.yml` also have to run on our own runner, which plays these files with [act](https://github.com/nektos/act). So each of their jobs runs on Ubuntu, states `timeout-minutes` (one that calls another workflow cannot) and shares its name with no other check; a job that calls a workflow has the name of the job there. None has a `schedule`, a `queue` in `concurrency`, or, in a check, a secret or a call of `docker`.
-
 Retired workflows (deleted in PR for #100): `mobile.yml` (replaced by `ci.yml`), `eas-build.yml` (EAS no longer in the build path — `ios.yml` builds natively on macOS runners; EAS retained only as a manual local fallback via `eas build` for developer-machine builds). Deleted in #136, last used in May and June 2026: `asc-current.yml` (a list of the builds in TestFlight) and `register-iogrid-bundles.yml` (registered the app IDs of ioGrid once).
+
+### Checks of a pull request
+
+Since 2026-12-25 our own runner plays `backend-ci.yml`, `ci.yml` and `key-check.yml` for a pull request, with [act](https://github.com/nektos/act). At GitHub these three are switched off.
+
+- **Start:** by hand, for the number of a pull request; who runs the platform starts it. A new commit needs a new round.
+- **Which branches:** `feat/`, `fix/`, `chore/`, `docs/` and `ci/` of this repository. Never a pull request from a copy: read it and push it as a branch of ours.
+- **Result:** the status `own-ci` on the commit, and one `own-ci/<job>` for each job:
+
+  ```bash
+  gh api repos/dynolabs-io/cinova/commits/<sha>/status --jq '.statuses[] | [.context, .state] | @tsv'
+  ```
+
+- **After a merge nothing plays them on `main`.** So merge only a commit that holds the current `main` and has a green round.
+- **`backend.yml` still runs at GitHub** and calls `backend-ci.yml`. GitHub should run a called workflow that is switched off; the next image build proves it or not. If it does not: `gh workflow enable backend-ci.yml`.
+- **What a workflow has to keep to there**, also `backend.yml`: Ubuntu, `timeout-minutes` in each job (one that calls another workflow cannot have it), a name that no other check has, and for a job that calls a workflow the name of the job there. No `schedule`, no `queue` in `concurrency`, and in a check no secret and no `docker`.
+- **Way back:** stop the rounds there, then `gh workflow enable <file>` for the three.
 
 ### Backend: from a push to an installation
 

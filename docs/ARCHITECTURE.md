@@ -128,9 +128,12 @@ GitOps:
 
 ```
 ┌──────────────────────────────────────────────────────────┐
+│  Our own runner, for each pull request                   │
+│  every change → key-check.yml                            │
+│  backend/**  → backend-ci.yml: vet + tests               │
+│  mobile/**   → ci.yml: tsc + lint + bundle               │
 │  GitHub Actions (dynolabs-io/cinova)                     │
 │  backend/**  → tests → build → push GHCR                 │
-│  mobile/**   → ci.yml: tsc + lint + bundle (ubuntu)      │
 │  native side → ios-build-iogrid.yml: archive, not signed │
 │  by hand     → ios.yml: macos-latest                     │
 │                  │ prebuild → patch Podfile              │
