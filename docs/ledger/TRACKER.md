@@ -36,6 +36,7 @@ Checked against the code, not against labels.
 | [#139](https://github.com/dynolabs-io/cinova/pull/139) | A text that PostgreSQL cannot store is refused, cleaned or left out, and is no error of the server; a request has a largest size | Read by an independent reader, repaired, merged 2026-12-25 |
 | [#140](https://github.com/dynolabs-io/cinova/pull/140) | The checks and the image workflow fit our own runner too: more time for a machine that first has to get the images, a limit for the two image jobs | Read by an independent reader, repaired, merged 2026-12-25 after the first round there: three checks green in three minutes |
 | [#141](https://github.com/dynolabs-io/cinova/pull/141) | The documents say where the checks run: on our own runner, no longer at GitHub | Not proven: `backend.yml` still builds the images at GitHub and calls a workflow that is switched off there |
+| [#142](https://github.com/dynolabs-io/cinova/pull/142) | An Android package no longer carries the network address of the machine that built it | Proven on 2026-12-25 with a whole release package for 64-bit ARM. Not tried: the app on an Android phone |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
