@@ -60,7 +60,7 @@ Open Grafana on `http://localhost:3000`: the traces are in Tempo, the metrics in
 ```bash
 cd mobile
 
-npm install
+npm ci
 
 # Start Expo development server
 npx expo start
@@ -206,7 +206,7 @@ Single workflow `ios.yml`, started by hand. End-to-end on a `macos-latest` GitHu
 With Java 17, Node 22 or newer and the Android SDK (platform 36, build tools 35.0.0 and 36.0.0, NDK 27.1.12297006, CMake 3.22.1), in `mobile/`:
 
 ```bash
-npm install --legacy-peer-deps
+npm ci
 CI=1 npx expo prebuild --platform android --no-install --clean
 cd android
 EXPO_PUBLIC_API_URL=https://your-server.example EXPO_PUBLIC_PUSH=off ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a
