@@ -1,13 +1,13 @@
 {{- /*
 A few well-known films and series for a server that has no key of TMDB yet, so that somebody who tries the
-app sees something. One Job writes files/demo-titles.sql once; its name follows the file, so another file
-is another Job. What is there already stays, and a load with a key replaces it title by title: the numbers
+app sees something. One Job writes files/demo-titles.sql once; its name follows the file and the version of
+the chart, because a Job cannot be changed. What is there already stays, and a load with a key replaces it title by title: the numbers
 are those of TMDB. Votes, popularity and the offers of streaming services in it are approximate.
 */ -}}
 {{- if and .Values.demoTitles.enabled (include "cinova.ready" .) }}
 {{- $sql := .Files.Get "files/demo-titles.sql" }}
 {{- if not $sql }}{{ fail "bp-cinova: demoTitles.enabled is on and files/demo-titles.sql is not in the chart" }}{{ end }}
-{{- $name := printf "%s-demo-titles-%s" .Release.Name ($sql | sha256sum | trunc 8) }}
+{{- $name := printf "%s-demo-titles-%s" .Release.Name (printf "%s %s" .Chart.Version $sql | sha256sum | trunc 8) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -48,8 +48,10 @@ spec:
             - |
               db=/bindings/db
               PGHOST=$(cat $db/host) PGPORT=$(cat $db/port) PGDATABASE=$(cat $db/database) PGUSER=$(cat $db/username)
-              PGPASSWORD=$(cat $db/password) PGSSLMODE=$(cat $db/sslmode) PGSSLROOTCERT=$db/ca.crt PGCONNECT_TIMEOUT=15
-              export PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD PGSSLMODE PGSSLROOTCERT PGCONNECT_TIMEOUT
+              PGPASSWORD=$(cat $db/password) PGSSLMODE=$(cat $db/sslmode) PGCONNECT_TIMEOUT=15
+              export PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD PGSSLMODE PGCONNECT_TIMEOUT
+              # The file can be empty with the mode require (contract postgres/v1), and psql refuses an empty one.
+              if grep -qs 'BEGIN CERTIFICATE' $db/ca.crt; then export PGSSLROOTCERT=$db/ca.crt; fi
               psql -X -q -v ON_ERROR_STOP=1 --single-transaction -o /dev/null -f /demo/demo-titles.sql
               psql -X -q -v ON_ERROR_STOP=1 -c 'VACUUM ANALYZE titles, title_search, title_people, title_genres, title_providers'
               psql -X -A -t -v ON_ERROR_STOP=1 -c "SELECT 'demo-titles: ' || count(*) FILTER (WHERE media_type = 'movie') || ' films and ' || count(*) FILTER (WHERE media_type = 'tv') || ' series are there' FROM titles"
