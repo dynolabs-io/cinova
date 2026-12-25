@@ -79,7 +79,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-router',
     'expo-secure-store',
-    './plugins/no-build-address',
+    './plugins/no-build-machine',
     ['expo-screen-orientation', { initialOrientation: 'PORTRAIT_UP' }],
     [
       'expo-notifications',
