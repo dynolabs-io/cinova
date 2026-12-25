@@ -1,6 +1,6 @@
 // React Native writes the network address of the machine that builds into every Android package, a
 // release too, and in 0.81 no setting stops it. A value of the build type wins over its value.
-// Every build type, and not in android/, because prebuild writes that folder anew.
+// Set for every build type. Not written into android/ by hand, because prebuild makes that folder anew.
 const { withAppBuildGradle } = require('expo/config-plugins');
 
 const MARK = '// no address of the building machine in the package';
