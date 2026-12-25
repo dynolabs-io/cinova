@@ -12,12 +12,13 @@ env:
   INGESTION_IMAGE: ghcr.io/dynolabs-io/cinova/ingestion
 
 jobs:
-  test:
+  test: # the name of the job in backend-ci.yml: our own runner finds its result by that
     uses: ./.github/workflows/backend-ci.yml
 
   build-api:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -60,6 +61,7 @@ jobs:
   build-ingestion:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write

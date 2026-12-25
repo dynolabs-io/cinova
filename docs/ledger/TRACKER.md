@@ -3,9 +3,9 @@
 > **WHAT**: Live snapshot of open work bucketed by area + status. Cron-refreshable; current snapshot is hand-rolled until that automation lands.
 > **AUTHORITY**: 🟢 LIVE STATE. Refresh when issue board state materially changes (≥ 5 issue label changes) OR on any session-ending commit.
 > **POINTER**: Per-surface verification state in [TRUST.md](TRUST.md). What's shipped vs design in [../STATUS.md](../STATUS.md).
-> **AS-OF**: 2026-12-24. The section directly below is current. Everything after it is history.
+> **AS-OF**: 2026-12-25. The section directly below is current. Everything after it is history.
 
-## 2026-12-24 — Current state (34 open issues)
+## 2026-12-25 — Current state (34 open issues)
 
 Checked against the code, not against labels.
 
@@ -14,8 +14,8 @@ Checked against the code, not against labels.
 | [#114](https://github.com/dynolabs-io/cinova/pull/114) | The app's open items, accounts, push notifications, and the signing of the iOS build with the shared Apple certificate | Merged 2026-12-23. Walked on an iPhone simulator: all pages come up, onboarding shows once. Reels playback and "Where to Watch" are not proven |
 | [#115](https://github.com/dynolabs-io/cinova/pull/115) | Search with one fixed query | Merged 2026-12-23. Images built |
 | [#116](https://github.com/dynolabs-io/cinova/pull/116) | Delete account in the app. Settings from files, repeatable image builds, tests with real databases on every pull request, a nightly copy of the user data with a restore, a limit on model calls, a full load that goes on after a restart, ADR 0002 and 0003 | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed by independent readers, all serious findings fixed. The new button was not tried on a phone |
-| [#117](https://github.com/dynolabs-io/cinova/pull/117) | Model calls fit the gateway: JSON Schema, no repeat when no login is stored, a broken chat answer is not taken for a whole one | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live gateway yet |
-| [#118](https://github.com/dynolabs-io/cinova/pull/118) | Background jobs: a failed trailer search leaves the film open, themes of shows stay with the show, no long wait for a used-up quota | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. No live YouTube or gateway yet |
+| [#117](https://github.com/dynolabs-io/cinova/pull/117) | Model calls fit the gateway: JSON Schema, no repeat when no login is stored, a broken chat answer is not taken for a whole one | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. The gateway of the test environment is connected and answers 503 so far: no real answer yet |
+| [#118](https://github.com/dynolabs-io/cinova/pull/118) | Background jobs: a failed trailer search leaves the film open, themes of shows stay with the show, no long wait for a used-up quota | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed. These jobs have not met a live YouTube or gateway yet |
 | [#119](https://github.com/dynolabs-io/cinova/pull/119) | One formula for the CinovaScore, and the influence of directors counts ([ADR 0004](../adr/0004-one-score-formula.md)) | Merged 2026-12-23. Images built. Tested with real databases on the build host, reviewed twice. Shows after the next full load |
 | [#120](https://github.com/dynolabs-io/cinova/pull/120) | A TV show opens as a show, not as the film with its number | Merged 2026-12-23. Images built. Tested on the build host and in a browser build of the app. Not walked on a phone |
 | [#121](https://github.com/dynolabs-io/cinova/pull/121) | One script builds the iPhone app on any Mac, without a secret; a new check runs it | Merged 2026-12-24. Proven on an Intel Mac at GitHub: the unsigned archive with the app in it, from a clean checkout. Since #128 also on a Mac with an Apple chip. Not tried: the simulator option |
@@ -33,11 +33,12 @@ Checked against the code, not against labels.
 | [#135](https://github.com/dynolabs-io/cinova/pull/135) | Thirty messages to the chat in ten minutes, of at most 500 characters, and thirty recordings; the app says so, and says when a recording could not be written down. An endpoint that nobody used and that asked YouTube is gone | Read twice by an independent reader, repaired, merged 2026-12-24 |
 | [#136](https://github.com/dynolabs-io/cinova/pull/136) | Two workflows gone that nobody has used since June: `asc-current.yml` and `register-iogrid-bundles.yml` | Read by an independent reader, repaired, merged 2026-12-24 |
 | [#137](https://github.com/dynolabs-io/cinova/pull/137) | `asc-key-number.yml`: which key of App Store Connect is stored, six letters of a hash. It ran once on 2026-12-24 and is gone with [#138](https://github.com/dynolabs-io/cinova/pull/138) | Read by an independent reader, merged 2026-12-24 |
-| [#139](https://github.com/dynolabs-io/cinova/pull/139) | A text that PostgreSQL cannot store is refused, cleaned or left out, and is no error of the server; a request has a largest size | Read by an independent reader, repaired |
+| [#139](https://github.com/dynolabs-io/cinova/pull/139) | A text that PostgreSQL cannot store is refused, cleaned or left out, and is no error of the server; a request has a largest size | Read by an independent reader, repaired, merged 2026-12-25 |
+| [#140](https://github.com/dynolabs-io/cinova/pull/140) | The checks and the image workflow fit our own runner too: more time for a machine that first has to get the images, a limit for the two image jobs | Read by an independent reader, repaired. The runner's own selection picks the right jobs. Not tried: a round there; this pull request is the first |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
-**The back-end runs on a test environment** (since 2026-12-24, now the images of #129, chart `bp-cinova` 0.1.0-poc.4, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. Walked from the internet on 2026-12-24 with an invented account, 36 checks as expected: sign-up, sign-in, renewal, sign-out, deletion of the account, lists, home, search and chat, and what must be closed is closed. It has no films: that needs the TMDB key. Model calls, YouTube and push are off.
+**The back-end runs on a test environment** (since 2026-12-24, since 2026-12-25 the images of #139, chart `bp-cinova` 0.1.0-poc.5, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. Walked from the internet on 2026-12-25 with an invented account, 36 checks as expected: sign-up, sign-in, renewal, sign-out, deletion of the account, lists, home, search and chat, and what must be closed is closed. Also tried there: ten wrong passwords (#133), thirty messages to the chat and 500 characters in one (#135), texts with a zero byte and a request of 70 KB (#139). Not tried there: thirty searches in a minute, thirty recordings and the size of a recording. It has no films: that needs the TMDB key. Model calls are on, but the model does not answer yet, so search and chat fall back. YouTube and push are off.
 
 What is not proven: nothing has run on a phone or with production data.
 
