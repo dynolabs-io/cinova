@@ -166,6 +166,18 @@ func TestAnEmptyAnswerIsNotKept(t *testing.T) {
 	}
 }
 
+func TestASearchWithoutAResultLeavesOutTheTopics(t *testing.T) {
+	thriller := [][]string{{"thriller"}}
+	status, filters, _, body := ask(t, "dark thriller", `{"genres":["thriller"],"topics":["nothing"],"max_runtime":90,"explanation":"Dark ones."}`)
+	want := []graph.SearchFilter{{Genres: thriller, Topics: []string{"nothing"}, MaxRuntime: 90}, {Genres: thriller, MaxRuntime: 90}}
+	if status != 200 || !reflect.DeepEqual(filters, want) || !strings.Contains(body, "Heat") || strings.Contains(body, "Dark ones.") {
+		t.Errorf("%d %+v %s", status, filters, body)
+	}
+	if _, filters, _, _ := ask(t, "heist", `{"genres":["thriller"],"topics":["heist"]}`); len(filters) != 1 {
+		t.Errorf("searched again although there was a result: %+v", filters)
+	}
+}
+
 func TestSearchAsksOnceMoreThenSearchesTitles(t *testing.T) {
 	if _, filters, requests, _ := ask(t, "heist", `Sure! Here it is`, `{"topics":["heist"]}`); len(requests) != 2 || len(filters[0].Topics) != 1 {
 		t.Fatalf("%d requests, %+v", len(requests), filters)

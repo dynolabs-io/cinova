@@ -252,7 +252,9 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 60,
     right: Spacing[4],
-    alignItems: 'flex-end',
+    // Beside the score, not below it: there the action column begins on a small phone
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
     gap: Spacing[2],
   },
   infoPill: {

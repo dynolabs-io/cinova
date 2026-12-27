@@ -2,8 +2,8 @@
  * Tab navigator layout
  *
  * Five tabs: Home · Reels · Discover · Watchlist · Profile
- * Chat history and search are hidden routes. The floating AI assistant button is
- * rendered in app/_layout.tsx, above every screen.
+ * Chat history and search are hidden routes: the search bar of Discover opens the search.
+ * The floating AI assistant button is rendered in app/_layout.tsx, above every screen.
  */
 
 import React, { useEffect } from 'react';

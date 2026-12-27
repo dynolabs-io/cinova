@@ -428,6 +428,20 @@ export default function DiscoverScreen() {
 
   return (
     <View style={styles.container}>
+      {activeFilters.length === 0 && (
+        <TouchableOpacity
+          testID="open-search"
+          onPress={() => router.push('/search')}
+          activeOpacity={0.85}
+          style={[styles.searchBar, { top: insets.top + 8 }]}
+          accessibilityRole="search"
+          accessibilityLabel="Search films, series and people"
+        >
+          <Text style={styles.searchBarIcon}>⌕</Text>
+          <Text style={styles.searchBarText} numberOfLines={1}>Search films, series and people</Text>
+        </TouchableOpacity>
+      )}
+
       {activeFilters.length > 0 && (
         <View style={[styles.filterBanner, { top: insets.top + 8 }]}>
           <Text style={styles.filterLabel} numberOfLines={1}>
@@ -451,7 +465,8 @@ export default function DiscoverScreen() {
         scrollEventThrottle={200}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{
-          paddingTop: 0,
+          // The first films start below the search bar or the filter
+          paddingTop: groups.length > 0 ? insets.top + 64 : 0,
           paddingBottom: insets.bottom + Layout.chatButtonClearance,
           gap: GAP,
           backgroundColor: groups.length > 0 ? '#000' : Colors.background,
@@ -571,6 +586,30 @@ const styles = StyleSheet.create({
     height: 60,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  searchBar: {
+    position: 'absolute',
+    left: Spacing[4],
+    right: Spacing[4],
+    height: 48,
+    zIndex: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing[2],
+    paddingHorizontal: Spacing[4],
+    backgroundColor: Colors.card,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  searchBarIcon: {
+    color: Colors.textSecondary,
+    fontSize: Typography.xl,
+  },
+  searchBarText: {
+    flex: 1,
+    color: Colors.textSecondary,
+    fontSize: Typography.base,
   },
   filterBanner: {
     position: 'absolute',
