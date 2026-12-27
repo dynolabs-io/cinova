@@ -10,11 +10,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',
-  splash: {
-    image: './assets/splash.png',
-    resizeMode: 'contain',
-    backgroundColor: '#0A0A0F',
-  },
   ios: {
     supportsTablet: false,
     bundleIdentifier: 'io.dynolabs.cinova',
@@ -50,7 +45,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
-      backgroundColor: '#0A0A0F',
+      backgroundColor: '#3B82F6',
     },
     package: 'io.dynolabs.cinova',
     versionCode: 1,
@@ -79,13 +74,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-router',
     'expo-secure-store',
+    // The mark of app/onboarding.tsx, in the same size and on the same black
+    ['expo-splash-screen', { image: './assets/splash.png', imageWidth: 96, backgroundColor: '#0a0a0a' }],
     './plugins/no-build-machine',
     ['expo-screen-orientation', { initialOrientation: 'PORTRAIT_UP' }],
     [
       'expo-notifications',
       {
         icon: './assets/notification-icon.png',
-        color: '#6C5CE7',
+        color: '#3B82F6',
       },
     ],
   ],

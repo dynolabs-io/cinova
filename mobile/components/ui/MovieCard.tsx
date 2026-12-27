@@ -134,7 +134,7 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
       style={[styles.lgCard, { width: cardWidth }]}
     >
       <Image
-        source={{ uri: backdropUri(movie.backdropPath) }}
+        source={{ uri: backdropUri(movie.backdropPath || movie.posterPath) }}
         style={[styles.lgBackdrop, { height: posterHeight }]}
         contentFit="cover"
         transition={200}
@@ -150,14 +150,13 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
           <CinovaScore score={movie.cinovaScore} size="sm" />
         </View>
       )}
-      {/* Provider bottom left */}
-      {primaryProvider && (
-        <View style={styles.lgProviderBadge}>
-          <StreamingBadge provider={primaryProvider} title={movie.title} variant="icon" size={28} />
-        </View>
-      )}
-      {/* Info overlay */}
+      {/* Info overlay: the provider stands above the title, also above one of two lines */}
       <View style={styles.lgInfo}>
+        {primaryProvider && (
+          <View style={styles.lgProviderBadge}>
+            <StreamingBadge provider={primaryProvider} title={movie.title} variant="icon" size={28} />
+          </View>
+        )}
         <Text style={styles.lgTitle} numberOfLines={2}>
           {movie.title}
         </Text>
@@ -264,9 +263,8 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   lgProviderBadge: {
-    position: 'absolute',
-    bottom: 48,
-    left: 12,
+    alignSelf: 'flex-start',
+    marginBottom: Spacing[1.5],
   },
   lgInfo: {
     position: 'absolute',

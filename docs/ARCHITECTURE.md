@@ -226,6 +226,7 @@ Score tiers and per-user scoring-profile presets (Mainstream / Cinephile / Artho
 | `GET` | `/api/v1/search?q=...` | Natural-language AI search. 429 after 30 searches of an account or an anonymous session in a minute |
 | `GET` | `/api/v1/movie/{id}?country=US` | Full movie detail + streaming |
 | `GET` | `/api/v1/tv/{id}?country=US` | Full TV-show detail + streaming |
+| `GET` | `/api/v1/movie/{id}/similar?country=US&limit=20`, `/api/v1/tv/{id}/similar` | Films like a film, shows like a show, without those the caller rated, saved or dismissed |
 | `GET` | `/api/v1/person/{id}` | Director/actor detail + filmography |
 | `GET` | `/api/v1/discover/mosaic?country=US&page=1&genre=&theme=&mood=&provider=` | Discover grid, filters optional |
 | `GET` | `/api/v1/home?country=US` | Home feed: personalised rows when signed in, editorial rows otherwise |

@@ -32,7 +32,7 @@ import MovieCard from '../../components/ui/MovieCard';
 import StreamingBadge from '../../components/ui/StreamingBadge';
 import InlineTrailer from '../../components/ui/InlineTrailer';
 import RatingSheet from '../../components/ui/RatingSheet';
-import { getMovie, getTV, saveTitle, rateTitle, dismissTitle, getRecommendations } from '../../services/api';
+import { getMovie, getTV, saveTitle, rateTitle, dismissTitle, getSimilar } from '../../services/api';
 import { offerWatchlistAlerts } from '../../services/notifications';
 import { shareMovie } from '../../services/sharing';
 import { useAppStore } from '../../store/useAppStore';
@@ -86,8 +86,8 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
   });
 
   const { data: similar } = useQuery({
-    queryKey: ['recommendations', country, userId],
-    queryFn: () => getRecommendations(country),
+    queryKey: ['similar', mediaType, id, country, userId],
+    queryFn: () => getSimilar(mediaType, Number(id), country),
     enabled: !!movie,
   });
 
@@ -392,7 +392,7 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>More Like This</Text>
               <FlatList
-                data={similar.slice(0, 10)}
+                data={similar}
                 keyExtractor={(item, index) => `${item.tmdbId ?? item.id ?? index}-${index}`}
                 renderItem={({ item }) => <MovieCard movie={item} size="md" />}
                 horizontal
