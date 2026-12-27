@@ -20,7 +20,7 @@ export const queryClient = new QueryClient({
 });
 
 // Queries that return something else for each person. Their keys contain the user ID.
-const PERSONAL = ['home-feed', 'watchlist', 'recommendations', 'scoring-profile', 'chat-sessions', 'chat-messages'];
+const PERSONAL = ['home-feed', 'watchlist', 'similar', 'scoring-profile', 'chat-sessions', 'chat-messages'];
 
 // The ID is undefined for everyone who is not signed in, so what an earlier
 // anonymous session loaded has to go as well

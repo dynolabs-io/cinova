@@ -180,6 +180,8 @@ func main() {
 			r.Use(authHandler.ExtractSession)
 			r.Get("/search", searchHandler.SearchHandler)
 			r.Get("/recommend", recommendHandler.GetRecommendations)
+			r.Get("/movie/{id}/similar", recommendHandler.GetSimilar("movie"))
+			r.Get("/tv/{id}/similar", recommendHandler.GetSimilar("tv"))
 			r.Get("/home", homeHandler.GetHome)
 
 			// Not in the route below: a recording is larger than its other requests

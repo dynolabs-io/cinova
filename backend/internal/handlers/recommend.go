@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
@@ -20,6 +22,7 @@ const recCacheTTL = 30 * time.Minute
 type recommendations interface {
 	GetRecommendations(ctx context.Context, ownerID, country string, limit int) ([]models.Movie, error)
 	GetTrending(ctx context.Context, country string, limit int) ([]models.Movie, error)
+	GetSimilar(ctx context.Context, mediaType string, seedID int64, ownerID, country string, limit int) ([]graph.SimilarMovie, error)
 }
 
 // RecommendHandler handles personalized recommendation requests.
@@ -90,4 +93,38 @@ func (h *RecommendHandler) GetRecommendations(w http.ResponseWriter, r *http.Req
 
 	w.Header().Set("X-Cache", "MISS")
 	writeJSON(w, http.StatusOK, response)
+}
+
+// GetSimilar handles GET /api/v1/movie/{id}/similar and /api/v1/tv/{id}/similar?country=US&limit=20
+// Films like this film, or shows like this show, without those the caller rated, saved or dismissed.
+func (h *RecommendHandler) GetSimilar(mediaType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+		if err != nil {
+			writeError(w, "bad_request", "invalid id", http.StatusBadRequest)
+			return
+		}
+		country := r.URL.Query().Get("country")
+		if country == "" {
+			country = "US"
+		}
+		_, limit := pageOf(r)
+		ownerID, _ := ownerInfo(r)
+
+		similar, err := h.repo.GetSimilar(r.Context(), mediaType, id, ownerID, country, limit)
+		if err != nil {
+			log.Error().Err(err).Ctx(r.Context()).Int64("id", id).Msg("GetSimilar")
+			writeError(w, "internal_error", "failed to fetch similar titles", http.StatusInternalServerError)
+			return
+		}
+		titles := make([]models.Movie, len(similar))
+		for i, s := range similar {
+			titles[i] = s.Movie
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"results": titles,
+			"country": country,
+			"total":   len(titles),
+		})
+	}
 }

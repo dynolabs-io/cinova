@@ -12,11 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/dynolabs-io/cinova/backend/internal/auth"
+	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 )
@@ -71,6 +73,29 @@ func (l *limits) GetRecommendations(_ context.Context, _, _ string, limit int) (
 func (l *limits) GetTrending(_ context.Context, _ string, limit int) ([]models.Movie, error) {
 	l.asked = append(l.asked, limit)
 	return []models.Movie{}, nil
+}
+
+func (l *limits) GetSimilar(_ context.Context, mediaType string, seedID int64, _, _ string, limit int) ([]graph.SimilarMovie, error) {
+	l.asked = append(l.asked, limit)
+	return []graph.SimilarMovie{{Movie: models.Movie{MediaType: mediaType, TMDBID: seedID + 1}, Shared: []string{"Crime"}}}, nil
+}
+
+func TestSimilarTitles(t *testing.T) {
+	films := &limits{}
+	router := chi.NewRouter()
+	router.Get("/tv/{id}/similar", (&RecommendHandler{repo: films}).GetSimilar("tv"))
+	ask := func(path string) (int, string) {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		return rec.Code, rec.Body.String()
+	}
+	if code, body := ask("/tv/1396/similar?limit=30000"); code != http.StatusOK || films.asked[0] != 100 ||
+		!strings.Contains(body, `"media_type":"tv"`) || !strings.Contains(body, `"tmdb_id":1397`) || strings.Contains(body, "Shared") {
+		t.Errorf("like a show: %d, asked for %v, %s", code, films.asked, body)
+	}
+	if code, body := ask("/tv/x/similar"); code != http.StatusBadRequest {
+		t.Errorf("no number: %d, %s", code, body)
+	}
 }
 
 func TestNoListIsLongerThanAHundred(t *testing.T) {

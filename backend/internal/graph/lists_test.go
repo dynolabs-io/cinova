@@ -304,6 +304,15 @@ func TestLists(t *testing.T) {
 		got, _ = similar(12345, "nobody", "US", all)
 		films(t, "unknown film", got, "US")
 	})
+	t.Run("GetSimilar shows", func(t *testing.T) { // the film with the number of the show is another title
+		got, err := r.GetSimilar(ctx, "tv", 4, "nobody", "US", all)
+		must(t, err)
+		shows := []string{}
+		for _, m := range got {
+			shows = append(shows, m.MediaType+" "+m.Title)
+		}
+		want(t, "like a show", shows, []string{"tv The Expanse", "tv Drive, the series"})
+	})
 	t.Run("GetTopNames", func(t *testing.T) {
 		for _, tc := range []struct {
 			dimension, user, country string
@@ -492,7 +501,7 @@ func TestSimilarMoviesAskForFewOffers(t *testing.T) {
 		Plans []node `json:"Plans"`
 	}
 	var plan []struct{ Plan node }
-	must(t, r.pool.QueryRow(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+similarMovies, pgx.QueryExecModeSimpleProtocol, "US", 1, "nobody", 20).Scan(&plan))
+	must(t, r.pool.QueryRow(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+similarTitles, pgx.QueryExecModeSimpleProtocol, "US", 1, "nobody", 20, "movie").Scan(&plan))
 	var offers func(node) int
 	offers = func(n node) (read int) {
 		if n.Alias == "a" { // of the condition available
@@ -593,7 +602,7 @@ func TestErrorsOfLists(t *testing.T) {
 		"GetNewReleases":     func() error { _, err := r.GetNewReleases(ctx, "US", "", "", 1); return err },
 		"GetAwardedMovies":   func() error { _, err := r.GetAwardedMovies(ctx, "US", 1); return err },
 		"GetHomeSeeds":       func() error { _, err := r.GetHomeSeeds(ctx, "ann", 1); return err },
-		"GetSimilarMovies":   func() error { _, err := r.GetSimilarMovies(ctx, 1, "ann", "US", 1); return err },
+		"GetSimilar":         func() error { _, err := r.GetSimilar(ctx, "movie", 1, "ann", "US", 1); return err },
 		"GetTopNames":        func() error { _, err := r.GetTopNames(ctx, "mood", "", "US", 1); return err },
 		"GetDismissedIDs":    func() error { _, err := r.GetDismissedIDs(ctx, "ann"); return err },
 	} {

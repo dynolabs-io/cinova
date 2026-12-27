@@ -27,6 +27,7 @@ import type {
   AuthResponse,
   SearchResult,
   WatchProvider,
+  MediaType,
   ScoringProfile,
   DiscoverFilter,
   HomeFeed,
@@ -243,8 +244,9 @@ export async function getHomeFeed(country = 'US'): Promise<HomeFeed> {
   };
 }
 
-export async function getRecommendations(country = 'US', limit = 20): Promise<Movie[]> {
-  const { data } = await api.get<{ results: Movie[]; total: number }>('/api/v1/recommend', { params: { country, limit } });
+/** Films like a film, or shows like a show, without those the person rated, saved or dismissed. */
+export async function getSimilar(mediaType: MediaType, id: number, country = 'US', limit = 10): Promise<Movie[]> {
+  const { data } = await api.get<{ results: Movie[]; total: number }>(`/api/v1/${mediaType}/${id}/similar`, { params: { country, limit } });
   return (data.results ?? []).map(normalizeMedia) as Movie[];
 }
 
