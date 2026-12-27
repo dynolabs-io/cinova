@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -157,6 +158,16 @@ func (h *Handler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results, err := h.titles.SearchTitles(r.Context(), filter, country, defaultLimit)
+	if err == nil && len(results) == 0 && len(filter.Topics) > 0 {
+		// The topics are the model's own words, and a title may not have any yet. What else the
+		// person asked for still has to match, and topics alone leave nothing to search for.
+		wider := filter
+		wider.Topics = nil
+		if !reflect.ValueOf(wider).IsZero() {
+			explanation = "" // it speaks of the topics
+			results, err = h.titles.SearchTitles(r.Context(), wider, country, defaultLimit)
+		}
+	}
 	if err != nil {
 		log.Error().Err(err).Ctx(r.Context()).Int("query_len", len(q)).Msg("search query failed")
 		writeError(w, "internal_error", "search failed", http.StatusInternalServerError)

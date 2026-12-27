@@ -269,6 +269,10 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
             )}
           </View>
 
+          {/* Who made it */}
+          <MadeBy label="Directed by" people={movie.directors} />
+          <MadeBy label="Created by" people={movie.creators} />
+
           {/* CinovaScore and third-party scores */}
           {(movie.cinovaScore != null || externalScores.length > 0) && (
             <View style={styles.scoreSection}>
@@ -568,6 +572,30 @@ function TagSection({
   );
 }
 
+function MadeBy({ label, people }: { label: string; people?: CastMember[] }) {
+  const router = useRouter();
+  if (!people?.length) return null;
+  return (
+    <View style={madeByStyles.row}>
+      <Text style={madeByStyles.label}>{label}</Text>
+      {people.map((person, i) => (
+        <TouchableOpacity
+          key={person.tmdbId ?? person.name}
+          disabled={!person.tmdbId}
+          onPress={() => router.push(`/person/${person.tmdbId}`)}
+          hitSlop={{ top: 12, bottom: 12, left: 4, right: 4 }}
+          accessibilityRole="link"
+          accessibilityLabel={`${label} ${person.name}`}
+        >
+          <Text style={madeByStyles.name}>
+            {person.name}{i < people.length - 1 ? ',' : ''}
+          </Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
 function CastCard({ member }: { member: CastMember }) {
   const router = useRouter();
   return (
@@ -819,6 +847,23 @@ const awardStyles = StyleSheet.create({
     alignSelf: 'center',
     color: Colors.textMuted,
     fontSize: Typography.xl,
+  },
+});
+
+const madeByStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing[1.5],
+  },
+  label: {
+    color: Colors.textSecondary,
+    fontSize: Typography.base,
+  },
+  name: {
+    color: Colors.primary,
+    fontSize: Typography.base,
+    fontWeight: Typography.semibold,
   },
 });
 

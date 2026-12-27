@@ -47,6 +47,10 @@ export interface Movie {
   reason?: string;
   providers: WatchProvider[];
   cast: CastMember[];
+  /** Only on the page of a film */
+  directors?: CastMember[];
+  /** Only on the page of a show */
+  creators?: CastMember[];
   trailer?: Trailer;
   trailerYoutubeKey?: string;
   verticalTrailerYoutubeKey?: string;

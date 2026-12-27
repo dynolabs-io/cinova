@@ -62,7 +62,8 @@ function normalizeMedia(item: unknown): unknown {
   if (!m.id && !m.tmdbId) { m.id = 0; m.tmdbId = 0; }
   // derive year from releaseDate / firstAirDate if missing
   if (!m.year) {
-    const dateStr = (m.releaseDate ?? m.firstAirDate) as string | undefined;
+    // Search results have only release_year
+    const dateStr = (m.releaseDate ?? m.firstAirDate ?? m.releaseYear) as string | undefined;
     if (dateStr) m.year = parseInt(dateStr.slice(0, 4), 10);
   }
   // normalise language field

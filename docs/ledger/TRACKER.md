@@ -3,9 +3,9 @@
 > **WHAT**: Live snapshot of open work bucketed by area + status. Cron-refreshable; current snapshot is hand-rolled until that automation lands.
 > **AUTHORITY**: 🟢 LIVE STATE. Refresh when issue board state materially changes (≥ 5 issue label changes) OR on any session-ending commit.
 > **POINTER**: Per-surface verification state in [TRUST.md](TRUST.md). What's shipped vs design in [../STATUS.md](../STATUS.md).
-> **AS-OF**: 2026-12-25. The section directly below is current. Everything after it is history.
+> **AS-OF**: 2026-12-27. The section directly below is current. Everything after it is history.
 
-## 2026-12-25 — Current state (34 open issues)
+## 2026-12-27 — Current state (34 open issues)
 
 Checked against the code, not against labels.
 
@@ -37,13 +37,14 @@ Checked against the code, not against labels.
 | [#140](https://github.com/dynolabs-io/cinova/pull/140) | The checks and the image workflow fit our own runner too: more time for a machine that first has to get the images, a limit for the two image jobs | Read by an independent reader, repaired, merged 2026-12-25 after the first round there: three checks green in three minutes |
 | [#141](https://github.com/dynolabs-io/cinova/pull/141) | The documents say where the checks run: on our own runner, no longer at GitHub | Not proven: `backend.yml` still builds the images at GitHub and calls a workflow that is switched off there |
 | [#142](https://github.com/dynolabs-io/cinova/pull/142) | An Android package no longer carries the network address of the machine that built it | Read by an independent reader, repaired, merged 2026-12-25. Proven with a whole release package for 64-bit ARM. Not tried: the app on an Android phone |
-| [#143](https://github.com/dynolabs-io/cinova/pull/143) | An Android package no longer carries the folders of the machine that built it; `npm ci` works, so every build takes exactly the packages of the lock file | Proven on 2026-12-25 with a whole release package for 64-bit ARM. Not tried: the app on an Android phone |
+| [#143](https://github.com/dynolabs-io/cinova/pull/143) | An Android package no longer carries the folders of the machine that built it; `npm ci` works, so every build takes exactly the packages of the lock file | Merged 2026-12-25. Proven with a whole release package for 64-bit ARM |
+| [#144](https://github.com/dynolabs-io/cinova/pull/144) | What the first walk on a phone found: the search has a way in, from Discover; the page of a film names its director; two buttons of Reels no longer lie on each other; a search whose topics no title carries leaves them out | Walked on an Android phone of ioGrid on 2026-12-27, before and after the change to the app |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 
-**The back-end runs on a test environment** (since 2026-12-24, since 2026-12-25 the images of #139, chart `bp-cinova` 0.1.0-poc.5, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. Walked from the internet on 2026-12-25 with an invented account, 36 checks as expected: sign-up, sign-in, renewal, sign-out, deletion of the account, lists, home, search and chat, and what must be closed is closed. Also tried there: ten wrong passwords (#133), thirty messages to the chat and 500 characters in one (#135), texts with a zero byte and a request of 70 KB (#139). Not tried there: thirty searches in a minute, thirty recordings and the size of a recording. It has no films: that needs the TMDB key. Model calls are on, but the model does not answer yet, so search and chat fall back. YouTube and push are off.
+**The back-end runs on a test environment** (since 2026-12-24, since 2026-12-25 the images of #139, chart `bp-cinova` 0.1.0-poc.5, published from the branch `ops/chart`). API, PostgreSQL and the cache are up, without Neo4j. Walked from the internet on 2026-12-25 with an invented account, 36 checks as expected: sign-up, sign-in, renewal, sign-out, deletion of the account, lists, home, search and chat, and what must be closed is closed. Also tried there: ten wrong passwords (#133), thirty messages to the chat and 500 characters in one (#135), texts with a zero byte and a request of 70 KB (#139). Not tried there: thirty searches in a minute, thirty recordings and the size of a recording. Since 2026-12-25 it has 34 films and 8 series for a demo; the whole catalogue needs the TMDB key. Since 2026-12-27 the model answers: the chat, the search in plain language and the nightly texts work with it. YouTube and push are off.
 
-What is not proven: nothing has run on a phone or with production data.
+The app was walked on an Android phone on 2026-12-27, without an account: Home, Reels, Discover, a film with its trailer, Save, the watchlist and the chat work. What is not proven: the app on an iPhone, an account and push on a phone, and anything with production data.
 
 ### Code written, needs CI + backend (#107) + device walk
 
