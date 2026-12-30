@@ -99,7 +99,7 @@ ones. As this chart sets it up, the API calls no host outside the cluster.
 {{- define "cinova.clients" -}}
 {{- $clients := dict "api" (dict "keys" (list "model-key") "hosts" list) }}
 {{- range $name, $job := .Values.ingestion.jobs }}
-{{- $_ := set $clients $name (dict "keys" (concat ($job.keys | default list) ($job.extra | default list)) "hosts" ($job.hosts | default list)) }}
+{{- $_ := set $clients $name (dict "keys" (concat ($job.keys | default list) ($job.extra | default list) | default list) "hosts" ($job.hosts | default list)) }}
 {{- end }}
 {{- toJson $clients }}
 {{- end }}
