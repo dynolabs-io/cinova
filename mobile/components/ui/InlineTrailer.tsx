@@ -35,6 +35,7 @@ import { useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { openProvider } from '../../services/deeplinks';
+import { pictureUri } from '../../services/pictures';
 import { Colors, Radius, Spacing, Typography } from '../../constants/theme';
 import type { WatchProvider } from '../../types';
 
@@ -178,6 +179,8 @@ export default function InlineTrailer({
     onError: (event) => handleError(event.nativeEvent.description),
   }), [allowsPlayerFullScreen, handleError]);
 
+  const providerLogo = pictureUri(primaryProvider?.logoPath, 'w92');
+
   // YouTube fits the video into whatever box it gets
   const playerWidth = isLandscape ? width - insets.left - insets.right : width;
   const playerHeight = isLandscape ? height : Math.min(width / ASPECT_RATIO, height * MAX_PORTRAIT_HEIGHT);
@@ -231,9 +234,9 @@ export default function InlineTrailer({
               onPress={() => openProvider(primaryProvider, title)}
               activeOpacity={0.85}
             >
-              {primaryProvider.logoPath ? (
+              {providerLogo ? (
                 <Image
-                  source={{ uri: `https://image.tmdb.org/t/p/w92${primaryProvider.logoPath}` }}
+                  source={{ uri: providerLogo }}
                   style={styles.providerLogo}
                   contentFit="contain"
                 />

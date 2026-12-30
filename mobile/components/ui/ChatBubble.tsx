@@ -5,13 +5,12 @@
  */
 
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Image } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
+import Poster from './Poster';
 import type { ChatSuggestion } from '../../services/api';
 import { titlePath } from '../../services/titlePath';
 import { Colors } from '../../constants/theme';
-
-const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w185';
 
 interface Props {
   role: 'user' | 'assistant';
@@ -75,7 +74,6 @@ function SuggestionRow({ suggestions }: { suggestions: ChatSuggestion[] }) {
 
 function SuggestionCard({ suggestion: s }: { suggestion: ChatSuggestion }) {
   const router = useRouter();
-  const poster = s.posterPath ? `${TMDB_IMAGE}${s.posterPath}` : null;
   const streamers = (s.providers ?? [])
     .filter((p) => ['flatrate', 'free', 'ads'].includes(p.type)) // not for rent or for sale
     .sort((a, b) => Number(b.type === 'flatrate') - Number(a.type === 'flatrate')) // two fit on the card
@@ -90,18 +88,12 @@ function SuggestionCard({ suggestion: s }: { suggestion: ChatSuggestion }) {
       activeOpacity={0.85}
       onPress={() => router.push(titlePath(s.tmdbId, s.mediaType))}
     >
-      {poster ? (
-        <Image source={{ uri: poster }} style={styles.poster} />
-      ) : (
-        <View style={[styles.poster, styles.posterFallback]}>
-          <Text style={styles.posterFallbackText}>🎬</Text>
-        </View>
-      )}
+      <Poster path={s.posterPath} title={s.title} tmdbSize="w185" style={styles.poster} />
       <View style={styles.cardInfo}>
         <Text style={styles.cardTitle} numberOfLines={2}>{s.title}</Text>
-        {s.releaseYear && (
-          <Text style={styles.cardMeta}>{s.releaseYear}{streamers ? ` · ${streamers}` : ''}</Text>
-        )}
+        {s.releaseYear || streamers ? (
+          <Text style={styles.cardMeta}>{[s.releaseYear, streamers].filter(Boolean).join(' · ')}</Text>
+        ) : null}
         {s.reason ? (
           <Text style={styles.cardReason} numberOfLines={3}>{s.reason}</Text>
         ) : s.cinovaSynopsis ? (
@@ -177,12 +169,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.08)',
   },
   poster: { width: 70, height: 105 },
-  posterFallback: {
-    backgroundColor: '#222',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  posterFallbackText: { fontSize: 24 },
   cardInfo: { flex: 1, padding: 10, justifyContent: 'flex-start' },
   cardTitle: { color: '#fff', fontSize: 14, fontWeight: '600', marginBottom: 2 },
   cardMeta: { color: '#888', fontSize: 12, marginBottom: 4 },

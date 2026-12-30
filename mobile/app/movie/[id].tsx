@@ -21,19 +21,23 @@ import {
   Alert,
   useWindowDimensions,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery, useMutation } from '@tanstack/react-query';
+import Backdrop from '../../components/ui/Backdrop';
 import CinovaScore from '../../components/ui/CinovaScore';
 import MovieCard from '../../components/ui/MovieCard';
+import PersonPhoto from '../../components/ui/PersonPhoto';
+import SourceLink from '../../components/ui/SourceLink';
 import StreamingBadge from '../../components/ui/StreamingBadge';
 import InlineTrailer from '../../components/ui/InlineTrailer';
 import RatingSheet from '../../components/ui/RatingSheet';
 import { getMovie, getTV, saveTitle, rateTitle, dismissTitle, getSimilar } from '../../services/api';
+import { textSource } from '../../services/credits';
 import { offerWatchlistAlerts } from '../../services/notifications';
+import { pictureUri } from '../../services/pictures';
 import { shareMovie } from '../../services/sharing';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -47,22 +51,6 @@ import {
 import type { Award, CastMember, ChatContext, MediaType, Movie, WatchProvider } from '../../types';
 
 const HERO_HEIGHT = 0.35; // share of the window height
-const TMDB_IMAGE = 'https://image.tmdb.org/t/p';
-
-function backdropUri(path: string | null): string {
-  if (!path) return '';
-  return `${TMDB_IMAGE}/w1280${path}`;
-}
-
-function posterUri(path: string | null): string {
-  if (!path) return '';
-  return `${TMDB_IMAGE}/w500${path}`;
-}
-
-function profileUri(path: string | null): string {
-  if (!path) return '';
-  return `${TMDB_IMAGE}/w185${path}`;
-}
 
 export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?: MediaType }) {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -169,6 +157,8 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
   if (movie.rtScore != null) externalScores.push(`RT ${Math.round(movie.rtScore)}%`);
   if (movie.metacriticScore != null) externalScores.push(`MC ${Math.round(movie.metacriticScore)}`);
 
+  const overviewSource = textSource(movie.overviewUrl);
+
   const trailerKey = trailerFailed ? null : (movie.trailer?.key ?? movie.trailerYoutubeKey ?? null);
   const isTrailerFullScreen = !!trailerKey && windowWidth > windowHeight;
 
@@ -179,7 +169,7 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
         <InlineTrailer
           youtubeKey={trailerKey}
           title={movie.title}
-          backdropUri={backdropUri(movie.backdropPath)}
+          backdropUri={pictureUri(movie.backdropPath || movie.posterPath, 'w1280') ?? ''}
           primaryProvider={movie.providers[0] ?? null}
           onError={handleTrailerError}
         />
@@ -189,15 +179,10 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: insets.bottom + Layout.chatButtonClearance }}
       >
-        {/* Hero — backdrop image, when there is no trailer to play */}
+        {/* Hero — when there is no trailer to play */}
         {!trailerKey && (
           <View style={{ height: windowHeight * HERO_HEIGHT }}>
-            <Image
-              source={{ uri: backdropUri(movie.backdropPath) }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              transition={300}
-            />
+            <Backdrop movie={movie} tmdbSize="w1280" style={StyleSheet.absoluteFill} transition={300} />
             <LinearGradient
               colors={['transparent', 'rgba(0,0,0,0.3)', Colors.background]}
               locations={[0, 0.55, 1]}
@@ -329,6 +314,12 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
           )}
 
           {/* Where to Watch */}
+          {movie.providers.length === 0 && movie.source === 'open' && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Where to Watch</Text>
+              <Text style={styles.synopsis}>We don&apos;t know yet where to watch this.</Text>
+            </View>
+          )}
           {movie.providers.length > 0 && (
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Where to Watch</Text>
@@ -359,6 +350,13 @@ export default function TitleDetailScreen({ mediaType = 'movie' }: { mediaType?:
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Synopsis</Text>
               <Text style={styles.synopsis}>{movie.overview}</Text>
+              {movie.overviewUrl && overviewSource ? (
+                <SourceLink
+                  text={`From ${overviewSource} · CC BY-SA 4.0`}
+                  url={movie.overviewUrl}
+                  accessibilityLabel={`Synopsis from ${overviewSource}, licence CC BY-SA 4.0. Opens the page.`}
+                />
+              ) : null}
             </View>
           ) : null}
 
@@ -607,15 +605,12 @@ function CastCard({ member }: { member: CastMember }) {
       activeOpacity={0.85}
       style={castStyles.card}
     >
-      <Image
-        source={
-          member.profilePath
-            ? { uri: profileUri(member.profilePath) }
-            : { uri: 'https://via.placeholder.com/185x278/1a1a1a/6B6B6B?text=?' }
-        }
+      <PersonPhoto
+        path={member.profilePath}
+        name={member.name}
+        tmdbSize="w185"
+        initialsSize={Typography.lg}
         style={castStyles.photo}
-        contentFit="cover"
-        transition={200}
       />
       <Text style={castStyles.name} numberOfLines={2}>
         {member.name}

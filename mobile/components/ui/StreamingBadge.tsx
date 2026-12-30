@@ -10,10 +10,9 @@ import { TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { getProviderById } from '../../constants/providers';
 import { openProvider } from '../../services/deeplinks';
+import { pictureUri } from '../../services/pictures';
 import { Colors, Radius, Spacing, Typography } from '../../constants/theme';
 import type { WatchProvider } from '../../types';
-
-const LOGO_BASE = 'https://image.tmdb.org/t/p/w92';
 
 interface StreamingBadgeProps {
   /** TMDB watch provider object from API */
@@ -44,7 +43,8 @@ export default function StreamingBadge({
   const name = known?.name ?? provider.providerName;
   const [failedLogo, setFailedLogo] = useState<string | null>(null);
   // Some providers have no logo in the catalogue: those show their name instead
-  const logoPath = provider.logoPath && provider.logoPath !== failedLogo ? provider.logoPath : null;
+  const logo = pictureUri(provider.logoPath, 'w92');
+  const logoUri = logo !== failedLogo ? logo : null;
 
   const brandColor = known?.color ?? Colors.elevated;
   const borderColor = known?.color ?? Colors.border;
@@ -64,13 +64,13 @@ export default function StreamingBadge({
         activeOpacity={0.75}
         style={[styles.fullBadge, { borderColor }]}
       >
-        {logoPath && (
+        {logoUri && (
           <Image
-            source={{ uri: `${LOGO_BASE}${logoPath}` }}
+            source={{ uri: logoUri }}
             style={styles.fullLogo}
             contentFit="contain"
             transition={150}
-            onError={() => setFailedLogo(logoPath)}
+            onError={() => setFailedLogo(logoUri)}
           />
         )}
         <Text style={styles.fullName} numberOfLines={1}>
@@ -92,18 +92,18 @@ export default function StreamingBadge({
           borderRadius: size * 0.2,
           borderColor,
         },
-        !logoPath && { backgroundColor: brandColor },
+        !logoUri && { backgroundColor: brandColor },
       ]}
       accessibilityRole="button"
       accessibilityLabel={`Watch on ${name}`}
     >
-      {logoPath ? (
+      {logoUri ? (
         <Image
-          source={{ uri: `${LOGO_BASE}${logoPath}` }}
+          source={{ uri: logoUri }}
           style={{ width: size - 8, height: size - 8 }}
           contentFit="contain"
           transition={150}
-          onError={() => setFailedLogo(logoPath)}
+          onError={() => setFailedLogo(logoUri)}
         />
       ) : (
         <Text

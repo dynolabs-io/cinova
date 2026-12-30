@@ -6,14 +6,9 @@ import { Share, Platform } from 'react-native';
 import { titlePath } from './titlePath';
 import type { Movie } from '../types';
 
-const TMDB_IMAGE = 'https://image.tmdb.org/t/p';
 const APP_LINK_BASE = 'https://cinova.app'; // universal link placeholder
 
 export async function shareMovie(movie: Movie): Promise<void> {
-  const posterUrl = movie.posterPath
-    ? `${TMDB_IMAGE}/w500${movie.posterPath}`
-    : undefined;
-
   const score = movie.cinovaScore != null
     ? ` — CinovaScore: ${movie.cinovaScore}/100`
     : '';

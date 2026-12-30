@@ -24,14 +24,15 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { WebView } from 'react-native-webview';
 import CinovaScore from '../../components/ui/CinovaScore';
+import Poster from '../../components/ui/Poster';
 import { getDiscoverMosaicFeed, saveTitle } from '../../services/api';
+import { titlePath } from '../../services/titlePath';
 import { useAppStore } from '../../store/useAppStore';
 import { hapticSuccess } from '../../services/haptics';
 import { offerWatchlistAlerts } from '../../services/notifications';
@@ -42,7 +43,6 @@ import type { Movie } from '../../types';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const GAP = 1;
 const U = (SCREEN_WIDTH - GAP * 5) / 6; // 6-column grid unit
-const TMDB = 'https://image.tmdb.org/t/p';
 
 // Video tile pixel dimensions (2-tile row with 1 gap → each unit = (SCREEN_WIDTH-GAP)/6)
 const TILE_UNIT = (SCREEN_WIDTH - GAP) / 6;
@@ -69,8 +69,23 @@ function MosaicCard({ movie, style, videoKey, videoW, videoH, savedIds, onSave }
   const showVideo = !!videoKey && !!videoW && !!videoH && !videoFailed;
 
   const handlePress = useCallback(() => {
-    router.push(`/movie/${movie.id}`);
-  }, [movie.id, router]);
+    router.push(titlePath(movie.id, movie.mediaType));
+  }, [movie.id, movie.mediaType, router]);
+
+  const caption = (
+    <>
+      <LinearGradient
+        colors={['transparent', 'rgba(0,0,0,0.75)']}
+        locations={[0.5, 1]}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
+      <View style={cardStyles.info} pointerEvents="none">
+        <Text style={cardStyles.title} numberOfLines={2}>{movie.title}</Text>
+        {movie.year ? <Text style={cardStyles.year}>{movie.year}</Text> : null}
+      </View>
+    </>
+  );
 
   return (
     <View style={[cardStyles.card, style]}>
@@ -85,21 +100,17 @@ function MosaicCard({ movie, style, videoKey, videoW, videoH, savedIds, onSave }
           onError={() => setVideoFailed(true)}
         />
       ) : (
-        <Image
-          source={movie.posterPath ? { uri: `${TMDB}/w500${movie.posterPath}` } : undefined}
+        <Poster
+          path={movie.posterPath}
+          title={movie.title}
+          year={movie.year}
+          tmdbSize="w500"
           style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={200}
-          placeholder={{ blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' }}
-        />
+        >
+          {caption}
+        </Poster>
       )}
-
-      <LinearGradient
-        colors={['transparent', 'rgba(0,0,0,0.75)']}
-        locations={[0.5, 1]}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
+      {showVideo && caption}
 
       {movie.cinovaScore != null && (
         <View style={cardStyles.score}>
@@ -111,10 +122,6 @@ function MosaicCard({ movie, style, videoKey, videoW, videoH, savedIds, onSave }
           <Text style={cardStyles.savedTick}>✓</Text>
         </View>
       )}
-      <View style={cardStyles.info} pointerEvents="none">
-        <Text style={cardStyles.title} numberOfLines={2}>{movie.title}</Text>
-        <Text style={cardStyles.year}>{movie.year}</Text>
-      </View>
 
       <TouchableOpacity
         style={StyleSheet.absoluteFill}
@@ -394,7 +401,7 @@ export default function DiscoverScreen() {
   const handleSave = useCallback(async (movie: Movie) => {
     setSavedIds((prev) => new Set(prev).add(movie.id));
     try {
-      await saveTitle(movie.tmdbId);
+      await saveTitle(movie.tmdbId, movie.mediaType);
     } catch {
       setSavedIds((prev) => {
         const next = new Set(prev);
