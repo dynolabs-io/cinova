@@ -92,9 +92,10 @@ func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 			tagline, overview, released, runtime, vote_average, vote_count, popularity, budget, revenue,
 			certification, trailer_youtube_key, poster_path, backdrop_path, original_language,
 			spoken_languages, collection_id, collection_name, adult, imdb_score, rt_score, metacritic_score,
-			keywords, plot_summary, cinova_synopsis, cinova_editorial, base_score, cinova_score)
+			keywords, plot_summary, cinova_synopsis, cinova_editorial, base_score, cinova_score,
+			source, overview_url)
 		VALUES ('movie', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-			$19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31)
+			$19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $33, $34)
 		ON CONFLICT (media_type, tmdb_id) DO UPDATE SET
 			imdb_id             = excluded.imdb_id,
 			wikidata_id         = excluded.wikidata_id,
@@ -121,6 +122,7 @@ func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 			imdb_score          = COALESCE(excluded.imdb_score, t.imdb_score),
 			rt_score            = COALESCE(excluded.rt_score, t.rt_score),
 			metacritic_score    = COALESCE(excluded.metacritic_score, t.metacritic_score),
+			vertical_trailer_youtube_key = CASE WHEN t.source = excluded.source THEN t.vertical_trailer_youtube_key ELSE '' END,
 			`+keptWhenUnknown+`,
 			base_score          = CASE WHEN $32 THEN t.base_score ELSE excluded.base_score END,
 			cinova_score        = CASE WHEN $32 THEN t.cinova_score ELSE excluded.base_score + t.prestige_points END`,
@@ -128,7 +130,8 @@ func (r *Repository) UpsertMovie(ctx context.Context, m *models.Movie) error {
 			m.Tagline, m.Overview, m.ReleaseDate, m.Runtime, m.VoteAverage, m.VoteCount, m.Popularity, m.Budget, m.Revenue,
 			m.Certification, m.TrailerYouTubeKey, m.PosterPath, m.BackdropPath, m.OriginalLanguage,
 			m.SpokenLanguages, m.CollectionID, m.CollectionName, m.Adult, m.IMDbScore, m.RTScore, m.MetacriticScore,
-			cleanKeywords(m.Keywords), m.PlotSummary, m.CinovaSynopsis, m.CinovaEditorial, m.CinovaScore, m.KeepScore)...)
+			cleanKeywords(m.Keywords), m.PlotSummary, m.CinovaSynopsis, m.CinovaEditorial, m.CinovaScore, m.KeepScore,
+			m.Source, m.OverviewURL)...)
 	queueSearchText(&b, "movie", m.TMDBID, m.Title, m.Overview)
 	queueGenres(&b, "movie", m.TMDBID, m.Genres)
 	queuePeople(&b, "movie", m.TMDBID, m.Cast, m.Directors, nil)
@@ -146,9 +149,10 @@ func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 		INSERT INTO titles AS t (media_type, tmdb_id, wikidata_id, title, original_title,
 			tagline, overview, released, last_air_date, number_of_seasons, number_of_episodes,
 			vote_average, vote_count, popularity, poster_path, backdrop_path, original_language, status,
-			trailer_youtube_key, keywords, plot_summary, cinova_synopsis, cinova_editorial, base_score, cinova_score)
+			trailer_youtube_key, keywords, plot_summary, cinova_synopsis, cinova_editorial, base_score, cinova_score,
+			source, overview_url)
 		VALUES ('tv', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-			$18, $19, $20, $21, $22, $23, $23)
+			$18, $19, $20, $21, $22, $23, $23, $25, $26)
 		ON CONFLICT (media_type, tmdb_id) DO UPDATE SET
 			wikidata_id         = excluded.wikidata_id,
 			title               = excluded.title,
@@ -173,7 +177,8 @@ func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 		cleanValues(s.TMDBID, s.WikidataID, s.Name, s.OriginalName,
 			s.Tagline, s.Overview, s.FirstAirDate, s.LastAirDate, s.NumberOfSeasons, s.NumberOfEpisodes,
 			s.VoteAverage, s.VoteCount, s.Popularity, s.PosterPath, s.BackdropPath, s.OriginalLanguage, s.Status,
-			s.TrailerYouTubeKey, cleanKeywords(s.Keywords), s.PlotSummary, s.CinovaSynopsis, s.CinovaEditorial, s.CinovaScore, s.KeepScore)...)
+			s.TrailerYouTubeKey, cleanKeywords(s.Keywords), s.PlotSummary, s.CinovaSynopsis, s.CinovaEditorial, s.CinovaScore, s.KeepScore,
+			s.Source, s.OverviewURL)...)
 	queueSearchText(&b, "tv", s.TMDBID, s.Name, s.Overview)
 	queueGenres(&b, "tv", s.TMDBID, s.Genres)
 	queuePeople(&b, "tv", s.TMDBID, s.Cast, nil, s.Creators)
@@ -184,8 +189,29 @@ func (r *Repository) UpsertTVShow(ctx context.Context, s *models.TVShow) error {
 	return nil
 }
 
+// FromTMDB returns which of the titles are stored as TMDB describes them. The open sources know
+// less about them.
+func (r *Repository) FromTMDB(ctx context.Context, mediaType string, tmdbIDs []int) (map[int]bool, error) {
+	known := map[int]bool{}
+	err := r.repeated(ctx, func() error {
+		rows, _ := r.pool.Query(ctx, `
+			SELECT tmdb_id FROM titles WHERE media_type = $1 AND tmdb_id = ANY($2) AND source = ''`, mediaType, tmdbIDs)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int])
+		for _, id := range ids {
+			known[id] = true
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("titles from TMDB: %w", err)
+	}
+	return known, nil
+}
+
 // keptWhenUnknown is a part of both statements above.
 const keptWhenUnknown = `
+			source              = excluded.source,
+			overview_url        = excluded.overview_url,
 			keywords            = COALESCE(NULLIF(excluded.keywords, '[]'), t.keywords),
 			plot_summary        = COALESCE(NULLIF(excluded.plot_summary, ''), t.plot_summary),
 			cinova_synopsis     = COALESCE(NULLIF(excluded.cinova_synopsis, ''), t.cinova_synopsis),
@@ -289,7 +315,8 @@ func queuePeople(b *pgx.Batch, mediaType string, tmdbID int64, cast, directors, 
 }
 
 // queueProviders replaces the providers of a title in the given country, also by none, and in every
-// country of the offers. No offer is without a country, so "" stands for no country.
+// country of the offers. No offer is without a country, so "" stands for no country. A provider
+// without a logo is known by name only and changes nothing about one that is stored.
 func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, country string, offers []models.Provider) {
 	ids, names, lower, keys := []int64{}, []string{}, []string{}, []string{}
 	logos, priorities, types := []string{}, []int{}, []string{}
@@ -307,7 +334,8 @@ func queueProviders(b *pgx.Batch, mediaType string, tmdbID int64, country string
 		ON CONFLICT (provider_id) DO UPDATE SET name = excluded.name, name_lower = excluded.name_lower,
 			name_key = excluded.name_key, logo_path = excluded.logo_path, display_priority = excluded.display_priority
 		WHERE (p.name, p.name_lower, p.name_key, p.logo_path, p.display_priority) IS DISTINCT FROM
-		      (excluded.name, excluded.name_lower, excluded.name_key, excluded.logo_path, excluded.display_priority)`,
+		      (excluded.name, excluded.name_lower, excluded.name_key, excluded.logo_path, excluded.display_priority)
+		  AND (excluded.logo_path <> '' OR p.logo_path = '')`,
 		ids, names, lower, keys, logos, priorities)
 	b.Queue(`DELETE FROM title_providers WHERE media_type = $1 AND tmdb_id = $2 AND country = ANY($3)`,
 		mediaType, tmdbID, append(countries(offers), clean(country)))

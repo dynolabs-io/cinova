@@ -22,7 +22,7 @@ Cinova is a mobile-first AI-powered movie and TV discovery app. The product surf
 | Database | PostgreSQL 16, for the films as for the users ([ADR 0002](adr/0002-graph-moves-to-postgresql.md)) |
 | Cache | Valkey (Redis-compatible) |
 | AI gateway | Axon, behind the model gateway of the platform. The models are settings (`AXON_*_MODEL`) |
-| Data sources | TMDB API v3 + Wikidata SPARQL + YouTube (vertical trailers) |
+| Data sources | TMDB API v3 + Wikidata SPARQL + YouTube (vertical trailers); without a key of TMDB: Wikidata, Wikipedia, TVmaze, YouTube ([ADR 0006](adr/0006-open-sources-without-a-key.md)) |
 | Mobile | React Native 0.81 + Expo SDK 54 (expo-router) |
 | Infrastructure | The OpenOva platform: Kubernetes, Flux, PostgreSQL, secrets, model gateway |
 | Container registry | GHCR (`ghcr.io/dynolabs-io/cinova`) |
@@ -169,6 +169,8 @@ One PostgreSQL database. Each program creates the tables when it starts, and loc
 | `users`, `anonymous_sessions`, `refresh_tokens`, `chat_messages`, `push_*`, `streaming_checks` | Accounts, sign-ins, conversations, notifications | API and the notification run |
 
 - A film and a show can have the same TMDB number: `media_type` and `tmdb_id` together name a title.
+- `source` is `open` for a title that the open sources described, and empty for one of TMDB. Nobody tells where an open title can be seen: it counts as available in every country, and the app says that it is not known. What TMDB tells replaces it.
+- A picture is a path of TMDB or a whole address. One that ends in `#poster` is a video frame with the poster in its middle.
 - What Go prepares for the search (lower case, without accents) is stored with the title.
 - An action holds the row of the account or session it belongs to. So a merge or a deletion at the same moment neither loses nor leaves anything (`internal/owner`).
 
@@ -279,7 +281,7 @@ The app asks for permission after the first saved movie, never at launch.
 | Services outside | TMDB, Wikidata, YouTube, Expo and others | Span with host and status |
 | PostgreSQL | Statements inside a traced request or title | Span `postgresql` with the statement, `$1` where a value goes; `db.client.connection.count` and `.max`, `cinova.db.pool.waits`, which also counts the waiting for a new connection to open |
 | Jobs | One title of a load | Span `title` with the TMDB number |
-| Jobs | Every run except `worker` | `cinova.job.duration` by mode and outcome, `cinova.job.last_success.timestamp` by mode, `cinova.job.titles` by mode and outcome for full, delta, enrich-only and vertical-trailers |
+| Jobs | Every run except `worker` | `cinova.job.duration` by mode and outcome, `cinova.job.last_success.timestamp` by mode, `cinova.job.titles` by mode and outcome for full, delta, open, enrich-only and vertical-trailers |
 
 - **Nobody waits for the collector.** Spans go through a queue with a fixed size and are dropped when it is full. If the collector is away, the log says so at most every ten minutes. A program waits up to five seconds at its end to send the rest.
 - **One trace in four is kept.** `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` change that. Every trace begins in Cinova: what a client sends as a trace is not read, and no service gets ours.

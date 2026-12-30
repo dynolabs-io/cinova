@@ -98,6 +98,24 @@ type ScoreParams struct {
 	Revenue       int64   // 0 = unknown
 }
 
+// PriorVotes is how many votes the prior counts for. A mark whose number of votes nobody tells can
+// be given this many: it then moves the audience signal by half.
+const PriorVotes = minVotes
+
+// Critics returns the mean of the review scores that are known (0–1, negative when absent), or -1.
+func Critics(scores ...float64) float64 {
+	sum, known := 0.0, 0
+	for _, s := range scores {
+		if s >= 0 {
+			sum, known = sum+s, known+1
+		}
+	}
+	if known == 0 {
+		return -1
+	}
+	return sum / float64(known)
+}
+
 // ComputeFullScore returns a 0–100 score using configurable per-user weights.
 //
 // Signal breakdown:

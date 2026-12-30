@@ -82,7 +82,7 @@ export default function HomeScreen() {
 
   const handleSave = useCallback(async (movie: Movie) => {
     try {
-      await saveTitle(movie.tmdbId);
+      await saveTitle(movie.tmdbId, movie.mediaType);
     } catch {
       // Silent fail — will retry when user opens watchlist
       return;

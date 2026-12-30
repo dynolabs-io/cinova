@@ -22,25 +22,20 @@ import {
   TouchableOpacity,
   ViewToken,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import Backdrop from './Backdrop';
+import { titlePath } from '../../services/titlePath';
 import { Colors, Typography, Spacing, Radius, Shadows } from '../../constants/theme';
 import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 export const HERO_HEIGHT = SCREEN_HEIGHT * 0.55;
-const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w1280';
 const AUTO_SCROLL_INTERVAL = 5000;
 
 interface HeroCarouselProps {
   movies: Movie[];
   onSave?: (movie: Movie) => void;
-}
-
-function backdropUri(path: string | null): string {
-  if (!path) return '';
-  return `${TMDB_IMAGE}${path}`;
 }
 
 export default function HeroCarousel({ movies, onSave }: HeroCarouselProps) {
@@ -128,7 +123,7 @@ export default function HeroCarousel({ movies, onSave }: HeroCarouselProps) {
         <View style={styles.buttons}>
           <TouchableOpacity
             style={styles.btnWatchNow}
-            onPress={() => router.push(`/movie/${currentMovie.id}`)}
+            onPress={() => router.push(titlePath(currentMovie.id, currentMovie.mediaType))}
             activeOpacity={0.85}
           >
             <Text style={styles.btnWatchNowText}>▶  Watch Now</Text>
@@ -169,13 +164,7 @@ function HeroItem({ movie }: HeroItemProps) {
 
   return (
     <View style={styles.item}>
-      <Image
-        source={{ uri: backdropUri(movie.backdropPath || movie.posterPath) }}
-        style={styles.backdrop}
-        contentFit="cover"
-        transition={{ duration: 400, effect: 'cross-dissolve' }}
-        placeholder={{ blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' }}
-      />
+      <Backdrop movie={movie} tmdbSize="w1280" style={styles.backdrop} transition={400} />
 
       <LinearGradient
         colors={['transparent', 'rgba(0,0,0,0.25)', 'rgba(0,0,0,0.85)', Colors.background]}
@@ -195,9 +184,11 @@ function HeroItem({ movie }: HeroItemProps) {
         </Text>
 
         <View style={styles.pills}>
-          <View style={styles.pill}>
-            <Text style={styles.pillText}>{movie.year}</Text>
-          </View>
+          {movie.year != null && (
+            <View style={styles.pill}>
+              <Text style={styles.pillText}>{movie.year}</Text>
+            </View>
+          )}
           {movie.runtime != null && (
             <View style={styles.pill}>
               <Text style={styles.pillText}>{movie.runtime}m</Text>

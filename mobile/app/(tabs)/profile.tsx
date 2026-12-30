@@ -315,7 +315,7 @@ export default function ProfileScreen() {
       <View style={styles.appInfo}>
         <Text style={styles.appInfoText}>Cinova v1.0.0</Text>
         <Text style={styles.appInfoText}>
-          Powered by TMDB · JustWatch data
+          Data from TMDB, JustWatch, Wikidata, Wikipedia and TVmaze
         </Text>
       </View>
 
@@ -673,8 +673,9 @@ const styles = StyleSheet.create({
     paddingTop: Spacing[4],
   },
   appInfoText: {
-    color: Colors.textMuted,
+    color: Colors.textSecondary,
     fontSize: Typography.xs,
+    textAlign: 'center',
   },
   // Modal
   modal: {

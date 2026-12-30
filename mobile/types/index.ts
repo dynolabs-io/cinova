@@ -12,7 +12,15 @@ export interface Award {
   isNomination: boolean;
 }
 
-export interface Movie {
+/** Of films and shows: where the data of a title comes from */
+interface TitleSource {
+  /** 'open': from open sources, which do not tell where a title can be watched. Absent for TMDB. */
+  source?: 'open' | 'tmdb';
+  /** The page that the overview comes from. Absent for titles of TMDB. */
+  overviewUrl?: string;
+}
+
+export interface Movie extends TitleSource {
   id: number;
   tmdbId: number;
   mediaType?: 'movie' | 'tv';
@@ -20,10 +28,12 @@ export interface Movie {
   originalTitle: string;
   overview: string;
   tagline?: string;
+  /** A path of TMDB or a whole address, as every picture: see services/pictures */
   backdropPath: string | null;
   posterPath: string | null;
+  /** Can be only a year, or empty */
   releaseDate: string;
-  year: number;
+  year?: number;
   runtime: number | null;
   /** Shows only, and only from getTV */
   numberOfSeasons?: number;
@@ -61,7 +71,7 @@ export interface Movie {
 }
 
 /** What the server sends for one show */
-export interface TVShow {
+export interface TVShow extends TitleSource {
   id: number;
   tmdbId: number;
   mediaType: 'tv';
@@ -72,7 +82,7 @@ export interface TVShow {
   backdropPath: string | null;
   posterPath: string | null;
   firstAirDate: string;
-  year: number;
+  year?: number;
   numberOfSeasons?: number;
   language: string;
   genres: Genre[];

@@ -146,7 +146,15 @@ func TestBulkExport(t *testing.T) {
 	if ids, err := c.GetBulkTVShowIDs(context.Background(), 0); err != nil || !reflect.DeepEqual(ids, []int{1, 2, 3}) {
 		t.Errorf("shows %v, %v", ids, err)
 	}
+	for limit, want := range map[int][]Popular{5: {{1, 9}, {2, 1}}, 1: {{1, 9}}, 0: {}} {
+		if titles, err := c.GetMostPopular(context.Background(), "movie", limit); err != nil || len(titles) != len(want) || len(want) > 0 && !reflect.DeepEqual(titles, want) {
+			t.Errorf("the %d most popular: %v, %v", limit, titles, err)
+		}
+	}
 	c.httpClient.Transport = fileTransport(file.Bytes()[:file.Len()-12])
+	if titles, err := c.GetMostPopular(context.Background(), "tv", 5); err == nil {
+		t.Errorf("a file that breaks off gave %v", titles)
+	}
 	if ids, err := c.GetBulkMovieIDs(context.Background(), 0); err == nil {
 		t.Errorf("a file that breaks off gave %v", ids)
 	}

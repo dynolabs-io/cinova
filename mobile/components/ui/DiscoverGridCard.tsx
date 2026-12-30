@@ -21,8 +21,11 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import CinovaScore from './CinovaScore';
+import Poster from './Poster';
 import { Colors, Typography, Spacing, Radius } from '../../constants/theme';
 import { hapticMedium, hapticSuccess } from '../../services/haptics';
+import { pictureUri } from '../../services/pictures';
+import { titlePath } from '../../services/titlePath';
 import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -30,8 +33,6 @@ const COL_GAP = 10;
 const SIDE_PAD = 12;
 // Each column is ~half screen width minus padding/gap
 const COL_WIDTH = (SCREEN_WIDTH - SIDE_PAD * 2 - COL_GAP) / 2;
-
-const TMDB_IMAGE = 'https://image.tmdb.org/t/p';
 
 // Tall card: 3:4 ratio — matches portrait trailer frames
 export const VIDEO_CARD_HEIGHT = Math.round(COL_WIDTH * (4 / 3));
@@ -73,15 +74,11 @@ export default function DiscoverGridCard({
   const hasVertical = !!movie.verticalTrailerYoutubeKey;
   const cardHeight = getCardHeight(movie);
 
-  const imageUri = hasVertical
-    ? (movie.posterPath ? `${TMDB_IMAGE}/w500${movie.posterPath}` : '')
-    : (movie.posterPath ? `${TMDB_IMAGE}/w342${movie.posterPath}` : '');
-
-  const primaryProvider = movie.providers?.[0] ?? null;
+  const providerLogo = pictureUri(movie.providers?.[0]?.logoPath, 'w92');
 
   const handleTap = useCallback(() => {
-    router.push(`/movie/${movie.id}`);
-  }, [movie.id, router]);
+    router.push(titlePath(movie.id, movie.mediaType));
+  }, [movie.id, movie.mediaType, router]);
 
   const handleLongPress = useCallback(() => {
     hapticSuccess();
@@ -102,21 +99,32 @@ export default function DiscoverGridCard({
         style={[styles.card, { height: cardHeight }]}
         delayLongPress={400}
       >
-        {/* Poster / backdrop image */}
-        <Image
-          source={imageUri ? { uri: imageUri } : undefined}
+        <Poster
+          path={movie.posterPath}
+          title={movie.title}
+          year={movie.year}
+          tmdbSize={hasVertical ? 'w500' : 'w342'}
           style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={250}
-          placeholder={{ blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' }}
-        />
+        >
+          {/* Gradient overlay — bottom third */}
+          <LinearGradient
+            colors={['transparent', 'rgba(0,0,0,0.75)', Colors.background]}
+            locations={[0.45, 0.78, 1]}
+            style={StyleSheet.absoluteFill}
+          />
 
-        {/* Gradient overlay — bottom third */}
-        <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.75)', Colors.background]}
-          locations={[0.45, 0.78, 1]}
-          style={StyleSheet.absoluteFill}
-        />
+          {/* Bottom info */}
+          <View style={styles.info}>
+            {/* Primary streaming provider icon */}
+            {providerLogo ? (
+              <Image source={{ uri: providerLogo }} style={styles.providerIcon} contentFit="contain" />
+            ) : null}
+            <Text style={styles.title} numberOfLines={2}>
+              {movie.title}
+            </Text>
+            {movie.year ? <Text style={styles.year}>{movie.year}</Text> : null}
+          </View>
+        </Poster>
 
         {/* CinovaScore — top-left */}
         {movie.cinovaScore != null && (
@@ -138,22 +146,6 @@ export default function DiscoverGridCard({
             <Text style={styles.savedIcon}>✓</Text>
           </View>
         )}
-
-        {/* Bottom info */}
-        <View style={styles.info}>
-          {/* Primary streaming provider icon */}
-          {primaryProvider?.logoPath ? (
-            <Image
-              source={{ uri: `https://image.tmdb.org/t/p/w92${primaryProvider.logoPath}` }}
-              style={styles.providerIcon}
-              contentFit="contain"
-            />
-          ) : null}
-          <Text style={styles.title} numberOfLines={2}>
-            {movie.title}
-          </Text>
-          <Text style={styles.year}>{movie.year}</Text>
-        </View>
       </TouchableOpacity>
   );
 }

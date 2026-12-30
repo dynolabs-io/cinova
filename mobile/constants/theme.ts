@@ -11,6 +11,7 @@ export const Colors = {
   surface: '#141414',
   card: '#1a1a1a',
   elevated: '#222222',
+  tile: '#1E293B',            // Top of the gradient where a picture is missing
   overlay: 'rgba(0,0,0,0.7)',
   overlayLight: 'rgba(0,0,0,0.4)',
 

@@ -19,7 +19,7 @@ import (
 
 const (
 	sparqlEndpoint = "https://query.wikidata.org/sparql"
-	userAgent      = "Cinova/1.0 (https://cinova.app; cinova@foundrylab.app) Go/1.23"
+	UserAgent      = "Cinova/1.0 (https://cinova.app; cinova@foundrylab.app) Go/1.23"
 )
 
 // Pre-compiled regexes for stripWikiMarkup — compiled once at init, not per call.
@@ -157,7 +157,7 @@ func (c *Client) query(ctx context.Context, sparql string) ([]map[string]sparqlV
 		return nil, fmt.Errorf("build sparql request: %w", err)
 	}
 	req.Header.Set("Accept", "application/sparql-results+json")
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", UserAgent)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -385,7 +385,7 @@ func (c *Client) askWiki(ctx context.Context, host string, params url.Values, pa
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("User-Agent", UserAgent)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -407,12 +407,23 @@ func (c *Client) askWiki(ctx context.Context, host string, params url.Values, pa
 	}
 	var refusal struct{ Code, Info string }
 	_ = json.Unmarshal(answer["error"], &refusal)
+	err = fmt.Errorf("%s answers without %s: %s %s", host, part, refusal.Code, refusal.Info)
 	switch refusal.Code {
 	case "no-such-entity", "missingtitle", "nosuchsection":
 		return nil
+	case "maxlag", "ratelimited", "cirrussearch-too-busy-error":
+		return busyAnswer{err, &BusyError{host, askAgainAfter(resp.Header.Get("Retry-After"))}}
 	}
-	return fmt.Errorf("%s answers without %s: %s %s", host, part, refusal.Code, refusal.Info)
+	return err
 }
+
+// busyAnswer is a BusyError that came with another status than 429 and says more.
+type busyAnswer struct {
+	error
+	busy *BusyError
+}
+
+func (b busyAnswer) Unwrap() error { return b.busy }
 
 // getWikipediaSitelink returns the best Wikipedia article title and language code for a QID.
 // Prefers English; falls back to any available sitelink. The title is empty without an article.

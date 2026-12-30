@@ -16,15 +16,19 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import { getPerson } from '../../services/api';
+import { commonsPage } from '../../services/credits';
 import { titlePath } from '../../services/titlePath';
+import { yearOf } from '../../services/yearOf';
 import MovieCard from '../../components/ui/MovieCard';
+import PersonPhoto from '../../components/ui/PersonPhoto';
+import Poster from '../../components/ui/Poster';
+import SourceLink from '../../components/ui/SourceLink';
 import {
   Colors,
   Typography,
@@ -34,17 +38,6 @@ import {
 import type { FilmographyEntry } from '../../types';
 
 const HEADER_HEIGHT = 420;
-const TMDB_IMAGE = 'https://image.tmdb.org/t/p';
-
-function profileUri(path: string | null): string {
-  if (!path) return '';
-  return `${TMDB_IMAGE}/h632${path}`;
-}
-
-function posterUri(path: string | null): string {
-  if (!path) return '';
-  return `${TMDB_IMAGE}/w342${path}`;
-}
 
 export default function PersonDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -81,9 +74,9 @@ export default function PersonDetailScreen() {
     );
   }
 
-  const birthYear = person.birthday
-    ? new Date(person.birthday).getFullYear()
-    : null;
+  const birthYear = yearOf(person.birthday);
+  const meta = [person.nationality, birthYear && `b. ${birthYear}`, person.knownForDepartment].filter(Boolean);
+  const photoPage = commonsPage(person.profilePath);
 
   const filmographySorted = [...(person.filmography ?? [])].sort(
     (a, b) => Number(b.year ?? 0) - Number(a.year ?? 0)
@@ -97,18 +90,13 @@ export default function PersonDetailScreen() {
       >
         {/* Hero header */}
         <View style={{ height: HEADER_HEIGHT }}>
-          {person.profilePath ? (
-            <Image
-              source={{ uri: profileUri(person.profilePath) }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              transition={300}
-            />
-          ) : (
-            <View style={[StyleSheet.absoluteFill, styles.noPhoto]}>
-              <Text style={styles.noPhotoText}>👤</Text>
-            </View>
-          )}
+          <PersonPhoto
+            path={person.profilePath}
+            name={person.name}
+            tmdbSize="h632"
+            initialsSize={80}
+            style={StyleSheet.absoluteFill}
+          />
 
           <LinearGradient
             colors={['transparent', 'rgba(0,0,0,0.5)', Colors.background]}
@@ -119,27 +107,14 @@ export default function PersonDetailScreen() {
           {/* Person info */}
           <View style={styles.headerContent}>
             <Text style={styles.name}>{person.name}</Text>
-            <View style={styles.headerMeta}>
-              {person.nationality && (
-                <Text style={styles.headerMetaText}>{person.nationality}</Text>
-              )}
-              {birthYear && (
-                <>
-                  {person.nationality && (
-                    <Text style={styles.dot}> · </Text>
-                  )}
-                  <Text style={styles.headerMetaText}>b. {birthYear}</Text>
-                </>
-              )}
-              {person.knownForDepartment && (
-                <>
-                  <Text style={styles.dot}> · </Text>
-                  <Text style={styles.headerMetaText}>
-                    {person.knownForDepartment}
-                  </Text>
-                </>
-              )}
-            </View>
+            {meta.length > 0 && <Text style={styles.headerMeta}>{meta.join(' · ')}</Text>}
+            {photoPage && (
+              <SourceLink
+                text="Photo: Wikimedia Commons"
+                url={photoPage}
+                accessibilityLabel="Photo from Wikimedia Commons. Opens the page of the photo."
+              />
+            )}
           </View>
         </View>
 
@@ -213,16 +188,7 @@ function FilmographyRow({
       activeOpacity={0.75}
       style={filmStyles.row}
     >
-      <Image
-        source={
-          entry.posterPath
-            ? { uri: posterUri(entry.posterPath) }
-            : undefined
-        }
-        style={filmStyles.poster}
-        contentFit="cover"
-        transition={200}
-      />
+      <Poster path={entry.posterPath} title={entry.title} tmdbSize="w342" style={filmStyles.poster} />
 
       <View style={filmStyles.info}>
         <Text style={filmStyles.title} numberOfLines={1}>
@@ -267,14 +233,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  noPhoto: {
-    backgroundColor: Colors.card,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  noPhotoText: {
-    fontSize: 80,
-  },
   headerContent: {
     position: 'absolute',
     bottom: 0,
@@ -290,18 +248,9 @@ const styles = StyleSheet.create({
     letterSpacing: Typography.tighter,
   },
   headerMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-  },
-  headerMetaText: {
     color: Colors.textSecondary,
     fontSize: Typography.sm,
     fontWeight: Typography.medium,
-  },
-  dot: {
-    color: Colors.textMuted,
-    fontSize: Typography.sm,
   },
   backBtn: {
     position: 'absolute',

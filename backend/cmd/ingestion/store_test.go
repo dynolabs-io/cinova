@@ -109,8 +109,8 @@ func TestEnrichmentRemembersTheTitlesItTried(t *testing.T) {
 	client := enrichment.NewClient(model.URL, "", "model", http.DefaultTransport)
 
 	// The model is down: the titles are new again, and do not wait for days
-	for name, run := range map[string]func(context.Context, *enrichment.Client, *graph.Repository) error{"films": runEnrichOnly, "shows": runEnrichOnlyTV} {
-		if err := run(ctx, client, repo); !errors.Is(err, enrichment.ErrNoAnswer) {
+	for name, run := range map[string]func(context.Context, *enrichment.Client, *graph.Repository, int) error{"films": runEnrichOnly, "shows": runEnrichOnlyTV} {
+		if err := run(ctx, client, repo, 0); !errors.Is(err, enrichment.ErrNoAnswer) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -120,8 +120,8 @@ func TestEnrichmentRemembersTheTitlesItTried(t *testing.T) {
 
 	// It answers, but without a text for them
 	status, calls = http.StatusOK, 0
-	must(runEnrichOnly(ctx, client, repo))
-	must(runEnrichOnlyTV(ctx, client, repo))
+	must(runEnrichOnly(ctx, client, repo, 0))
+	must(runEnrichOnlyTV(ctx, client, repo, 0))
 	if n := open(); n != 0 || calls != 2 {
 		t.Errorf("no text: %d titles are open after %d calls, want 0 after 2", n, calls)
 	}

@@ -18,6 +18,7 @@ import {
   currentSignIn,
 } from './session';
 import { queryClient } from './queryClient';
+import { yearOf } from './yearOf';
 import { useAppStore } from '../store/useAppStore';
 import { BASE_URL } from '../constants/api';
 import type {
@@ -64,8 +65,7 @@ function normalizeMedia(item: unknown): unknown {
   // derive year from releaseDate / firstAirDate if missing
   if (!m.year) {
     // Search results have only release_year
-    const dateStr = (m.releaseDate ?? m.firstAirDate ?? m.releaseYear) as string | undefined;
-    if (dateStr) m.year = parseInt(dateStr.slice(0, 4), 10);
+    m.year = yearOf((m.releaseDate || m.firstAirDate || m.releaseYear) as string | undefined);
   }
   // normalise language field
   if (!m.language && m.originalLanguage) m.language = m.originalLanguage;

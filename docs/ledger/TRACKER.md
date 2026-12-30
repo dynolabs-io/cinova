@@ -3,9 +3,9 @@
 > **WHAT**: Live snapshot of open work bucketed by area + status. Cron-refreshable; current snapshot is hand-rolled until that automation lands.
 > **AUTHORITY**: 🟢 LIVE STATE. Refresh when issue board state materially changes (≥ 5 issue label changes) OR on any session-ending commit.
 > **POINTER**: Per-surface verification state in [TRUST.md](TRUST.md). What's shipped vs design in [../STATUS.md](../STATUS.md).
-> **AS-OF**: 2026-12-27. The section directly below is current. Everything after it is history.
+> **AS-OF**: 2026-12-30. The section directly below is current. Everything after it is history.
 
-## 2026-12-27 — Current state (34 open issues)
+## 2026-12-30 — Current state (34 open issues)
 
 Checked against the code, not against labels.
 
@@ -39,7 +39,8 @@ Checked against the code, not against labels.
 | [#142](https://github.com/dynolabs-io/cinova/pull/142) | An Android package no longer carries the network address of the machine that built it | Read by an independent reader, repaired, merged 2026-12-25. Proven with a whole release package for 64-bit ARM. Not tried: the app on an Android phone |
 | [#143](https://github.com/dynolabs-io/cinova/pull/143) | An Android package no longer carries the folders of the machine that built it; `npm ci` works, so every build takes exactly the packages of the lock file | Merged 2026-12-25. Proven with a whole release package for 64-bit ARM |
 | [#144](https://github.com/dynolabs-io/cinova/pull/144) | What the first walk on a phone found: the search has a way in, from Discover; the page of a film names its director; two buttons of Reels no longer lie on each other; a search whose topics no title carries leaves them out | Merged 2026-12-27 and on the test environment. Walked on an Android phone of ioGrid, before and after the change to the app |
-| [#145](https://github.com/dynolabs-io/cinova/pull/145) | What the first walk on an iPhone found: "More Like This" was one and the same list under every title; results of the search had no picture, and the badge of the provider lay on the title; the app had an empty icon and an empty start screen | Tested with real databases on the build host |
+| [#145](https://github.com/dynolabs-io/cinova/pull/145) | What the first walk on an iPhone found: "More Like This" was one and the same list under every title; results of the search had no picture, and the badge of the provider lay on the title; the app had an empty icon and an empty start screen | Merged 2026-12-27 and on the test environment. Walked on an Android phone and an iPhone of ioGrid |
+| next | A catalogue without a key of TMDB: about 6,000 films and 2,000 series from Wikidata, Wikipedia, TVmaze and YouTube in place of 42 demo titles ([ADR 0006](../adr/0006-open-sources-without-a-key.md)); the app shows their pictures, a card with the title where there is none, and names the sources | Tested with real databases on the build host, and with a small real load |
 
 The iOS build after #116 stopped at its first step, as intended, and changed nothing: the stored Apple certificate is a revoked one. It works again when the secret holds the live shared one. The old version of `ios.yml` revoked every distribution certificate of the team older than an hour, also those of the sibling apps: never start it from an old branch.
 

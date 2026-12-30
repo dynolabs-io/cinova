@@ -15,17 +15,17 @@ import {
   StyleSheet,
   Dimensions,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
+import Backdrop from './Backdrop';
 import CinovaScore from './CinovaScore';
+import Poster from './Poster';
 import StreamingBadge from './StreamingBadge';
 import { titlePath } from '../../services/titlePath';
 import { Colors, Radius, Spacing, Typography, Shadows } from '../../constants/theme';
 import type { Movie } from '../../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const TMDB_IMAGE = 'https://image.tmdb.org/t/p';
 
 interface MovieCardProps {
   movie: Movie;
@@ -35,17 +35,6 @@ interface MovieCardProps {
 
 const POSTER_SIZES = { sm: 100, md: 140, lg: SCREEN_WIDTH - 32 };
 const POSTER_HEIGHTS = { sm: 150, md: 210, lg: 220 };
-
-function posterUri(path: string | null, width: number): string {
-  if (!path) return 'https://via.placeholder.com/300x450/141414/6B6B6B?text=No+Image';
-  const w = width <= 100 ? 'w185' : width <= 200 ? 'w342' : 'w500';
-  return `${TMDB_IMAGE}/${w}${path}`;
-}
-
-function backdropUri(path: string | null): string {
-  if (!path) return 'https://via.placeholder.com/780x439/141414/6B6B6B?text=No+Image';
-  return `${TMDB_IMAGE}/w780${path}`;
-}
 
 export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProps) {
   const router = useRouter();
@@ -70,12 +59,12 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
         activeOpacity={0.85}
         style={[styles.smCard, { width: cardWidth }]}
       >
-        <Image
-          source={{ uri: posterUri(movie.posterPath, cardWidth) }}
+        <Poster
+          path={movie.posterPath}
+          title={movie.title}
+          year={movie.year}
+          tmdbSize="w185"
           style={[styles.smPoster, { height: posterHeight }]}
-          contentFit="cover"
-          transition={200}
-          placeholder={{ blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' }}
         />
         {movie.cinovaScore != null && (
           <View style={styles.smScoreBadge}>
@@ -95,12 +84,11 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
         style={[styles.mdCard, { width: cardWidth }]}
       >
         <View>
-          <Image
-            source={{ uri: posterUri(movie.posterPath, cardWidth) }}
+          <Poster
+            path={movie.posterPath}
+            title={movie.title}
+            tmdbSize="w342"
             style={[styles.mdPoster, { height: posterHeight }]}
-            contentFit="cover"
-            transition={200}
-            placeholder={{ blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' }}
           />
           {movie.cinovaScore != null && (
             <View style={styles.mdScoreBadge}>
@@ -121,25 +109,21 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
             {movie.reason}
           </Text>
         ) : null}
-        <Text style={styles.mdYear}>{movie.year}</Text>
+        {movie.year ? <Text style={styles.mdYear}>{movie.year}</Text> : null}
       </TouchableOpacity>
     );
   }
 
   // ── Large card ────────────────────────────────────────────────────────────
+  const meta = [movie.year, movie.runtime && `${movie.runtime}m`, movie.genres[0]?.name].filter(Boolean);
+
   return (
     <TouchableOpacity
       onPress={handlePress}
       activeOpacity={0.85}
       style={[styles.lgCard, { width: cardWidth }]}
     >
-      <Image
-        source={{ uri: backdropUri(movie.backdropPath || movie.posterPath) }}
-        style={[styles.lgBackdrop, { height: posterHeight }]}
-        contentFit="cover"
-        transition={200}
-        placeholder={{ blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' }}
-      />
+      <Backdrop movie={movie} tmdbSize="w780" style={[styles.lgBackdrop, { height: posterHeight }]} />
       <LinearGradient
         colors={['transparent', 'rgba(0,0,0,0.8)', Colors.background]}
         style={[styles.lgGradient, { height: posterHeight }]}
@@ -160,21 +144,7 @@ export default function MovieCard({ movie, size = 'md', onPress }: MovieCardProp
         <Text style={styles.lgTitle} numberOfLines={2}>
           {movie.title}
         </Text>
-        <View style={styles.lgMeta}>
-          <Text style={styles.lgMetaText}>{movie.year}</Text>
-          {movie.runtime && (
-            <>
-              <Text style={styles.lgDot}> · </Text>
-              <Text style={styles.lgMetaText}>{movie.runtime}m</Text>
-            </>
-          )}
-          {movie.genres.length > 0 && (
-            <>
-              <Text style={styles.lgDot}> · </Text>
-              <Text style={styles.lgMetaText}>{movie.genres[0].name}</Text>
-            </>
-          )}
-        </View>
+        <Text style={styles.lgMeta}>{meta.join(' · ')}</Text>
       </View>
     </TouchableOpacity>
   );
@@ -280,15 +250,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   lgMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  lgMetaText: {
     color: Colors.textSecondary,
-    fontSize: Typography.sm,
-  },
-  lgDot: {
-    color: Colors.textMuted,
     fontSize: Typography.sm,
   },
 });
