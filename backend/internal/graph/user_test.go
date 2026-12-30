@@ -110,7 +110,7 @@ func TestWatchlist(t *testing.T) {
 	wantShow := models.Movie{
 		TMDBID: 949, MediaType: "tv", Title: fullShow.Name, OriginalTitle: fullShow.OriginalName, Tagline: fullShow.Tagline, Overview: fullShow.Overview,
 		ReleaseDate: fullShow.FirstAirDate, VoteAverage: fullShow.VoteAverage, VoteCount: fullShow.VoteCount, Popularity: fullShow.Popularity,
-		PosterPath: fullShow.PosterPath, BackdropPath: fullShow.BackdropPath, CinovaScore: fullShow.CinovaScore, CinovaSynopsis: fullShow.CinovaSynopsis,
+		PosterPath: fullShow.PosterPath, BackdropPath: fullShow.BackdropPath, CinovaScore: fullShow.CinovaScore, CinovaSynopsis: fullShow.CinovaSynopsis, OverviewURL: fullShow.OverviewURL,
 		Genres: fullShow.Genres, Providers: []models.Provider{offer(inUS, "flatrate")},
 	}
 	expected := []models.Movie{wantFilm, {TMDBID: 1, MediaType: "tv", Title: bareShow.Name}, wantShow, wantBare}

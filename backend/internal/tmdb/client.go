@@ -1,6 +1,7 @@
 package tmdb
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -510,45 +512,92 @@ func (c *Client) GetTrendingMovies(ctx context.Context, page int) ([]int, error)
 	return ids, nil
 }
 
-// bulkIDs downloads yesterday's export (today's may not be ready yet) and returns the IDs to keep.
+// bulkIDs returns the IDs of an export to keep.
 func (c *Client) bulkIDs(ctx context.Context, name string, keep func(tmdbBulkEntry) bool) ([]int, error) {
+	var ids []int
+	err := c.readExport(ctx, name, func(entry tmdbBulkEntry) {
+		if keep(entry) {
+			ids = append(ids, entry.ID)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// Popular is a title in an export with its popularity.
+type Popular struct {
+	ID         int
+	Popularity float64
+}
+
+// GetMostPopular returns the most popular titles of the given type ("movie" or "tv"), the first
+// ones first. It needs no API key: the exports are open to everybody.
+func (c *Client) GetMostPopular(ctx context.Context, mediaType string, limit int) ([]Popular, error) {
+	name := "movie_ids"
+	if mediaType == "tv" {
+		name = "tv_series_ids"
+	}
+	var titles []Popular
+	cut := func() {
+		slices.SortFunc(titles, func(a, b Popular) int {
+			return cmp.Or(cmp.Compare(b.Popularity, a.Popularity), cmp.Compare(a.ID, b.ID))
+		})
+		titles = titles[:min(limit, len(titles))]
+	}
+	err := c.readExport(ctx, name, func(entry tmdbBulkEntry) {
+		if entry.ID <= 0 || entry.Adult {
+			return
+		}
+		if titles = append(titles, Popular{entry.ID, entry.Popularity}); len(titles) >= 2*limit+1000 {
+			cut() // the whole list has more than a million
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	cut()
+	return titles, nil
+}
+
+// readExport downloads yesterday's export (today's may not be ready yet) and takes each title of it.
+func (c *Client) readExport(ctx context.Context, name string, take func(tmdbBulkEntry)) error {
 	url := fmt.Sprintf("%s/%s_%s.json.gz", exportsURL, name, time.Now().UTC().AddDate(0, 0, -1).Format("01_02_2006"))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("TMDB export %s: %w", name, err)
+		return fmt.Errorf("TMDB export %s: %w", name, err)
 	}
 	client := *c.httpClient
 	client.Timeout = 10 * time.Minute // the file has more than a million lines
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("TMDB export %s: %w", name, err)
+		return fmt.Errorf("TMDB export %s: %w", name, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("TMDB export %s returned status %d", name, resp.StatusCode)
+		return fmt.Errorf("TMDB export %s returned status %d", name, resp.StatusCode)
 	}
 	gzr, err := gzip.NewReader(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("TMDB export %s: %w", name, err)
+		return fmt.Errorf("TMDB export %s: %w", name, err)
 	}
 	defer gzr.Close()
 
-	var ids []int
-	for decoder := json.NewDecoder(gzr); ; {
+	titles := 0
+	for decoder := json.NewDecoder(gzr); ; titles++ {
 		var entry tmdbBulkEntry
 		err := decoder.Decode(&entry)
 		if err == io.EOF {
-			return ids, nil
+			return nil
 		}
 		if typeErr := (*json.UnmarshalTypeError)(nil); errors.As(err, &typeErr) {
 			continue // only this line is unusual
 		}
 		if err != nil { // the decoder cannot go on after any other error
-			return nil, fmt.Errorf("TMDB export %s after %d titles: %w", name, len(ids), err)
+			return fmt.Errorf("TMDB export %s after %d titles: %w", name, titles, err)
 		}
-		if keep(entry) {
-			ids = append(ids, entry.ID)
-		}
+		take(entry)
 	}
 }
 

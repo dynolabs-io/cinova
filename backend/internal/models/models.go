@@ -103,6 +103,13 @@ type Movie struct {
 	CinovaEditorial           string     `json:"cinova_editorial,omitempty"`
 	VerticalTrailerYouTubeKey string     `json:"vertical_trailer_youtube_key,omitempty"`
 
+	// Source is "open" for a title of the sources that need no key, and empty for one of TMDB. The
+	// open sources do not tell where a film can be seen.
+	Source string `json:"source,omitempty"`
+	// OverviewURL is the page from which Overview was taken and which must be named beside it. It is
+	// empty for a text of TMDB.
+	OverviewURL string `json:"overview_url,omitempty"`
+
 	// ProvidersCountry is the country for which a load has read all offers into Providers, also when
 	// there are none. It is empty when TMDB told nothing about offers.
 	ProvidersCountry string `json:"-"`
@@ -145,8 +152,10 @@ type TVShow struct {
 	CinovaSynopsis   string     `json:"cinova_synopsis,omitempty"`
 	CinovaEditorial  string     `json:"cinova_editorial,omitempty"`
 
-	ProvidersCountry string `json:"-"` // as in Movie
-	KeepScore        bool   `json:"-"` // as in Movie
+	Source           string `json:"source,omitempty"`       // as in Movie
+	OverviewURL      string `json:"overview_url,omitempty"` // as in Movie
+	ProvidersCountry string `json:"-"`                      // as in Movie
+	KeepScore        bool   `json:"-"`                      // as in Movie
 }
 
 // Person represents an actor, director, or other crew member.

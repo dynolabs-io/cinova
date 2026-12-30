@@ -1,5 +1,15 @@
 package store
 
+import "fmt"
+
+// emptyText makes the empty text the value of a new column where nothing is known.
+func emptyText(table, column string) string {
+	return fmt.Sprintf(`
+        ALTER TABLE %[1]s ALTER %[2]s SET DEFAULT '';
+        UPDATE %[1]s SET %[2]s = '';
+        ALTER TABLE %[1]s ALTER %[2]s SET NOT NULL;`, table, column)
+}
+
 // CatalogSchema is the DDL of the films, the shows and what people did with them. It can run
 // again.
 //
@@ -57,6 +67,10 @@ CREATE TABLE IF NOT EXISTS titles (
     PRIMARY KEY (media_type, tmdb_id)
 );
 ` +
+	// 'open': told by the sources that need no key (docs/adr/0006), '': by TMDB
+	newColumn("titles", "source", emptyText("titles", "source")) +
+	// The page from which the overview was taken, '': TMDB
+	newColumn("titles", "overview_url", emptyText("titles", "overview_url")) +
 	newIndex("titles_by_score", "titles (media_type, cinova_score DESC, popularity DESC, tmdb_id)") +
 	newIndex("titles_by_popularity", "titles (media_type, popularity DESC, cinova_score DESC, tmdb_id)") +
 	newIndex("titles_by_release", "titles (media_type, released)") + `

@@ -46,14 +46,15 @@ const (
 		t.original_language, t.spoken_languages, t.collection_id, t.collection_name, t.adult,
 		t.cinova_score, t.imdb_score, t.rt_score, t.metacritic_score,
 		` + plotOfTitle + `, t.cinova_synopsis, t.cinova_editorial,
-		CASE t.vertical_trailer_youtube_key WHEN 'NOT_FOUND' THEN '' ELSE t.vertical_trailer_youtube_key END`
+		CASE t.vertical_trailer_youtube_key WHEN 'NOT_FOUND' THEN '' ELSE t.vertical_trailer_youtube_key END,
+		t.source, t.overview_url`
 
 	// showColumns are what showFields reads, in the same order.
 	showColumns = `t.media_type, t.tmdb_id, t.wikidata_id, t.title, t.original_title,
 		t.tagline, t.overview, t.released, t.last_air_date, t.number_of_seasons, t.number_of_episodes,
 		t.vote_average, t.vote_count, t.popularity, t.poster_path, t.backdrop_path,
 		t.original_language, t.status, t.cinova_score, t.trailer_youtube_key,
-		t.plot_summary, t.cinova_synopsis, t.cinova_editorial`
+		t.plot_summary, t.cinova_synopsis, t.cinova_editorial, t.source, t.overview_url`
 
 	// titleGenres is a []models.Genre.
 	titleGenres = `(
@@ -85,10 +86,14 @@ const (
 	pageJoin    = ` FROM page JOIN titles t USING (media_type, tmdb_id) ORDER BY page.place`
 	pageTail    = pageColumns + pageJoin
 
-	// available is the condition that a title is offered in any way in the country $1.
-	available = `EXISTS (
+	// available is the condition that a title is offered in any way in the country $1, or that nobody
+	// knows whether it is. For many titles PostgreSQL reads all offers of the country at once.
+	// availableEach is the same for a list that ends after a few: OFFSET 0 makes it ask title by title.
+	available     = `(t.source = 'open' OR EXISTS (` + offersOfTitle + `))`
+	availableEach = `(t.source = 'open' OR EXISTS (` + offersOfTitle + ` OFFSET 0))`
+	offersOfTitle = `
 		SELECT 1 FROM title_providers a
-		WHERE a.media_type = t.media_type AND a.tmdb_id = t.tmdb_id AND a.country = $1)`
+		WHERE a.media_type = t.media_type AND a.tmdb_id = t.tmdb_id AND a.country = $1`
 
 	// agedScore ranks by quality with the age bias used across Discover and Home (lambda = 0.15
 	// per year). Titles without a usable date count as 2000. A year far in the future is a mistake
@@ -106,7 +111,7 @@ func movieFields(m *models.Movie) []any {
 		&m.OriginalLanguage, &m.SpokenLanguages, &m.CollectionID, &m.CollectionName, &m.Adult,
 		&m.CinovaScore, &m.IMDbScore, &m.RTScore, &m.MetacriticScore,
 		&m.PlotSummary, &m.CinovaSynopsis, &m.CinovaEditorial,
-		&m.VerticalTrailerYouTubeKey,
+		&m.VerticalTrailerYouTubeKey, &m.Source, &m.OverviewURL,
 	}
 }
 
@@ -117,7 +122,7 @@ func showFields(s *models.TVShow) []any {
 		&s.Tagline, &s.Overview, &s.FirstAirDate, &s.LastAirDate, &s.NumberOfSeasons, &s.NumberOfEpisodes,
 		&s.VoteAverage, &s.VoteCount, &s.Popularity, &s.PosterPath, &s.BackdropPath,
 		&s.OriginalLanguage, &s.Status, &s.CinovaScore, &s.TrailerYouTubeKey,
-		&s.PlotSummary, &s.CinovaSynopsis, &s.CinovaEditorial,
+		&s.PlotSummary, &s.CinovaSynopsis, &s.CinovaEditorial, &s.Source, &s.OverviewURL,
 	}
 }
 

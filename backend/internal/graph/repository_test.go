@@ -34,6 +34,7 @@ var (
 		Providers:   []models.Provider{inUS, rentUS, inTR},
 		Awards:      []models.Award{{WikidataID: "Q1", AwardName: "Best Film", CeremonyName: "Awards", Year: 1996, RecipientName: "Art Linson"}},
 		PlotSummary: "plot", CinovaSynopsis: "synopsis", CinovaEditorial: "editorial", VerticalTrailerYouTubeKey: "vertical",
+		OverviewURL: "https://example.org/heat",
 	}
 	// The show has the number of the film
 	fullShow = models.TVShow{
@@ -41,7 +42,7 @@ var (
 		Overview: "A detective.", FirstAirDate: "2015-12-14", LastAirDate: "2022-01-14", NumberOfSeasons: 6, NumberOfEpisodes: 62,
 		VoteAverage: 8.1, VoteCount: 3000, Popularity: 50.5, PosterPath: "/show.jpg", BackdropPath: "/show-backdrop.jpg",
 		OriginalLanguage: "en", Status: "Ended", CinovaScore: 83.5, TrailerYouTubeKey: "show-trailer",
-		PlotSummary: "show plot", CinovaSynopsis: "show synopsis", CinovaEditorial: "show editorial",
+		PlotSummary: "show plot", CinovaSynopsis: "show synopsis", CinovaEditorial: "show editorial", OverviewURL: "https://example.org/expanse",
 		Genres:    []models.Genre{{ID: 18, Name: "Drama"}},
 		Keywords:  []models.Keyword{{ID: 2, Name: "space"}},
 		Themes:    []models.Theme{{Name: "Heist", Score: 0.9}},
@@ -77,8 +78,8 @@ func lines(t *testing.T, r *Repository, sql string) []string {
 }
 
 func TestEveryFieldOfATitle(t *testing.T) {
-	want(t, "fields of the film without a value", unset(fullMovie), []string{"Writers", "Producers", "ProvidersCountry", "KeepScore"})
-	want(t, "fields of the show without a value", unset(fullShow), []string{"ProvidersCountry", "KeepScore"})
+	want(t, "fields of the film without a value", unset(fullMovie), []string{"Writers", "Producers", "Source", "ProvidersCountry", "KeepScore"})
+	want(t, "fields of the show without a value", unset(fullShow), []string{"Source", "ProvidersCountry", "KeepScore"})
 	r := postgresWith(t, testData{movies: []models.Movie{fullMovie, bareMovie}, shows: []models.TVShow{fullShow, bareShow}})
 	ctx := context.Background()
 

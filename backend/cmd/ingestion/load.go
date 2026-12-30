@@ -94,17 +94,19 @@ func endLoad(ctx context.Context, repo loadEnd, loads []string, failed error) er
 // enrichAll gives every title without a synopsis one try, most popular first. Titles that got
 // none in an earlier run follow after enrichRetryAfter, one by one, because one title can spoil
 // the answer for all others in its call. batch takes up to size titles that were never tried,
-// or were last tried before triedBefore, and remembers the try.
-func enrichAll(ctx context.Context, mediaType string, batch func(triedBefore time.Time, size int) (taken, stored int, err error)) error {
-	total, start := 0, time.Now()
+// or were last tried before triedBefore, and remembers the try. With a limit the run ends after that
+// many titles, and the next one goes on.
+func enrichAll(ctx context.Context, mediaType string, limit int, batch func(triedBefore time.Time, size int) (taken, stored int, err error)) error {
+	total, tried, start := 0, 0, time.Now()
 	var noAnswer error
 	for _, again := range []bool{false, true} {
 		triedBefore, size := time.Time{}, enrichment.BatchSize
 		if again {
 			triedBefore, size = start.Add(-enrichRetryAfter), 1
 		}
-		for failures := 0; failures < maxFailedCalls; {
+		for failures := 0; failures < maxFailedCalls && (limit <= 0 || tried < limit); {
 			taken, stored, err := batch(triedBefore, size)
+			tried += taken
 			if err := ctx.Err(); err != nil {
 				return err
 			}

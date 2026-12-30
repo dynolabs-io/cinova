@@ -196,14 +196,14 @@ const similarTitles = `
 		    SELECT tmdb_id, COALESCE(g.n, 0) + COALESCE(k.n, 0) AS overlap
 		    FROM same_genres g FULL JOIN same_tags k USING (tmdb_id)
 		), ranked AS (
-		    SELECT t.media_type, t.tmdb_id, o.overlap * ` + agedScore + ` AS rank
+		    SELECT t.media_type, t.tmdb_id, t.source, o.overlap * ` + agedScore + ` AS rank
 		    FROM matches o JOIN titles t ON t.media_type = $5 AND t.tmdb_id = o.tmdb_id
 		    WHERE t.poster_path <> ''
 		    ORDER BY rank DESC, t.tmdb_id -- sorted here, or the conditions below are asked for every film
 		), page AS ( -- from the best rank down, so the conditions are asked only until the page is full
 		    SELECT t.media_type, t.tmdb_id, row_number() OVER (ORDER BY t.rank DESC, t.tmdb_id) AS place
 		    FROM ranked t
-		    WHERE ` + available + `
+		    WHERE ` + availableEach + `
 		      AND NOT EXISTS (SELECT 1 FROM user_titles u
 		                      WHERE u.owner_id = $3 AND u.media_type = t.media_type AND u.tmdb_id = t.tmdb_id)
 		    ORDER BY t.rank DESC, t.tmdb_id LIMIT $4

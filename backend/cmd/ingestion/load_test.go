@@ -152,7 +152,7 @@ func TestEnrichmentGoesOnAfterABadTitle(t *testing.T) {
 		}
 		return len(taken), len(taken), nil
 	}
-	run := func() error { calls = 0; return enrichAll(context.Background(), "movie", batch) }
+	run := func() error { calls = 0; return enrichAll(context.Background(), "movie", 0, batch) }
 	if err := run(); err != nil || len(done) != 80 || calls != 20 {
 		t.Errorf("first night: %d done after %d calls, %v", len(done), calls, err)
 	}
@@ -171,13 +171,13 @@ func TestEnrichmentGoesOnAfterABadTitle(t *testing.T) {
 
 func TestEnrichmentStopsWhenTheModelIsDown(t *testing.T) {
 	down, calls := errors.New("down"), 0
-	err := enrichAll(context.Background(), "movie", func(time.Time, int) (int, int, error) { calls++; return 5, 0, down })
+	err := enrichAll(context.Background(), "movie", 0, func(time.Time, int) (int, int, error) { calls++; return 5, 0, down })
 	if !errors.Is(err, down) || !errors.As(err, &finalError{}) || calls != maxFailedCalls {
 		t.Errorf("%v after %d calls", err, calls)
 	}
 	// Titles that never work are no reason to call the run failed
 	calls = 0
-	err = enrichAll(context.Background(), "movie", func(triedBefore time.Time, _ int) (int, int, error) {
+	err = enrichAll(context.Background(), "movie", 0, func(triedBefore time.Time, _ int) (int, int, error) {
 		if triedBefore.IsZero() {
 			return 0, 0, nil
 		}
@@ -190,7 +190,7 @@ func TestEnrichmentStopsWhenTheModelIsDown(t *testing.T) {
 	// Fewer new titles than it takes to stop: a model that is down must still show
 	fewNew := func(failure error) error {
 		left := 2
-		return enrichAll(context.Background(), "movie", func(triedBefore time.Time, _ int) (int, int, error) {
+		return enrichAll(context.Background(), "movie", 0, func(triedBefore time.Time, _ int) (int, int, error) {
 			if left == 0 || !triedBefore.IsZero() {
 				return 0, 0, nil
 			}
@@ -205,7 +205,7 @@ func TestEnrichmentStopsWhenTheModelIsDown(t *testing.T) {
 		t.Errorf("few new titles, bad answers: %v", err)
 	}
 	graphDown := func(time.Time, int) (int, int, error) { return 0, 0, down }
-	if err := enrichAll(context.Background(), "movie", graphDown); !errors.Is(err, down) || errors.As(err, &finalError{}) {
+	if err := enrichAll(context.Background(), "movie", 0, graphDown); !errors.Is(err, down) || errors.As(err, &finalError{}) {
 		t.Errorf("graph down: %v", err)
 	}
 }

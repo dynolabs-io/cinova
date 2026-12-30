@@ -131,7 +131,7 @@ func loadPostgres(t *testing.T, pool *pgxpool.Pool, d testData) {
 			orEmpty(m.Keywords), m.PlotSummary, m.CinovaSynopsis, m.CinovaEditorial, m.CinovaScore, m.CinovaScore,
 			m.IMDbID, m.Certification, m.Adult, m.Runtime, m.Budget, m.Revenue, orEmpty(m.SpokenLanguages),
 			m.CollectionID, m.CollectionName, m.IMDbScore, m.RTScore, m.MetacriticScore, m.VerticalTrailerYouTubeKey,
-			lastAirDate, status, seasons, episodes)
+			lastAirDate, status, seasons, episodes, m.Source, m.OverviewURL)
 		add("title_search", mediaType, m.TMDBID, fold(m.Title), titleTopicText(m.Title, m.Overview))
 		for _, g := range m.Genres {
 			share("genres", g.ID, g.Name, strings.ToLower(g.Name))
@@ -176,6 +176,7 @@ func loadPostgres(t *testing.T, pool *pgxpool.Pool, d testData) {
 			OriginalLanguage: s.OriginalLanguage, TrailerYouTubeKey: s.TrailerYouTubeKey,
 			VoteAverage: s.VoteAverage, VoteCount: s.VoteCount, Popularity: s.Popularity, CinovaScore: s.CinovaScore,
 			PlotSummary: s.PlotSummary, CinovaSynopsis: s.CinovaSynopsis, CinovaEditorial: s.CinovaEditorial,
+			Source: s.Source, OverviewURL: s.OverviewURL,
 			Genres: s.Genres, Keywords: s.Keywords, Themes: s.Themes, Moods: s.Moods, Cast: s.Cast, Providers: s.Providers,
 		}, s.Creators, s.LastAirDate, s.Status, s.NumberOfSeasons, s.NumberOfEpisodes)
 	}
@@ -211,7 +212,7 @@ func loadPostgres(t *testing.T, pool *pgxpool.Pool, d testData) {
 			keywords plot_summary cinova_synopsis cinova_editorial base_score cinova_score
 			imdb_id certification adult runtime budget revenue spoken_languages
 			collection_id collection_name imdb_score rt_score metacritic_score vertical_trailer_youtube_key
-			last_air_date status number_of_seasons number_of_episodes`},
+			last_air_date status number_of_seasons number_of_episodes source overview_url`},
 		{"title_search", "media_type tmdb_id title_fold topic_text"},
 		{"genres", "id name name_lower"},
 		{"title_genres", "media_type tmdb_id genre_id"},

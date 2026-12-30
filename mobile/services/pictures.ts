@@ -15,6 +15,10 @@ const POSTER_OF_FRAME = { width: 444, height: 642 };
 
 export type TmdbSize = 'w92' | 'w185' | 'w342' | 'w500' | 'w780' | 'w1280' | 'h632';
 
+const SMALL: TmdbSize[] = ['w92', 'w185', 'w342'];
+// TVmaze keeps a poster as it was sent in, often 400 KB, and 210 pixels wide with 20 KB
+const TVMAZE_ORIGINAL = /^(https:\/\/static\.tvmaze\.com\/uploads\/images)\/original_untouched\//;
+
 /** Dark, until a picture has loaded */
 export const LOADING_PICTURE = { blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' };
 
@@ -22,6 +26,7 @@ export const LOADING_PICTURE = { blurhash: 'L00000fQfQfQfQfQfQfQfQfQfQfQ' };
 export function pictureUri(path: string | null | undefined, tmdbSize: TmdbSize): string | null {
   if (path?.startsWith('/')) return `${TMDB_IMAGE}/${tmdbSize}${path}`;
   if (!path?.startsWith('https://')) return null;
+  if (SMALL.includes(tmdbSize)) path = path.replace(TVMAZE_ORIGINAL, '$1/medium_portrait/');
   return isPosterInFrame(path) ? path.slice(0, -POSTER_IN_FRAME.length) : path;
 }
 

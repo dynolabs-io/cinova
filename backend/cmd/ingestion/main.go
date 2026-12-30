@@ -22,6 +22,7 @@ import (
 	"github.com/dynolabs-io/cinova/backend/internal/graph"
 	"github.com/dynolabs-io/cinova/backend/internal/models"
 	"github.com/dynolabs-io/cinova/backend/internal/notify"
+	"github.com/dynolabs-io/cinova/backend/internal/opendata"
 	"github.com/dynolabs-io/cinova/backend/internal/scoring"
 	"github.com/dynolabs-io/cinova/backend/internal/store"
 	"github.com/dynolabs-io/cinova/backend/internal/telemetry"
@@ -40,13 +41,16 @@ const (
 )
 
 func main() {
-	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, enrich-only, vertical-trailers, notify, or worker")
+	mode           := flag.String("mode", "delta", "ingestion mode: full, delta, open, enrich-only, vertical-trailers, notify, or worker")
 	restart        := flag.Bool("restart", false, "full mode: load everything again instead of going on with an interrupted load")
 	mediaType      := flag.String("media-type", "all", "media type: movie, tvshow, or all")
 	country        := flag.String("country", "US", "ISO 3166-1 alpha-2 country code for streaming providers")
 	minVotes       := flag.Int("min-votes", 100, "minimum vote_count to include (quality filter)")
 	minPopularity  := flag.Float64("min-popularity", 5.0, "minimum TMDB popularity to include from bulk export (0=all)")
 	batchSize      := flag.Int("batch-size", 50, "number of items to process per batch in vertical-trailers mode")
+	openMovies     := flag.Int("open-movies", 6000, "open mode: how many of the most popular movies to load")
+	openShows      := flag.Int("open-shows", 2000, "open mode: how many of the most popular TV shows to load")
+	enrichLimit    := flag.Int("enrich-limit", 0, "enrich-only mode: at most this many titles of each media type get a text in one run (0=all)")
 	flag.Parse()
 
 	start, flush := time.Now(), telemetry.Start("cinova-ingestion")
@@ -103,13 +107,22 @@ func main() {
 		if *mediaType == "tvshow" || *mediaType == "all" {
 			failed = append(failed, runDeltaTVIngestion(ctx, tmdbClient, wikiClient, repo, *country, limiter))
 		}
+	case "open":
+		source := opendata.New(wikiClient)
+		if *mediaType == "movie" || *mediaType == "all" {
+			failed = append(failed, runOpen(ctx, tmdbClient, repo, "movie", *openMovies, *restart, source.Movies, storeOpenMovie))
+		}
+		if *mediaType == "tvshow" || *mediaType == "all" {
+			failed = append(failed, runOpen(ctx, tmdbClient, repo, "tv", *openShows, *restart, source.Shows, storeOpenShow))
+		}
+		failed = append(failed, endLoad(ctx, repo, []string{"open movie", "open tv"}, errors.Join(failed...)))
 	case "enrich-only":
 		enrichClient := enrichment.NewClient(cfg.AxonURL, cfg.AxonAPIKey, cfg.EnrichmentModel, telemetry.ModelCalls("enrichment", axon.NewTransport(1, enrichment.CallLimit, idleModel(ctx, cfg.RedisURL))))
 		if *mediaType == "movie" || *mediaType == "all" {
-			failed = append(failed, runEnrichOnly(ctx, enrichClient, repo))
+			failed = append(failed, runEnrichOnly(ctx, enrichClient, repo, *enrichLimit))
 		}
 		if *mediaType == "tvshow" || *mediaType == "all" {
-			failed = append(failed, runEnrichOnlyTV(ctx, enrichClient, repo))
+			failed = append(failed, runEnrichOnlyTV(ctx, enrichClient, repo, *enrichLimit))
 		}
 	case "plot-recovery":
 		failed = append(failed, runPlotRecovery(ctx, repo, wikiClient.GetWikipediaPlot, time.Minute))
@@ -120,7 +133,7 @@ func main() {
 	case "notify":
 		failed = append(failed, runNotify(ctx, pg, cfg, tmdbClient, repo, limiter))
 	default:
-		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, enrich-only, plot-recovery, assess, vertical-trailers, notify, or worker")
+		log.Fatal().Str("mode", *mode).Msg("unknown mode; use full, delta, open, enrich-only, plot-recovery, assess, vertical-trailers, notify, or worker")
 	}
 
 	err = errors.Join(failed...)
@@ -584,30 +597,7 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, id
 		enrichData, complete, plot := wiki.about(ctx, id, movie.WikidataID)
 		movie.PlotSummary, movie.KeepScore = plot, !complete
 		if enrichData != nil {
-			movie.Awards = enrichData.Awards
-			movie.IMDbScore = displayScore(enrichData.IMDbScore, 10, 1)
-			movie.RTScore = displayScore(enrichData.RTScore, 100, 0)
-			movie.MetacriticScore = displayScore(enrichData.MetaScore, 100, 0)
-			params.AwardScore = scoring.ComputeAwardScore(enrichData.Awards)
-
-			// Blend available critic signals
-			var criticSignals []float64
-			if enrichData.RTScore >= 0 {
-				criticSignals = append(criticSignals, enrichData.RTScore)
-			}
-			if enrichData.MetaScore >= 0 {
-				criticSignals = append(criticSignals, enrichData.MetaScore)
-			}
-			if enrichData.IMDbScore >= 0 {
-				criticSignals = append(criticSignals, enrichData.IMDbScore)
-			}
-			if len(criticSignals) > 0 {
-				sum := 0.0
-				for _, s := range criticSignals {
-					sum += s
-				}
-				params.CriticScore = sum / float64(len(criticSignals))
-			}
+			setCritics(movie, &params, enrichData)
 		}
 	}
 
@@ -619,6 +609,16 @@ func fetchMovie(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, id
 	}
 
 	return movie, nil
+}
+
+// setCritics gives a movie and its score the critics and awards that Wikidata knows.
+func setCritics(movie *models.Movie, params *scoring.ScoreParams, found *wikidata.MovieEnrichment) {
+	movie.Awards = found.Awards
+	movie.IMDbScore = displayScore(found.IMDbScore, 10, 1)
+	movie.RTScore = displayScore(found.RTScore, 100, 0)
+	movie.MetacriticScore = displayScore(found.MetaScore, 100, 0)
+	params.AwardScore = scoring.ComputeAwardScore(found.Awards)
+	params.CriticScore = scoring.Critics(found.RTScore, found.MetaScore, found.IMDbScore)
 }
 
 // displayScore converts a Wikidata score (0–1, negative when absent) to its usual
@@ -654,23 +654,7 @@ func fetchTVShow(ctx context.Context, tmdbClient *tmdb.Client, wiki *wikiLoad, i
 		enrichData, complete, plot := wiki.about(ctx, id, show.WikidataID)
 		show.PlotSummary, show.KeepScore = plot, !complete
 		if enrichData != nil {
-			var criticSignals []float64
-			if enrichData.RTScore >= 0 {
-				criticSignals = append(criticSignals, enrichData.RTScore)
-			}
-			if enrichData.MetaScore >= 0 {
-				criticSignals = append(criticSignals, enrichData.MetaScore)
-			}
-			if enrichData.IMDbScore >= 0 {
-				criticSignals = append(criticSignals, enrichData.IMDbScore)
-			}
-			if len(criticSignals) > 0 {
-				sum := 0.0
-				for _, s := range criticSignals {
-					sum += s
-				}
-				params.CriticScore = sum / float64(len(criticSignals))
-			}
+			params.CriticScore = scoring.Critics(enrichData.RTScore, enrichData.MetaScore, enrichData.IMDbScore)
 		}
 	}
 
@@ -715,9 +699,9 @@ func storeInfluences(ctx context.Context, repo filmStore, influences []wikidata.
 // ── Enrich-Only Mode ───────────────────────────────────────────────────────────
 
 // runEnrichOnly enriches the movies without cinova_synopsis.
-func runEnrichOnly(ctx context.Context, enrichClient *enrichment.Client, repo *graph.Repository) error {
+func runEnrichOnly(ctx context.Context, enrichClient *enrichment.Client, repo *graph.Repository, limit int) error {
 	var unanswered []int64
-	err := enrichAll(ctx, "movie", func(triedBefore time.Time, size int) (int, int, error) {
+	err := enrichAll(ctx, "movie", limit, func(triedBefore time.Time, size int) (int, int, error) {
 		movies, err := repo.GetMoviesWithoutSynopsis(ctx, triedBefore, size)
 		if err != nil || len(movies) == 0 {
 			return 0, 0, err
@@ -737,9 +721,9 @@ func runEnrichOnly(ctx context.Context, enrichClient *enrichment.Client, repo *g
 }
 
 // runEnrichOnlyTV is the TV show counterpart of runEnrichOnly.
-func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo *graph.Repository) error {
+func runEnrichOnlyTV(ctx context.Context, enrichClient *enrichment.Client, repo *graph.Repository, limit int) error {
 	var unanswered []int64
-	err := enrichAll(ctx, "tv", func(triedBefore time.Time, size int) (int, int, error) {
+	err := enrichAll(ctx, "tv", limit, func(triedBefore time.Time, size int) (int, int, error) {
 		shows, err := repo.GetTVShowsWithoutSynopsis(ctx, triedBefore, size)
 		if err != nil || len(shows) == 0 {
 			return 0, 0, err
